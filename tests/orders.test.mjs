@@ -1005,7 +1005,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
 
   await t.test("GPT 白号独立价格、货源和教程", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
-    const order=(await call("/api/orders",{product:"gpt",planId:"freeAccount",email:"free-account@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()})).data;
+    const order=await seedHistoricalGptOrder({product:"gpt",planId:"freeAccount",email:"free-account@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()}, "GPT · 白号（可换绑）", 500);
     assert.equal(order.amountCents,500);
     assert.equal((await call("/api/admin/supplier-deliver",{id:order.id},session)).status,409);
     await call("/api/admin/update",{id:order.id,action:"confirm"},session);
