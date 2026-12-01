@@ -604,7 +604,13 @@ test("订单、收款核实和交付的数据库流程", async t => {
   });
   await t.test("越南实卡 Plus 成品号按独立货源、售价和教程发货", async () => {
     const o=(await call("/api/orders",{product:"gpt",planId:"vietnamPlus30",email:"vietnam-test@example.com",method:"wechat",acceptedTerms:true,requestId:randomUUID()})).data;
-    assert.equal(o.amountCents,9500);assert.match(o.title,/越南实卡/);
+    assert.equal(o.amountCents,7900);assert.match(o.title,/越南实卡/);
+    const original = { product: "gpt", planId: "vietnamPlus30", email: "vietnam-original@example.com", method: "wechat", acceptedTerms: true, requestId: randomUUID() };
+    const previous = await seedHistoricalGptOrder(original, o.title, 9500);
+    const retry = await call("/api/orders", original);
+    assert.equal(retry.status, 200);
+    assert.equal(retry.data.id, previous.id);
+    assert.equal(retry.data.amountCents, 9500);
     assert.equal((await call("/api/admin/supplier-preview",{id:o.id},session)).status,409);
     await call("/api/admin/update",{id:o.id,action:"confirm"},session);
     const before=supplierPurchases,quote=await call("/api/admin/supplier-preview",{id:o.id},session);assert.equal(quote.data.goodsNo,"G82369242");assert.equal(quote.data.total,60.6);
