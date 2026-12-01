@@ -2,7 +2,7 @@ const BASE = 'https://api.musetoken.store';
 const products = {
   muse: [{ id:'account', title:'Muse 成品账号 + 10亿 Token', price:12, detail:'24小时内仅保障首次登录，成功登录后质保失效；需美国 IP 登录并及时换绑邮箱。' }],
   token: [{id:'100',title:'100亿 Token',price:20.3},{id:'150',title:'150亿 Token',price:31.5},{id:'200',title:'200亿 Token',price:36.4},{id:'300',title:'300亿 Token',price:55.3}],
-  gpt: [{id:'halfPriceAccountOneMonth',title:'GPT 一个月半价资格账号',price:15,detail:'资格期限1个月，不含 Plus 订阅，可换绑邮箱。'},{id:'halfPriceTopup',title:'GPT 一个月半价代充',price:75,detail:'需先拥有半价资格账号。'},{id:'philippinesTopup',title:'GPT 菲律宾正价代充',price:128,detail:'自助充值卡密。'},{id:'plusAccount',title:'GPT Plus 成品账号',price:20,detail:'购买后20分钟内检查；售后直接联系 692972690@qq.com，具体范围请先确认。'},{id:'plus15Day',title:'GPT Plus 老号 · 15天质保',price:72,detail:'剩余有效期约20–26天；勿换绑、改密码或2FA，售后联系 692972690@qq.com。'}]
+  gpt: [{id:'halfPriceAccountOneMonth',title:'GPT 一个月半价资格账号',price:15,detail:'资格期限1个月，不含 Plus 订阅，可换绑邮箱。'},{id:'halfPriceTopup',title:'GPT 一个月半价代充',price:75,detail:'需先拥有半价资格账号。'},{id:'philippinesTopup',title:'GPT 菲律宾正价代充',price:128,detail:'自助充值卡密。'}]
 };
 const labels={pending:'待付款',reported:'待核实到账',processing:'已收款，处理中',complete:'已完成',expired:'已超时'};
 function api(path,data) { return new Promise((resolve,reject)=>wx.request({url:BASE+'/api/'+path,method:data?'POST':'GET',data,header:{'Content-Type':'application/json'},timeout:15000,success:r=>r.statusCode>=200&&r.statusCode<300?resolve(r.data):reject(new Error(r.data?.message||'请求失败')),fail:()=>reject(new Error('无法连接商店，请检查网络和小程序合法域名设置。'))})); }

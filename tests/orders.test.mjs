@@ -330,9 +330,25 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.ok(catalog.data.products.some(item => item.supplier === "G37376813"));
   });
 
+  async function seedHistoricalGptOrder(input, title, amountCents) {
+    const { status, data } = await call("/api/orders", { ...input, planId: "vietnamPlus30" });
+    assert.equal(status, 201);
+    const inputHash = createHash("sha256").update(JSON.stringify(["gpt", title, amountCents, input.email, input.method])).digest("hex");
+    await db.prepare("UPDATE orders SET supplierPlan=?,title=?,amountCents=?,inputHash=? WHERE id=?")
+      .bind(input.planId, title, amountCents, inputHash, data.id).run();
+    return { ...data, title, amountCents };
+  }
+
+  await t.test("三款 GPT 商品下架后拒绝新订单", async () => {
+    for (const planId of ["plusAccount", "plus15Day", "freeAccount"]) {
+      const response = await call("/api/orders", { product: "gpt", planId, email: "retired@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() });
+      assert.equal(response.status, 410);
+    }
+  });
+
   await t.test("40 元 Plus 成品账号使用指定货源及售后邮箱", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
-    const account = (await call("/api/orders", { product: "gpt", planId: "plusAccount", email: "plus@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() })).data;
+    const account = await seedHistoricalGptOrder({ product: "gpt", planId: "plusAccount", email: "plus@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() }, "GPT · Plus 成品账号", 4000);
     assert.equal(account.amountCents, 4000);
     await call("/api/admin/update", { id: account.id, action: "confirm" }, session);
     assert.equal((await call("/api/admin/supplier-deliver", { id: account.id }, session)).status, 200);
@@ -346,7 +362,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
 
   await t.test("69 元 Plus 老号对应指定货源和售后", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
-    const account = (await call("/api/orders", { product: "gpt", planId: "plus15Day", email: "plus15@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() })).data;
+    const account = await seedHistoricalGptOrder({ product: "gpt", planId: "plus15Day", email: "plus15@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() }, "GPT · Plus 老号（15 天质保）", 6900);
     assert.equal(account.amountCents, 6900);
     await call("/api/admin/update", { id: account.id, action: "confirm" }, session);
     assert.equal((await call("/api/admin/supplier-deliver", { id: account.id }, session)).status, 200);
@@ -356,7 +372,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const catalog = await call("/api/admin/catalog", undefined, session);
     assert.ok(catalog.data.products.some(item => item.supplier === "G94215456" && item.sales === 1));
     const original={product:"gpt",planId:"plus15Day",email:"old-plus@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()};
-    const old=(await call("/api/orders",original)).data;
+    const old=await seedHistoricalGptOrder(original, "GPT · Plus 老号（15 天质保）", 6900);
     const oldHash=createHash("sha256").update(JSON.stringify(["gpt",old.title,7200,original.email,original.method])).digest("hex");
     await db.prepare("UPDATE orders SET amountCents=7200,inputHash=? WHERE id=?").bind(oldHash,old.id).run();
     assert.equal((await call("/api/orders",original)).data.amountCents,7200);
@@ -989,7 +1005,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
 
   await t.test("GPT 白号独立价格、货源和教程", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
-    const order=(await call("/api/orders",{product:"gpt",planId:"freeAccount",email:"free-account@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()})).data;
+    const order=await seedHistoricalGptOrder({product:"gpt",planId:"freeAccount",email:"free-account@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()}, "GPT · 白号（可换绑）", 500);
     assert.equal(order.amountCents,500);
     assert.equal((await call("/api/admin/supplier-deliver",{id:order.id},session)).status,409);
     await call("/api/admin/update",{id:order.id,action:"confirm"},session);
