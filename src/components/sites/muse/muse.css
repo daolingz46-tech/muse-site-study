@@ -276,7 +276,7 @@
 .muse-token-plan-check { position: absolute; right: 12px; bottom: 16px; display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid #d9dce3; border-radius: 50%; }
 .muse-token-plans .is-selected .muse-token-plan-check { border-color: var(--accent); background: var(--accent); color: #fff; }
 .gpt-plan-grid label { gap:10px; padding:15px; }
-.gpt-plan-brand em.gpt-recommended { color: #b42318; background: #fee4e2; font-weight: 700; }
+.gpt-plan-brand em.gpt-recommended { padding: 3px 7px; border-radius: 999px; background: #1d4ed8; color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .gpt-plan-brand { display:flex; align-items:center; gap:6px; color:#35425a; font-size:11px; font-weight:650; }
 .gpt-plan-brand img { flex:none; width:20px; height:20px; }
 .gpt-plan-brand b { font-size:10px; letter-spacing:.04em; }

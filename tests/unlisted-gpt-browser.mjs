@@ -16,7 +16,9 @@ try {
     const cards = plans.locator("label");
     await expect(cards.first()).toContainText("GPT Plus 成品号质保35天");
     await expect(cards.first()).toContainText("¥108");
-    await expect(cards.first().getByText("推荐")).toHaveCSS("color", "rgb(180, 35, 24)");
+    const recommendation = cards.first().getByText("推荐");
+    await expect(recommendation).toHaveCSS("background-color", "rgb(29, 78, 216)");
+    await expect(recommendation).toHaveCSS("color", "rgb(255, 255, 255)");
     await expect(cards.first()).toContainText("一个月到期后可赠送一个月");
     await expect(cards.nth(3)).toContainText("1个月半价资格账号");
     await page.close();
