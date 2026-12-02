@@ -1,7 +1,12 @@
+"use client";
+
+import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { publicPages } from "@/lib/seo";
 
-export function SearchContent({ path = "/" }: { path?: keyof typeof publicPages }) {
+export function SearchContent({ path: initialPath = "/" }: { path?: keyof typeof publicPages }) {
+  const pathname = usePathname().replace(/\/?$/, "/");
+  const path = Object.hasOwn(publicPages, pathname) ? pathname as keyof typeof publicPages : initialPath;
   return <section className="muse-search-content" aria-label="商品介绍与使用教程">
     <h2>{path === "/" ? "卡密大王 Muse 账号与充值服务" : publicPages[path].title.split("｜")[0]}</h2>
     <p>{publicPages[path].description}</p>

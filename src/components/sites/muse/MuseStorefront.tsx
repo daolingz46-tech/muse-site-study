@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, ShoppingBag, Ticket, X } from "lucide-react";
 import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
 import { accountPriceCents, accountTitle, formatMoney, orderHandlingTime, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
@@ -10,7 +11,7 @@ import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type O
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
 import "./muse.css";
-import { productPaths } from "@/lib/seo";
+import { publicPages, productPaths, siteUrl } from "@/lib/seo";
 import {trackProduct} from "./traffic-client";
 import { VisitSourceQuestion } from "./VisitSourceQuestion";
 
@@ -34,7 +35,39 @@ const gptPlans = [
   { id: "halfPriceAccountOneMonth", label: "1个月半价资格账号", amountCents: 1500, type: "资格", details: ["资格期限：1个月，不是45天", "不含 Plus 订阅", "可换绑邮箱", "1 小时内首次登录质保"] },
 ] as const;
 
+let focusTabAfterNavigation: Product | null = null;
+
 export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: Product }) {
+  const pathname = usePathname();
+  const path = pathname.replace(/\/?$/, "/");
+  const entry = (Object.keys(productPaths) as Product[]).find(id => productPaths[id] === path);
+  const current = entry ?? (path === "/" ? "muse" : initialProduct);
+  const pagePath = path === "/" ? "/" : productPaths[current];
+  const previousProduct = useRef(current);
+  useLayoutEffect(() => {
+    const previous = previousProduct.current;
+    previousProduct.current = current;
+    if (previous === current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const ids = Object.keys(productPaths);
+    const distance = (ids.indexOf(previous) - ids.indexOf(current)) * 100;
+    document.querySelector(".muse-switch-indicator")?.animate(
+      [{ translate: `${distance}% 0` }, { translate: "0% 0" }],
+      { duration: 220, easing: "cubic-bezier(.22,1,.36,1)" }
+    );
+  }, [current]);
+  useEffect(() => {
+    const { title, description } = publicPages[pagePath];
+    document.title = title;
+    document.querySelector('meta[name="description"]')?.setAttribute("content", description);
+    document.querySelector('link[rel="canonical"]')?.setAttribute("href", siteUrl + pagePath);
+    for (const [key, value] of Object.entries({ title, description, url: siteUrl + pagePath })) {
+      document.querySelector(`meta[property="og:${key}"]`)?.setAttribute("content", value);
+    }
+  }, [pagePath]);
+  return <ProductView key={pagePath} initialProduct={current} />;
+}
+
+function ProductView({ initialProduct }: { initialProduct: Product }) {
   const [product, setProduct] = useState<Product>(initialProduct);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [step, setStep] = useState<Step>("details");
@@ -171,8 +204,20 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
   }, [dialog]);
 
   function selectProduct(next: Product) {
-    window.location.assign(assetBase + productPaths[next]);
+    const path = assetBase + productPaths[next];
+    if (window.location.pathname !== path) window.history.pushState(null, "", path + window.location.search);
+    else {
+      setProduct(next);
+      setStep("details");
+      setActiveOrder(null);
+    }
   }
+  useEffect(() => {
+    if (focusTabAfterNavigation === initialProduct) {
+      document.getElementById(`tab-${initialProduct}`)?.focus({ preventScroll: true });
+    }
+    focusTabAfterNavigation = null;
+  }, [initialProduct]);
 
   function submitDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -291,7 +336,7 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
         <div className="muse-switch" role="tablist" aria-label="商品">
           <span className={`muse-switch-indicator ${product === "gmail" ? "is-gmail" : product === "mail" ? "is-mail" : product === "gpt" ? "is-gpt" : product === "muse-token" ? "is-token" : ""}`} />
           {([["muse", "Muse AI"], ["muse-token", "Muse Token"], ["gpt", "GPT"], ["mail", "Mail.com"], ["gmail", "Gmail"]] as const).map(([id, label]) => (
-            <a key={id} id={`tab-${id}`} href={`${assetBase}/${id === "muse-token" ? "token/" : ""}`} role="tab"
+            <a key={id} id={`tab-${id}`} href={assetBase + productPaths[id]} role="tab"
               aria-selected={product === id} aria-controls="muse-product-panel"
               tabIndex={product === id ? 0 : -1}
               onKeyDown={event => {
@@ -299,14 +344,15 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
                   event.preventDefault();
                   const items: Product[] = ["muse", "muse-token", "gpt", "mail", "gmail"];
                   const next = event.key === "Home" ? items[0] : event.key === "End" ? items[4] : items[(items.indexOf(product) + (event.key === "ArrowRight" ? 1 : 4)) % 5];
+                  if (next === product) return;
+                  focusTabAfterNavigation = next;
                   selectProduct(next);
-                  document.getElementById(`tab-${next}`)?.focus();
                 }
               }}
               onClick={event => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
-                selectProduct(id);
+                if (id !== product || step !== "details") selectProduct(id);
               }}>
               <Image src={assetBase + (id === "gmail" ? "/sites/muse/google-g.png" : id === "mail" ? "/sites/muse/mail-com.svg" : id === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg")} width={20} height={20} alt="" draggable={false} />
               {label}
