@@ -274,7 +274,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const matchesInput = async (row: Row) => {
     if (row.inputHash === inputHash || row.inputHash === legacyInputHash) return true;
     if (custom && row.supplierPlan === input.planId) { const original=await hash(JSON.stringify([input.product,row.title,row.amountCents,target,input.method])); if (row.inputHash===original) return true; }
-    const original = await hash(JSON.stringify(contactEmail ? [input.product, title, row.amountCents, target, input.method, contactEmail] : [input.product, title, row.amountCents, target, input.method]));
+    const originalTitle = input.product === "gpt" && input.planId === "vietnamPlus30" && row.supplierPlan === input.planId ? row.title : title;
+    const original = await hash(JSON.stringify(contactEmail ? [input.product, originalTitle, row.amountCents, target, input.method, contactEmail] : [input.product, originalTitle, row.amountCents, target, input.method]));
     const legacy = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", row.amountCents, target, input.method])) : "";
     const oldTopup = input.product === "gpt" && input.planId === "philippinesTopup" ? await hash(JSON.stringify([input.product, "GPT · 菲律宾正价代充", row.amountCents, target, input.method])) : "";
     return row.inputHash === original || row.inputHash === legacy || row.inputHash === oldTopup;
@@ -481,11 +482,11 @@ const supplier637Guide = `本商品是 Plus 半价资格账号，不含 Plus 订
 2. 点击 Upgrade to Plus（升级 Plus），在官方支付页面查看半价优惠。
 3. 准备官方支持的支付卡并确保余额充足。供货商建议可使用 Dora Card（https://www.dora-card.com/login），选卡时尽量选择 4361 号段；也可自行选择其他有额度的卡。
 4. 仅在官方支付页面填写卡号、有效期和 CVV，确认订阅并检查状态。供货商只保证账号具备优惠资格，不保证支付一定成功；商品不含接码服务。`;
-const vietnamPlusGuide = `越南实卡 Plus 个人独享成品号，供货商提供 30 天质保。交付格式为账号 | 密码 | 2FA 原始密钥，竖线是分隔符，不要一起输入。
+const vietnamPlusGuide = `GPT Plus 个人独享成品号。质保期限及赠送月份以购买时的商品说明为准，办理请联系店主。交付格式为账号 | 密码 | 2FA 原始密钥，竖线是分隔符，不要一起输入。
 1. 打开 ChatGPT 官方登录网页，在邮箱输入框输入账号，不要选择 Google 或 iCloud 登录；再输入密码。
 2. 使用自己的验证器或供货商提供的 https://2fa.fun/index.html 根据 2FA 原始密钥生成验证码，输入验证码完成登录。请妥善保管密钥。
 3. 按供货商要求在货源采购后 1 小时内修改 2FA，并在账号安全的活动会话中移除其他设备。遇到邮箱验证或无法修改时不要退出账号，及时联系店主。
-账号使用一次性 Gmail 注册，该邮箱无法辅助后续修改或找回；不含接码服务，使用需要手机验证码的功能时需自行接码。禁止反代使用。质保期间符合条件的异常按照货源规则处理；供应商对免费换号时段的描述存在差异，请联系店主核实。`;
+账号使用一次性 Gmail 注册，该邮箱无法辅助后续修改或找回；不含接码服务，使用需要手机验证码的功能时需自行接码。禁止反代使用。质保期间如遇符合条件的异常，请联系店主处理。`;
 const museBasicLoginGuide = `Muse 基础款首次登录（含 10 亿 Token，不含 7 天质保）
 1. 打开 Muse 登录页面，输入发货邮件中标注的「Muse 登录账号」，让 Muse 发送验证码。若收到的是「邮箱----网址」，请用四条横线前的邮箱登录，不要复制横线或网址。
 2. 复制邮件中的「邮箱验证码获取地址」到浏览器打开；若是原始卡密，只复制四条横线后面的完整网址。
