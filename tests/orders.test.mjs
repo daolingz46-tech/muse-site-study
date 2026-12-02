@@ -602,15 +602,15 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/supplier-deliver",{id:o.id},session)).status,409);assert.equal(supplierPurchases,before+1);
     emptyGoods.clear();supplierStock=10;
   });
-  await t.test("越南实卡 Plus 成品号按独立货源、售价和教程发货", async () => {
+  await t.test("GPT Plus 成品号按独立货源、售价和教程发货", async () => {
     const o=(await call("/api/orders",{product:"gpt",planId:"vietnamPlus30",email:"vietnam-test@example.com",method:"wechat",acceptedTerms:true,requestId:randomUUID()})).data;
-    assert.equal(o.amountCents,7900);assert.match(o.title,/越南实卡/);
+    assert.equal(o.amountCents,10800);assert.equal(o.title,"GPT Plus 成品号质保35天");
     const original = { product: "gpt", planId: "vietnamPlus30", email: "vietnam-original@example.com", method: "wechat", acceptedTerms: true, requestId: randomUUID() };
-    const previous = await seedHistoricalGptOrder(original, o.title, 9500);
+    const previous = await seedHistoricalGptOrder(original, "GPT · 越南实卡 Plus 成品号（30 天质保）", 7900);
     const retry = await call("/api/orders", original);
     assert.equal(retry.status, 200);
     assert.equal(retry.data.id, previous.id);
-    assert.equal(retry.data.amountCents, 9500);
+    assert.equal(retry.data.amountCents, 7900);
     assert.equal((await call("/api/admin/supplier-preview",{id:o.id},session)).status,409);
     await call("/api/admin/update",{id:o.id,action:"confirm"},session);
     const before=supplierPurchases,quote=await call("/api/admin/supplier-preview",{id:o.id},session);assert.equal(quote.data.goodsNo,"G82369242");assert.equal(quote.data.total,60.6);
