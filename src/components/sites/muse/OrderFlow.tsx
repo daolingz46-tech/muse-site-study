@@ -25,12 +25,16 @@ export function PurchaseNotice({ onBack, onContinue, terms, title, paymentQrUrl,
   const [seconds, setSeconds] = useState(5), [accepted, setAccepted] = useState(false);
   useEffect(() => { const start = Date.now(); const timer = window.setInterval(() => setSeconds(Math.max(0, 5 - Math.floor((Date.now() - start) / 1000))), 200); return () => window.clearInterval(timer); }, []);
   return <div className="muse-notice muse-step">
-    <button className="muse-back" type="button" disabled={busy} onClick={onBack}><ArrowLeft size={15}/> 返回修改</button>
-    <h1>购买须知</h1><p className="muse-subtitle">{title}</p>
-    <ul className="muse-terms-list">{terms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
-    <div className="muse-notice-agreement muse-agreement"><label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)}/><span className="muse-checkbox-art">{accepted && <Check size={11}/>}</span><span>我已阅读并同意以上购买须知</span></label></div>
-    {error && <p className="muse-error" role="alert">{error}</p>}
-    <button className="muse-primary muse-notice-continue" type="button" disabled={busy || seconds > 0 || !accepted} onClick={onContinue}>{busy ? "正在创建订单…" : <>继续下单{seconds > 0 ? ` · ${seconds}s` : ""} <ArrowRight size={16}/></>}</button>
+    <header className="muse-checkout-heading">
+      <button className="muse-back" type="button" disabled={busy} onClick={onBack}><ArrowLeft size={15}/> 返回修改</button>
+      <h1 id="muse-checkout-title">购买须知</h1><p className="muse-subtitle">{title}</p>
+    </header>
+    <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
+      <ul className="muse-terms-list">{terms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
+      <div className="muse-notice-agreement muse-agreement"><label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)}/><span className="muse-checkbox-art">{accepted && <Check size={11}/>}</span><span>我已阅读并同意以上购买须知</span></label></div>
+      {error && <p className="muse-error" role="alert">{error}</p>}
+      <button className="muse-primary muse-notice-continue" type="button" disabled={busy || seconds > 0 || !accepted} onClick={onContinue}>{busy ? "正在创建订单…" : <>继续下单{seconds > 0 ? ` · ${seconds}s` : ""} <ArrowRight size={16}/></>}</button>
+    </div>
   </div>;
 }
 export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
@@ -84,36 +88,40 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" })); const a = document.createElement("a"); a.href = url; a.download = `订单-${order.code}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <div className="muse-order-stage muse-step">
-    <button className="muse-back" type="button" onClick={onBack}><ArrowLeft size={15}/> 返回商品</button>
-    <div className="muse-payment-summary"><h1>{canPay ? "支付订单" : order.status === "reported" ? "等待核实到账" : order.status === "processing" ? "已收款，处理中" : order.status === "complete" ? "订单已完成" : "订单已超时"}</h1><p>{order.title}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
-    {(canPay || expired) && <div className="muse-remark-box">
-      <strong className="muse-remark-title">付款备注必须填写 4 位订单码</strong>
-      <div className="muse-code-row"><input aria-label="4 位订单码" readOnly value={order.code} onCopy={e => { const input = e.currentTarget; if (input.selectionStart === 0 && input.selectionEnd === 4) setCopied(true); }} onFocus={e => e.target.select()}/><button type="button" onClick={() => void copy(order.code, true)}><Copy size={16}/>{copied ? "已复制 ✓" : "复制订单码"}</button></div>
-      <p>在{label}付款界面的<strong>「添加备注 / 付款说明」</strong>中粘贴 <b>{order.code}</b>，方便店主核对到账。不要填写邀请码代替订单码。</p>
-      <label className="muse-remark-agree"><input type="checkbox" disabled={!copied} checked={remark} onChange={e => setRemark(e.target.checked)}/>我会在付款备注中填写 {order.code}</label>
-      {!copied && <small>第 1 步：先复制订单码，再勾选确认。</small>}
-    </div>}
-    {canPay && <><button className="muse-primary" type="button" disabled={!copied || !remark} onClick={() => setQrOpen(true)}>第 2 步：打开{label}收款码 <ArrowRight size={16}/></button><p className="muse-payment-countdown"><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p></>}
-    {!canPay && <div className="muse-status-message" role="status">
-      {order.status === "reported" ? <><Clock3/><p>已收到你的付款反馈，请勿重复付款。店主正在核款，{orderHandlingTime}。</p></>
-        : order.status === "processing" ? <><RefreshCw/><p><strong>{orderHandlingTime}。</strong> 你可以在此查看进度。</p></>
-        : order.status === "complete" ? <><CircleCheck/><p>{order.product === "muse-token" && !(order.delivery && "method" in order.delivery && order.delivery.method === "email") ? "充值已完成，请登录你的账号查看余额。" : order.delivery && "method" in order.delivery ? "卡密和使用教程已发到下单邮箱，请检查收件箱及垃圾邮件。" : "交付资料如下，请妥善保存。"}</p></>
-        : <><Clock3/><p>付款时间已结束。若已付款，请反馈给店主核查；尚未付款请重新下单。</p></>}
-    </div>}
-    {(order.status === "reported" || order.status === "processing") && <div className="muse-token-notice">
-      <strong>添加店主 QQ 好友</strong>
-      <p>QQ <b>{supportQQ}</b>。加好友时请备注订单码 <b>{order.code}</b>，方便店主查询。</p>
-      <div className="muse-order-tools"><button type="button" onClick={() => void copy(supportQQ)}><Copy size={15}/>复制店主 QQ 号</button></div>
-    </div>}
-    {order.status === "complete" && order.delivery && "email" in order.delivery && <div className="muse-delivery-fields">{[["账号邮箱", order.delivery.email], ["密码", order.delivery.password], ["接码链接", order.delivery.codeUrl]].map(([name, value]) => <div key={name}><span>{name}</span><div><code>{value}</code><button type="button" aria-label={`复制${name}`} onClick={() => void copy(value)}><Copy size={14}/></button></div></div>)}</div>}
-    {order.stockIssue && order.status === "processing" && <div className="muse-token-notice" role="status"><strong>商品暂时缺货</strong><p>店主正在安排，请留意订单进度，也可以加 QQ 好友查询。</p></div>}
-    <dl className="muse-payment-details"><div><dt>4 位订单码</dt><dd><b>{order.code}</b></dd></div><div><dt>订单号</dt><dd>{order.id}</dd></div><div><dt>{order.product === "muse-token" ? "账号邀请码" : "收件邮箱"}</dt><dd>{order.product === "muse-token" ? order.inviteCode : order.email}</dd></div><div><dt>支付方式</dt><dd>{label}</dd></div><div><dt>金额</dt><dd>¥{total}</dd></div></dl>
-    <div className="muse-order-actions"><button type="button" onClick={() => void copy(orderLink(order))}><Copy size={15}/>复制订单链接</button><button type="button" onClick={download}><Download size={15}/>保存订单凭据</button></div>
-    <div className="muse-order-tools"><button type="button" onClick={() => void copy(order.id)}><Copy size={15}/>复制订单编号（单独可查）</button></div>
-    <div className="muse-order-tools"><button type="button" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={14}/>{refreshing ? "查询中…" : "刷新订单状态"}</button></div>
-    {paymentError && <p className="muse-error" role="alert">{paymentError}</p>}
-    {expired && <><button className="muse-primary" type="button" onClick={onBack}>重新下单</button><button className="muse-report-button" type="button" disabled={!copied || !remark || reporting} onClick={() => void report()}>我已付款，请店主核查</button></>}
-    <p className="muse-order-footnote">保存订单链接，可随时查看进度。个人收款由店主核对，遇到问题联系 QQ：{supportQQ}。</p>
+    <header className="muse-checkout-heading">
+      <button className="muse-back" type="button" onClick={onBack}><ArrowLeft size={15}/> 返回商品</button>
+      <div className="muse-payment-summary"><h1 id="muse-checkout-title">{canPay ? "支付订单" : order.status === "reported" ? "等待核实到账" : order.status === "processing" ? "已收款，处理中" : order.status === "complete" ? "订单已完成" : "订单已超时"}</h1><p>{order.title}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
+    </header>
+    <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
+      {(canPay || expired) && <div className="muse-remark-box">
+        <strong className="muse-remark-title">付款备注必须填写 4 位订单码</strong>
+        <div className="muse-code-row"><input aria-label="4 位订单码" readOnly value={order.code} onCopy={e => { const input = e.currentTarget; if (input.selectionStart === 0 && input.selectionEnd === 4) setCopied(true); }} onFocus={e => e.target.select()}/><button type="button" onClick={() => void copy(order.code, true)}><Copy size={16}/>{copied ? "已复制 ✓" : "复制订单码"}</button></div>
+        <p>在{label}付款界面的<strong>「添加备注 / 付款说明」</strong>中粘贴 <b>{order.code}</b>，方便店主核对到账。不要填写邀请码代替订单码。</p>
+        <label className="muse-remark-agree"><input type="checkbox" disabled={!copied} checked={remark} onChange={e => setRemark(e.target.checked)}/>我会在付款备注中填写 {order.code}</label>
+        {!copied && <small>第 1 步：先复制订单码，再勾选确认。</small>}
+      </div>}
+      {canPay && <><button className="muse-primary" type="button" disabled={!copied || !remark} onClick={() => setQrOpen(true)}>第 2 步：打开{label}收款码 <ArrowRight size={16}/></button><p className="muse-payment-countdown"><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p></>}
+      {!canPay && <div className="muse-status-message" role="status">
+        {order.status === "reported" ? <><Clock3/><p>已收到你的付款反馈，请勿重复付款。店主正在核款，{orderHandlingTime}。</p></>
+          : order.status === "processing" ? <><RefreshCw/><p><strong>{orderHandlingTime}。</strong> 你可以在此查看进度。</p></>
+          : order.status === "complete" ? <><CircleCheck/><p>{order.product === "muse-token" && !(order.delivery && "method" in order.delivery && order.delivery.method === "email") ? "充值已完成，请登录你的账号查看余额。" : order.delivery && "method" in order.delivery ? "卡密和使用教程已发到下单邮箱，请检查收件箱及垃圾邮件。" : "交付资料如下，请妥善保存。"}</p></>
+          : <><Clock3/><p>付款时间已结束。若已付款，请反馈给店主核查；尚未付款请重新下单。</p></>}
+      </div>}
+      {(order.status === "reported" || order.status === "processing") && <div className="muse-token-notice">
+        <strong>添加店主 QQ 好友</strong>
+        <p>QQ <b>{supportQQ}</b>。加好友时请备注订单码 <b>{order.code}</b>，方便店主查询。</p>
+        <div className="muse-order-tools"><button type="button" onClick={() => void copy(supportQQ)}><Copy size={15}/>复制店主 QQ 号</button></div>
+      </div>}
+      {order.status === "complete" && order.delivery && "email" in order.delivery && <div className="muse-delivery-fields">{[["账号邮箱", order.delivery.email], ["密码", order.delivery.password], ["接码链接", order.delivery.codeUrl]].map(([name, value]) => <div key={name}><span>{name}</span><div><code>{value}</code><button type="button" aria-label={`复制${name}`} onClick={() => void copy(value)}><Copy size={14}/></button></div></div>)}</div>}
+      {order.stockIssue && order.status === "processing" && <div className="muse-token-notice" role="status"><strong>商品暂时缺货</strong><p>店主正在安排，请留意订单进度，也可以加 QQ 好友查询。</p></div>}
+      <dl className="muse-payment-details"><div><dt>4 位订单码</dt><dd><b>{order.code}</b></dd></div><div><dt>订单号</dt><dd>{order.id}</dd></div><div><dt>{order.product === "muse-token" ? "账号邀请码" : "收件邮箱"}</dt><dd>{order.product === "muse-token" ? order.inviteCode : order.email}</dd></div><div><dt>支付方式</dt><dd>{label}</dd></div><div><dt>金额</dt><dd>¥{total}</dd></div></dl>
+      <div className="muse-order-actions"><button type="button" onClick={() => void copy(orderLink(order))}><Copy size={15}/>复制订单链接</button><button type="button" onClick={download}><Download size={15}/>保存订单凭据</button></div>
+      <div className="muse-order-tools"><button type="button" onClick={() => void copy(order.id)}><Copy size={15}/>复制订单编号（单独可查）</button></div>
+      <div className="muse-order-tools"><button type="button" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={14}/>{refreshing ? "查询中…" : "刷新订单状态"}</button></div>
+      {paymentError && <p className="muse-error" role="alert">{paymentError}</p>}
+      {expired && <><button className="muse-primary" type="button" onClick={onBack}>重新下单</button><button className="muse-report-button" type="button" disabled={!copied || !remark || reporting} onClick={() => void report()}>我已付款，请店主核查</button></>}
+      <p className="muse-order-footnote">保存订单链接，可随时查看进度。个人收款由店主核对，遇到问题联系 QQ：{supportQQ}。</p>
+    </div>
     {qrOpen && canPay && <dialog ref={qrDialog} className="muse-dialog muse-payment-dialog" aria-labelledby="qr-title" onCancel={() => setQrOpen(false)}>
       <button className="muse-dialog-x" type="button" aria-label="关闭收款码" onClick={() => setQrOpen(false)}><X size={18}/></button>
       <h2 id="qr-title">{label}扫码付款</h2><p className="muse-qr-total">请支付 <strong>¥{total}</strong></p>
