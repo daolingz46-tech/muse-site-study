@@ -1,0 +1,345 @@
+.muse-email-label { display: contents; }
+.muse-email-label button, .muse-mobile-mark, .muse-mobile-check, .muse-mobile-title,
+.muse-mobile-methods, .muse-mobile-review, .gpt-short-detail, .gpt-plan-summary button { display: none; }
+.muse-token-plans .muse-account-price > span,
+.muse-account-price b { margin: 0; font: inherit; }
+
+@media (max-width: 650px), (max-width: 960px) and (max-height: 500px) and (pointer: coarse) {
+  .muse-storefront {
+    --storefront-header-height: 107px;
+    --storefront-footer-height: 60px;
+    overflow: visible;
+    background: none;
+  }
+  .muse-header { width: calc(100% - 28px); align-items: flex-start; padding-top: 6px; }
+  .muse-wordmark { height: 44px; font-size: 19px; }
+  .muse-wordmark > img { width: 27px; height: 27px; }
+  .muse-orders-link { min-height: 44px; padding: 0 2px 0 10px; }
+  .muse-orders-link span { display: block; font-size: 13px; }
+  .muse-header .muse-switch { top: 54px; width: 100%; padding: 3px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .muse-header .muse-switch [role=tab] { height: 44px; font-size: clamp(10px, 3.05vw, 13px); color: #596171; letter-spacing: -.25px; }
+  .muse-header .muse-switch [role=tab] img { display: none; }
+  .muse-header .muse-switch [role=tab], .muse-checkout-card :is(button, label) { touch-action: manipulation; }
+  .muse-header .muse-switch-indicator { inset: 3px auto 3px 3px; width: calc((100% - 6px) / 5); }
+  .muse-switch [role=tab][aria-selected=true] { color: #184ab1; font-weight: 650; }
+  .muse-product-layout { display: block; width: min(100% - 24px, 520px); height: auto; margin: 0 auto; padding: 12px 0 16px; }
+  .muse-product-stage { display: none; }
+  .muse-checkout-card { --inset: clamp(14px, 4.4vw, 22px); padding: var(--inset); border-radius: 20px; scroll-margin-top: 8px; }
+  .muse-checkout-card h1 { margin-bottom: 5px; font-size: 24px; letter-spacing: -.7px; }
+  .muse-subtitle { font-size: 13px; letter-spacing: 0; line-height: 1.5; }
+  .muse-checkout-heading { margin-bottom: 16px; }
+  .muse-checkout-viewport { flex: none; overflow: visible; overscroll-behavior: auto; margin: 0; padding: 0; }
+  .muse-checkout-viewport input { scroll-margin-block: 80px 118px; }
+  .muse-token-plans { min-width: 0; gap: 9px; margin: 0 0 16px; }
+  .muse-token-plans legend:not(.sr-only), .muse-mobile-methods legend, .muse-email-field label {
+    margin-bottom: 9px;
+    color: #252e3d;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .muse-token-plans label { gap: 5px; padding: 12px; border-radius: 13px; font-size: 12px; line-height: 1.5; color: #57647a; }
+  .muse-token-plans label.is-selected, .muse-mobile-methods label:has(:checked) {
+    background: #f1f6ff;
+    border-color: #3569d9;
+    box-shadow: 0 0 0 .5px #3569d9;
+  }
+  .muse-token-plans strong { font-size: 21px; color: #1e293b; }
+  .muse-token-plans .is-selected strong, .muse-token-plans .is-selected .muse-token-plan-name { color: #174eb2; }
+  .muse-token-plans .muse-account-price { font-size: 15px; letter-spacing: 0; }
+  .muse-account-price > span { display: none; }
+  .muse-account-price b { display: block; margin-top: 5px; font-size: 21px; letter-spacing: -.5px; }
+  .muse-token-plan-name { font-size: 14px; font-weight: 600; }
+  .muse-token-plan-check { top: 11px; right: 9px; bottom: auto; }
+  .muse-topup-plans label { display: grid; grid-template-columns: 1fr auto; gap: 6px 2px; align-items: baseline; padding: 10px; }
+  .muse-topup-plans .muse-token-plan-name { grid-column: 1 / -1; }
+  .muse-topup-plans strong { grid-area: 2 / 1; font-size: 19px; }
+  .muse-topup-plans .muse-sales { font-size: 10px; }
+  .muse-topup-note { padding: 9px 12px; }
+  .muse-topup-note strong, .muse-topup-note p { display: inline; }
+  .muse-topup-note strong { margin-right: .5em; }
+  .muse-topup-note p span { display: none; }
+  .muse-invite-field input::placeholder { font-size: 13px; }
+  .muse-token-plans label:has(.muse-token-plan-check) .muse-token-plan-name { padding-right: 17px; }
+  .muse-mobile-check {
+    display: grid;
+    place-items: center;
+    width: 17px;
+    height: 17px;
+    border: 1px solid #c4cbd7;
+    border-radius: 50%;
+  }
+  .is-selected .muse-mobile-check {
+    background: #3569d9;
+    border-color: #3569d9;
+    color: white;
+  }
+  .muse-account-plans .muse-mobile-check { position: absolute; top: 12px; right: 10px; }
+  .muse-account-plans .muse-account-price { padding-right: 16px; }
+  .gpt-plan-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 12px; }
+  .gpt-plan-grid label {
+    display: grid;
+    grid-template-columns: 17px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: 3px 10px;
+    min-height: 65px;
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+  }
+  .gpt-plan-grid .muse-mobile-check { grid-area: 1 / 1 / 3; }
+  .gpt-plan-grid .gpt-plan-brand, .gpt-plan-grid .muse-sales,
+  .gpt-plan-grid .gpt-plan-details { display: none; }
+  .gpt-plan-title { grid-area: 1 / 2; align-self: end; font-size: 15px; }
+  .gpt-short-detail, .gpt-plan-grid .gpt-custom-detail {
+    display: block;
+    grid-area: 2 / 2;
+    align-self: start;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #57647a;
+  }
+  .gpt-plan-grid .gpt-custom-detail {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .gpt-plan-bottom { grid-area: 1 / 3 / 3; flex-direction: column; align-items: flex-end; gap: 2px; margin: 0; }
+  .gpt-plan-bottom small { font-size: 11px; }
+  .gpt-plan-bottom strong { font-size: 19px; }
+  .gpt-plan-summary { margin: 0 0 15px; padding: 0 12px; }
+  .gpt-plan-summary h2 { display: none; }
+  .gpt-plan-summary button { display: flex; width: 100%; justify-content: space-between; align-items: center; min-height: 44px; font-size: 13px; font-weight: 550; color: #33537e; }
+  .gpt-plan-summary button[aria-expanded=true] svg { transform: rotate(180deg); }
+  .gpt-plan-summary button[aria-expanded=false] + div { display: none; }
+  #gpt-description { padding-bottom: 14px; }
+  .gpt-plan-summary p, .muse-token-notice, .muse-terms-list p { font-size: 13px; line-height: 1.65; }
+  .muse-token-notice { margin-bottom: 14px; }
+  .muse-token-notice label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+  .muse-token-notice input { width: 20px; height: 20px; }
+  .muse-input-wrap input, .muse-dialog input, .muse-dialog textarea { font-size: 16px; }
+  .muse-input-wrap:has(input[aria-invalid=true]) { border-color: #b42318; }
+  .muse-field-hint { margin-top: 6px; font-size: 12px; line-height: 1.45; }
+  .muse-field-hint + .muse-email-field, .muse-invite-field + .muse-email-field { margin-top: 16px; }
+  .muse-payment-row, form.muse-checkout-viewport > .muse-agreement { display: none; }
+  .muse-mobile-methods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 17px 0 18px; padding: 0; min-width: 0; }
+  .muse-mobile-methods label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 46px; gap: 7px; border-radius: 11px; border: 1px solid #dfe4ee; font-size: 14px; font-weight: 550; }
+  .muse-mobile-methods input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+  .muse-mobile-methods label:has(:focus-visible) { outline: 3px solid #7297ee; outline-offset: 2px; }
+  .muse-agreement label, .muse-agreement button { min-height: 44px; font-size: 13px; }
+  .muse-checkbox-art { width: 20px; height: 20px; border-radius: 6px; }
+  .muse-error { font-size: 13px; line-height: 1.5; }
+  .muse-checkout-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    margin: 4px calc(1px - var(--inset)) calc(1px - var(--inset));
+    padding: 12px var(--inset) max(12px, env(safe-area-inset-bottom));
+    background: white;
+    border-top: 1px solid #e7ebf3;
+    border-radius: 0 0 19px 19px;
+  }
+  .muse-order-total { align-items: baseline; gap: 6px; flex-wrap: wrap; margin: 0; padding: 0; border: 0; }
+  .muse-order-total small { display: none; }
+  .muse-order-total strong { font-size: 23px; color: #174eb2; font-weight: 650; }
+  .muse-checkout-card .muse-primary { min-height: 48px; font-size: 15px; font-weight: 600; }
+  .muse-checkout-card .muse-primary:not(:disabled) { background: #2159d3; }
+  .muse-checkout-actions .muse-primary { width: 51%; flex-shrink: 0; }
+  .muse-step .muse-back { min-height: 44px; margin: -8px 0 6px; font-size: 14px; }
+  .muse-mobile-review { display: grid; gap: 9px; padding: 13px; border-radius: 12px; background: #f3f6fc; }
+  .muse-mobile-review div { display: flex; justify-content: space-between; gap: 14px; font-size: 13px; line-height: 1.5; }
+  .muse-mobile-review dt { flex: none; color: #53627b; }
+  .muse-mobile-review dd { font-weight: 550; text-align: right; overflow-wrap: anywhere; }
+  .muse-terms-list { margin: 16px 0; }
+  .muse-terms-list strong { font-size: 14px; }
+  .muse-notice-continue { margin-top: 5px; }
+  .muse-payment-summary { margin: 0; grid-template-columns: auto minmax(0, 1fr); }
+  .muse-payment-summary > p { white-space: normal; overflow-wrap: anywhere; }
+  .muse-order-stage .muse-remark-box { margin-top: 0; }
+  .muse-order-stage .muse-remark-agree { align-items: center; font-size: 13px; }
+  .muse-order-stage .muse-payment-countdown strong { margin-left: 0; }
+  .muse-order-stage .muse-payment-countdown { justify-content: center; font-size: 13px; }
+  .muse-order-stage .muse-payment-details { font-size: 13px; }
+  .muse-order-stage .muse-order-footnote, .muse-storefront .muse-payment-dialog small { font-size: 12px; }
+  .muse-storefront .muse-payment-dialog .muse-qr-remark { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; padding: 5px; font-size: 13px; }
+  .muse-storefront .muse-qr-remark b { margin: 0; font-size: 22px; letter-spacing: 2px; }
+  .muse-storefront .muse-qr-remark button { margin-left: 3px; min-height: 44px; min-width: 52px; font-size: 13px; }
+  .muse-storefront .muse-payment-dialog .muse-save-qr { display: flex; align-items: center; justify-content: center; min-height: 44px; margin: 0 0 10px; border: 1px solid; border-radius: 10px; font-size: 14px; }
+  .muse-order-stage .muse-remark-agree input { width: 20px; height: 20px; }
+  .muse-storefront .muse-visit-source { order: 1; }
+  .muse-footer > span { width: 100%; text-align: center; order: 1; padding-bottom: 14px; }
+  .muse-footer { order: 2; width: calc(100% - 32px); margin-top: auto; font-size: 11px; flex-wrap: wrap; gap: 5px 12px; }
+  .muse-dialog { padding: 22px; }
+  .muse-dialog h2 { font-size: 24px; }
+  html:has(.muse-storefront) { scrollbar-gutter: auto; }
+  html:has(.muse-storefront), body:has(.muse-storefront) { touch-action: pan-x pan-y pinch-zoom; }
+  html:has(.muse-storefront dialog[open]) { overflow: hidden; }
+  .muse-storefront { -webkit-text-size-adjust: 100%; }
+  .muse-email-label { display: flex; align-items: center; justify-content: space-between; margin-top: -13px; }
+  .muse-email-label label { margin: 0; }
+  .muse-email-label button { display: block; min-height: 44px; padding-left: 10px; color: #2454b4; font-size: 13px; }
+  .muse-product-heading { position: relative; padding-right: 55px; }
+  .muse-mobile-mark {
+    display: block;
+    position: absolute;
+    right: 1px;
+    top: 50%;
+    transform: translateY(-50%);
+    object-fit: contain;
+    width: 42px;
+    height: 42px;
+  }
+  .muse-mobile-mark.mark-mail { width: 62px; filter: brightness(0) saturate(100%) invert(25%) sepia(39%) saturate(1772%) hue-rotate(182deg) brightness(89%); }
+  .muse-mobile-mark.mark-gmail, .muse-mobile-mark.mark-gpt { width: 36px; height: 36px; }
+  .muse-mobile-title { display: inline; overflow-wrap: anywhere; }
+  .muse-desktop-title { display: none; }
+  .muse-checkout-card:focus { outline: none; }
+  .muse-checkout-card { min-width: 0; overflow-wrap: anywhere; }
+  .muse-checkout-viewport { scroll-margin-bottom: 100px; }
+  .muse-checkout-viewport :is(button, label) { scroll-margin-block: 16px 105px; }
+  .muse-input-wrap input::placeholder { color: #7a8291; }
+  .muse-checkout-viewport .muse-field-hint, .muse-checkout-viewport .muse-sales,
+  .muse-storefront .muse-footer, .muse-storefront .muse-subtitle { color: #616b7c; }
+  .muse-storefront .muse-terms-list p { font-size: 14px; }
+  .muse-storefront .muse-terms-list li + li { margin-top: 13px; }
+  .muse-order-total, .muse-token-plans strong { font-variant-numeric: tabular-nums; }
+  .muse-mobile-review dd { min-width: 0; }
+  .muse-mobile-review > div:last-child dd { color: #174eb2; font-size: 16px; }
+  .muse-mobile-methods label:has(:checked) { color: #174eb2; font-weight: 600; }
+  .muse-error { margin: 6px 0; }
+  .muse-checkout-actions { box-shadow: 0 -6px 12px -10px #2532471a; }
+  .muse-order-actions button, .muse-order-tools button, .muse-support-link,
+  .muse-order-stage .muse-remark-agree, .muse-visit-source .muse-visit-source-options button { min-height: 44px; }
+  .muse-storefront .muse-dialog-x { top: 10px; right: 10px; width: 44px; height: 44px; }
+  .muse-dialog { overscroll-behavior: contain; max-height: calc(100dvh - 32px); }
+  .muse-dialog textarea, .muse-dialog .muse-order-lookup input { font-size: 16px; }
+  .muse-storefront .muse-order-actions, .muse-storefront .muse-order-tools { flex-wrap: wrap; }
+  .muse-storefront .muse-code-row button { min-height: 44px; }
+  .muse-storefront .muse-dialog .muse-collection-image { background: white; border-radius: 8px; margin: 10px auto; }
+  .muse-storefront .muse-payment-dialog p { margin: 8px 0; line-height: 1.5; }
+  .muse-storefront .muse-payment-dialog h2 { padding: 0 26px; font-size: 21px; }
+  .muse-toast { right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: calc(100% - 32px); pointer-events: none; }
+  .muse-storefront .muse-footer { padding-bottom: env(safe-area-inset-bottom); }
+  .muse-storefront + .muse-search-content { margin-top: 16px; padding: 16px; font-size: 14px; }
+  .muse-storefront + .muse-search-content h2 { font-weight: 600; margin-bottom: 8px; }
+  .muse-storefront + .muse-search-content a { padding-block: 8px; }
+}
+@media (max-width: 360px) {
+  .muse-payment-summary { grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; }
+  .muse-checkout-card .muse-payment-summary h1 { font-size: 20px; }
+  .muse-payment-summary > p { font-size: 11px; }
+  .muse-payment-amount strong { font-size: 28px; }
+  .muse-header, .muse-footer { width: calc(100% - 32px); }
+  .muse-product-layout { width: calc(100% - 28px); }
+  .muse-token-plans label { padding: 10px; }
+  .muse-topup-plans label { display: flex; align-items: flex-start; gap: 4px; }
+  .muse-topup-plans .muse-token-plan-name { font-size: 13px; }
+  .muse-account-plans .muse-account-price { font-size: 14px; }
+  .muse-account-plans .muse-mobile-check { top: 10px; right: 6px; width: 15px; height: 15px; }
+  .muse-product-heading { padding-right: 42px; }
+  .gpt-plan-title { font-size: 14px; text-wrap: balance; }
+  .muse-checkout-actions { gap: 8px; }
+  .muse-order-total strong { font-size: 21px; }
+  .muse-storefront .muse-payment-dialog .muse-qr-remark { font-size: 12px; }
+  .gpt-plan-grid label { gap: 3px 7px; }
+  .gpt-plan-bottom small { display: none; }
+}
+@media (max-width: 960px) and (max-height: 500px) and (pointer: coarse) {
+  .muse-storefront .muse-header { max-width: 520px; }
+  .muse-checkout-actions { position: static; }
+}
+
+/* Honor the phone's color scheme throughout checkout, including dialogs. */
+@media (prefers-color-scheme: dark) and (max-width: 650px),
+       (prefers-color-scheme: dark) and (max-width: 960px) and (max-height: 500px) and (pointer: coarse) {
+  html:has(.muse-storefront) {
+    color-scheme: dark;
+    background: #222326;
+    color: #f6f6f7;
+  }
+  .muse-storefront {
+    --ink: #f6f7fa;
+    --soft: #b9bfcb;
+    --line: #494c54;
+    --card: #2d2e32;
+    --raised: #33353a;
+    --blue: #a6c6ff;
+    --accent: #4178eb;
+    color: var(--ink);
+  }
+  .muse-storefront .muse-switch { background: #2a2b30; border-color: #36383e; }
+  .muse-header .muse-switch [role=tab], .muse-storefront .muse-orders-link { color: var(--soft); }
+  .muse-header .muse-switch [role=tab][aria-selected=true] { color: white; }
+  .muse-storefront .muse-switch-indicator { background: #41434b; box-shadow: 0 1px 4px #0001, inset 0 0 0 1px #ffffff12; }
+  .muse-storefront .muse-mobile-mark.mark-gpt { filter: invert(1); }
+  .muse-storefront .muse-mobile-mark.mark-mail { filter: none; }
+  .muse-storefront .muse-token-plans .is-selected .muse-token-plan-name { color: var(--blue); }
+  .muse-storefront :is(.muse-checkout-card, .muse-checkout-actions, .muse-dialog, .muse-toast) {
+    color: var(--ink);
+    background: var(--card);
+    border-color: #414248;
+    box-shadow: none;
+  }
+  .muse-storefront :is(.muse-token-plans label, .muse-mobile-methods label, .muse-input-wrap,
+    .muse-dialog input, .muse-dialog textarea, .muse-checkbox-art, .muse-dialog-x, .muse-report-button,
+    .muse-saved-orders button, .muse-order-actions button, .muse-delivery-fields button,
+    .muse-delivery-fields a, .muse-visit-source-options button) {
+    color: var(--ink);
+    background: var(--raised);
+    border-color: var(--line);
+  }
+  .muse-storefront :is(.muse-mobile-check, .muse-token-plan-check, .muse-checkbox-art) { border-color: #838b9b; }
+  .muse-storefront :is(.muse-token-plans label.is-selected, .muse-mobile-methods label:has(:checked)) {
+    border-color: #81abff;
+    background: #303b50;
+    box-shadow: 0 0 0 .5px #81abff;
+  }
+  .muse-storefront :is(.muse-token-plans .is-selected .muse-mobile-check,
+    .muse-token-plans .is-selected .muse-token-plan-check, .muse-agreement input:checked + .muse-checkbox-art) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: white;
+  }
+  .muse-storefront :is(.gpt-plan-summary, .muse-token-notice, .muse-mobile-review, .muse-status-message, .muse-visit-source) {
+    color: var(--soft);
+    border-color: #414e66;
+    background: #2b3546;
+  }
+  .muse-storefront .muse-input-wrap input::placeholder { color: #a8b0bf; }
+  .muse-storefront .muse-input-wrap:focus-within { border-color: #81abff; background: #25272c; }
+  .muse-storefront :is(.muse-input-wrap.has-error, .muse-input-wrap:has(input[aria-invalid=true])) { border-color: #ff9993; }
+  .muse-storefront :is(.muse-token-plans strong, .gpt-plan-title, .muse-token-plans legend,
+    .muse-email-field label, .muse-mobile-methods legend, .muse-token-plan-name, .muse-input-wrap input, .muse-token-notice strong,
+    .muse-terms-list strong, .custom-category-title, .muse-payment-amount, .muse-payment-details dd, .muse-delivery-fields code,
+    .muse-qr-total strong, .muse-support-number, .muse-visit-source h2, .gpt-plan-summary strong) { color: var(--ink); }
+  .muse-storefront :is(.muse-subtitle, .muse-checkout-viewport .muse-field-hint, .muse-checkout-viewport .muse-sales,
+    .muse-account-plans label > span:last-child, .muse-footer, .muse-back, .gpt-short-detail, .gpt-custom-detail, .gpt-plan-bottom small,
+    .muse-order-total div > span, .gpt-plan-summary p, .muse-terms-list p, .muse-agreement, .muse-mobile-review dt, .muse-dialog-subtitle,
+    .muse-payment-summary p, .muse-payment-details dt, .muse-payment-countdown, .muse-order-footnote, .muse-payment-dialog p,
+    .muse-payment-dialog small, .muse-saved-orders h3, .muse-order-lookup label, .muse-order-lookup > p:not(.muse-error)) {
+    color: var(--soft);
+    border-color: var(--line);
+  }
+  .muse-storefront :is(.muse-email-label button, .is-selected strong, .muse-order-total strong, .muse-mobile-methods label:has(:checked),
+    .gpt-plan-summary button, .muse-mobile-review > div:last-child dd, .muse-order-tools button,
+    .muse-token-notice a, .muse-save-qr, .muse-status-message, .muse-support-link:hover) { color: var(--blue); }
+  .muse-storefront .muse-checkout-card .muse-primary:not(:disabled), .muse-storefront .muse-dialog .muse-primary:not(:disabled) {
+    background: #3266da;
+    color: white;
+  }
+  .muse-storefront .muse-primary:disabled { background: #41434b; color: #aeb4be; }
+  .muse-storefront :is(.muse-terms-list li:first-child, .muse-required-badge) { background: #442f30; border-color: #734340; color: #ffb7b0; }
+  .muse-storefront :is(.muse-terms-list li:first-child p, .muse-terms-list li:first-child strong, .muse-error) { color: #ffb7b0; }
+  .muse-storefront :is(.muse-remark-box, .muse-qr-remark, .muse-visit-source .muse-visit-source-reward, .muse-remark-box small) {
+    color: #ffda9c;
+    border-color: #8a642b;
+    background: #453724;
+  }
+  .muse-storefront .muse-code-row input { color: #ffe1b2; background: #302819; border-color: #977037; }
+  .muse-storefront + .muse-search-content { color: #b9bfcb; }
+  .muse-storefront + .muse-search-content a { color: #a6c6ff; }
+}
