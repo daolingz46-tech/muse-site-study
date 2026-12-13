@@ -17,19 +17,37 @@ export type OrderStatus = "pending" | "reported" | "processing" | "complete" | "
 export function orderLink(order: Pick<StoreOrder, "id" | "token">) {
   return `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ""}/#order=${encodeURIComponent(order.id)}&token=${encodeURIComponent(order.token)}`;
 }
-export function PurchaseNotice({ onBack, onContinue, terms, title, paymentQrUrl, busy = false, error = "" }: {
+export function PurchaseNotice({ onBack, onContinue, terms, title, summary, paymentQrUrl, busy = false, error = "" }: {
   onBack: () => void; onContinue: () => void; terms: ReadonlyArray<{ title: string; body: string }>;
+  summary: { title: string; email: string; inviteCode: string; amount: string; method: "alipay" | "wechat" };
   title: string; paymentQrUrl: string; busy?: boolean; error?: string;
 }) {
   preload(paymentQrUrl, { as: "image" });
   const [seconds, setSeconds] = useState(5), [accepted, setAccepted] = useState(false);
-  useEffect(() => { const start = Date.now(); const timer = window.setInterval(() => setSeconds(Math.max(0, 5 - Math.floor((Date.now() - start) / 1000))), 200); return () => window.clearInterval(timer); }, []);
+  useEffect(() => {
+    const end = Date.now() + 5000;
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      setSeconds(remaining);
+      if (!remaining) window.clearInterval(timer);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, []);
   return <div className="muse-notice muse-step">
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" disabled={busy} onClick={onBack}><ArrowLeft size={15}/> 返回修改</button>
-      <h1 id="muse-checkout-title">购买须知</h1><p className="muse-subtitle">{title}</p>
+      <h1 id="muse-checkout-title">购买须知</h1>
+      <p className="muse-subtitle">
+        <span className="muse-desktop-title">{title}</span>
+        <span className="muse-mobile-title">{summary.title}</span>
+      </p>
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
+      <dl className="muse-mobile-review">
+        {summary.inviteCode && <div><dt>账号邀请码</dt><dd>{summary.inviteCode}</dd></div>}
+        <div><dt>{summary.inviteCode ? "联系邮箱" : "收件邮箱"}</dt><dd>{summary.email}</dd></div>
+        <div><dt>{summary.method === "wechat" ? "微信支付" : "支付宝"}</dt><dd>¥{summary.amount}</dd></div>
+      </dl>
       <ul className="muse-terms-list">{terms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
       <div className="muse-notice-agreement muse-agreement"><label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)}/><span className="muse-checkbox-art">{accepted && <Check size={11}/>}</span><span>我已阅读并同意以上购买须知</span></label></div>
       {error && <p className="muse-error" role="alert">{error}</p>}
@@ -46,6 +64,7 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
   const [qrLoad, setQrLoad] = useState<{ src: string; status: "ready" | "error" } | null>(null);
   const [qrRetry, setQrRetry] = useState(0);
   const inFlight = useRef(false), qrDialog = useRef<HTMLDialogElement>(null);
+  const codeField = useRef<HTMLInputElement>(null);
   const label = order.method === "wechat" ? "微信" : "支付宝", total = formatMoney(order.amountCents + order.feeCents);
   const expired = (order.status === "expired" || order.status === "cancelled") || (order.status === "pending" && remaining === 0);
   const canPay = order.status === "pending" && !expired;
@@ -75,7 +94,14 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
   }, [refresh, order.status]);
   async function copy(value: string, code = false) {
     try { await navigator.clipboard.writeText(value); if (code) setCopied(true); onNotify(code ? "订单码已复制，付款时请粘贴到备注" : "已复制"); }
-    catch { onNotify(code ? "请选中下面的订单码，长按或 Ctrl+C 复制" : "复制失败，请尝试手动复制"); }
+    catch {
+      if (code && !qrOpen && codeField.current) {
+        codeField.current.focus();
+        codeField.current.select();
+        codeField.current.setSelectionRange(0, order.code.length);
+        onNotify("请长按订单码，选择「复制」");
+      } else onNotify("复制失败，请尝试手动复制");
+    }
   }
   async function report() {
     if (reporting) return; setReporting(true);
@@ -95,7 +121,7 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
       {(canPay || expired) && <div className="muse-remark-box">
         <strong className="muse-remark-title">付款备注必须填写 4 位订单码</strong>
-        <div className="muse-code-row"><input aria-label="4 位订单码" readOnly value={order.code} onCopy={e => { const input = e.currentTarget; if (input.selectionStart === 0 && input.selectionEnd === 4) setCopied(true); }} onFocus={e => e.target.select()}/><button type="button" onClick={() => void copy(order.code, true)}><Copy size={16}/>{copied ? "已复制 ✓" : "复制订单码"}</button></div>
+        <div className="muse-code-row"><input ref={codeField} aria-label="4 位订单码" readOnly value={order.code} onCopy={e => { const input = e.currentTarget; if (input.selectionStart === 0 && input.selectionEnd === 4) setCopied(true); }} onFocus={e => e.target.select()}/><button type="button" onClick={() => void copy(order.code, true)}><Copy size={16}/>{copied ? "已复制 ✓" : "复制订单码"}</button></div>
         <p>在{label}付款界面的<strong>「添加备注 / 付款说明」</strong>中粘贴 <b>{order.code}</b>，方便店主核对到账。不要填写邀请码代替订单码。</p>
         <label className="muse-remark-agree"><input type="checkbox" disabled={!copied} checked={remark} onChange={e => setRemark(e.target.checked)}/>我会在付款备注中填写 {order.code}</label>
         {!copied && <small>第 1 步：先复制订单码，再勾选确认。</small>}

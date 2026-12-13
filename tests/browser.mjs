@@ -15,8 +15,9 @@ try {
   await page.getByRole("tab", { name: "Muse Token" }).click();
   await page.locator('input[name="token-plan"][value="100"]').check();
   await page.getByLabel("账号邀请码").fill("BROWSER-CHECK-INVITE");
-  await page.getByRole("combobox", { name: "支付方式" }).selectOption("wechat");
-  await page.getByRole("checkbox").check(); await page.getByRole("button", { name: "确认订单" }).click();
+  await page.getByLabel("联系邮箱").fill("mobile@example.com");
+  await page.getByRole("radio", { name: "微信支付" }).check();
+  await page.getByRole("button", { name: "确认订单" }).click();
   await page.getByRole("checkbox").check(); await page.getByRole("button", { name: "继续下单", exact: true }).click({ timeout: 10000 });
   const code = page.getByRole("textbox", { name: "4 位订单码" }); await expect(code).toHaveValue(/^\d{4}$/);
   const codeText = await code.inputValue(); const link = page.url();
