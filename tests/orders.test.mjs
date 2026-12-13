@@ -316,6 +316,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const before = supplierPurchases;
     assert.equal((await call("/api/admin/supplier-deliver", { id: account.id }, session)).status, 200);
     assert.equal(supplierPurchases, before + 1); assert.equal(supplierGoods, "G37376813");
+    assert.ok(supplierRemark === "订单码:" + account.code + " 平台订单:" + account.id, "采购备注只应包含本笔订单的两个编号");
     const mail = sentMessages.find(item => item.to === "muse-buyer@example.com" && item.text.includes("muse@example.com"));
     assert.ok(mail); assert.match(mail.text, /Muse 登录账号/); assert.match(mail.text, /邮箱密码：mailpass/); assert.match(mail.text, /邮箱验证码获取地址/);
     assert.equal((await call("/api/admin/send-delivery", { id: account.id, card: "OTHER" }, session)).status, 409);

@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
-import { Eye, EyeOff, MessageCircle, Plus } from "lucide-react";
+import Image from "next/image";
+import {
+  ArrowRight, Bell, Check, ChevronDown, CircleCheck, Clock3, Copy, Download, Eye, EyeOff,
+  FileImage, HandCoins, Link2, LogOut, MessageCircle, ReceiptText, RefreshCw, Search,
+  ShieldCheck, Smartphone, Store, Tags, UploadCloud, Wallet,
+} from "lucide-react";
 import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
 
@@ -11,7 +16,7 @@ type AgentOrder = { code: string; title: string; status: string; createdAt: numb
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 type Withdrawal = { id: string; amountCents: number; status: string; requestedAt: number; dueAt: number | null };
 type PendingWithdrawal = { requestId: string; amountCents: number; uncertain: boolean; payoutCodeId: string };
-const statusNames: Record<string, string> = { pending: "待付款", reported: "待核款", processing: "处理中", complete: "已完成", expired: "已过期" };
+const statusNames: Record<string, string> = { pending: "待付款", reported: "待核款", processing: "处理中", complete: "已完成", expired: "已过期", cancelled: "已取消" };
 
 class AgentRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -64,10 +69,206 @@ function recoverWithdrawal(agentId: string): PendingWithdrawal | null {
 }
 const withdrawalStatus: Record<string, string> = { pending: "待店主审核", approved: "已批准，等待人工打款", paying: "打款处理中", paid: "已打款", rejected: "已拒绝", unknown: "待店主核实" };
 
+
+type AgentPrice = { productKey: string; name: string; priceCents: number; category: string; commissionCents: number | null };
+
+function PushGuide() {
+  return <details className="agent-push-guide">
+    <summary><Smartphone size={16}/>手机推送设置教程 <ChevronDown size={16}/></summary>
+    <div className="agent-push-guide-content">
+      <section>
+        <h2>iPhone / iPad</h2>
+        <ol>
+          <li>请使用 iOS 或 iPadOS 16.4 及以上版本，在 Safari 打开代理工作台。</li>
+          <li>点「分享」，选择「添加到主屏幕」，再从主屏幕打开工作台并登录。</li>
+          <li>点「开启手机推送」，允许系统通知。点「测试手机推送」检查是否收到通知。</li>
+        </ol>
+        <p>若未收到，请检查「设置 → 通知 → 代理工作台」、专注模式和网络。</p>
+      </section>
+      <section>
+        <h2>安卓手机</h2>
+        <ol>
+          <li>用 Chrome 打开代理工作台并登录。</li>
+          <li>点「开启手机推送」，允许系统通知，再点「测试手机推送」。</li>
+          <li>如需桌面入口，在浏览器菜单中选择「添加到主屏幕」或「安装应用」。</li>
+        </ol>
+        <p>若未收到，请检查「设置 → 网站设置 → 通知」、手机通知权限和网络。</p>
+      </section>
+      <p>只提醒通过你的推广链接产生的新订单。退出账号会关闭当前设备的订阅，下次登录后请重新开启。</p>
+    </div>
+  </details>;
+}
+
+function Promotion({ link }: { link: string }) {
+  const [posterStyle, setPosterStyle] = useState<"blue" | "green">("blue");
+  const [poster, setPoster] = useState("");
+  const [posterFailed, setPosterFailed] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  useEffect(() => {
+    let active = true;
+    async function makePoster() {
+      const qr = document.createElement("canvas");
+      await QRCode.toCanvas(qr, link, { width: 460, margin: 3, errorCorrectionLevel: "M" });
+      const canvas = document.createElement("canvas");
+      canvas.width = 720;
+      canvas.height = 900;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("缺少画布支持");
+      ctx.fillStyle = posterStyle === "blue" ? "#204fc3" : "#12674d";
+      ctx.fillRect(0, 0, 720, 900);
+      ctx.fillStyle = "#fff";
+      ctx.textAlign = "center";
+      ctx.font = "bold 58px sans-serif";
+      ctx.fillText("卡密大王", 360, 125);
+      ctx.font = "30px sans-serif";
+      ctx.fillText("扫码访问专属推广商店", 360, 190);
+      ctx.fillRect(110, 245, 500, 500);
+      ctx.drawImage(qr, 130, 265);
+      ctx.font = "28px sans-serif";
+      ctx.fillText("长按保存图片 · 扫码进入", 360, 815);
+      if (active) setPoster(canvas.toDataURL("image/png"));
+    }
+    void makePoster().catch(() => { if (active) setPosterFailed(true); });
+    return () => { active = false; };
+  }, [link, posterStyle]);
+  async function copyLink() {
+    try { await navigator.clipboard.writeText(link); setFeedback("推广链接已复制"); }
+    catch { setFeedback("复制失败，请手动选中推广链接复制"); }
+  }
+  return <section className="agent-card agent-share" id="agent-share">
+    <div>
+      <h2><Link2/>推广链接</h2>
+      <p className="agent-hint">客户通过专属链接或二维码进店下单，订单会记在你名下。以后直接访问商店下单按自然流量处理。</p>
+      <div className="agent-link-row">
+        <input id="agent-link" aria-label="你的推广链接" readOnly value={link} onFocus={event => event.currentTarget.select()}/>
+        <button className="agent-primary" type="button" onClick={() => void copyLink()}><Copy/>复制链接</button>
+      </div>
+      {feedback && <p className="agent-feedback" role="status">{feedback}</p>}
+    </div>
+    <div className="agent-poster-block">
+      {poster && <Image unoptimized className="agent-poster" width={144} height={180} src={poster} alt="你的专属推广二维码"/>}
+      <div>
+        <h3>推广二维码</h3>
+        <div className="agent-poster-buttons">
+          {(["blue", "green"] as const).map(style => <button key={style} type="button" className="agent-secondary"
+            aria-pressed={posterStyle === style} onClick={() => {
+              if (posterStyle !== style) { setPoster(""); setPosterFailed(false); setPosterStyle(style); }
+            }}>{style === "blue" ? "蓝色" : "绿色"}</button>)}
+        </div>
+        {poster ? <a className="agent-secondary" href={poster} download="推广二维码.png"><Download/>保存推广图片</a> :
+          <p className="agent-hint">{posterFailed ? "二维码生成失败，请使用推广链接。" : "正在生成图片…"}</p>}
+        <p className="agent-hint">手机可长按图片保存</p>
+      </div>
+    </div>
+  </section>;
+}
+
+function AgentCatalog() {
+  const [prices, setPrices] = useState<AgentPrice[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const data = await agentRequest("/api/agent/prices") as { items: AgentPrice[] };
+        if (!Array.isArray(data?.items)) throw new Error("缺少商品信息");
+        if (active) { setPrices(data.items); setFailed(false); }
+      } catch { if (active) setFailed(true); }
+    };
+    void load();
+    const refresh = () => { if (!document.hidden) void load(); };
+    const timer = window.setInterval(refresh, 10000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, []);
+  const matching = prices?.filter(item => (item.category + " " + item.name).toLowerCase().includes(query.trim().toLowerCase())) ?? [];
+  const groups = new Map<string, AgentPrice[]>();
+  for (const item of matching) {
+    const group = groups.get(item.category);
+    if (group) group.push(item);
+    else groups.set(item.category, [item]);
+  }
+  return <section className="agent-card" id="agent-catalog">
+    <div className="agent-card-heading">
+      <h2><Tags/>商品价格与佣金</h2>
+      <label className="agent-search"><Search/><input type="search" aria-label="搜索推广商品" value={query} onChange={event => setQuery(event.target.value)} placeholder="输入商品名或分类"/></label>
+    </div>
+    <p className="agent-hint">佣金按客户下单时的规则计算。价格与佣金每 10 秒更新一次。</p>
+    {failed && <p className="agent-error" role="alert">暂时无法更新商品信息，系统将自动重试。</p>}
+    {!prices && !failed && <p role="status">正在读取商品…</p>}
+    {prices && !matching.length && <div className="agent-empty">{prices.length ? "没有匹配的商品" : "暂无推广商品"}</div>}
+    {[...groups].map(([category, items]) => <div className="agent-category" key={category}>
+      <h3>{category}</h3>
+      <div className="agent-price-grid">{items.map(item => <article key={item.productKey}>
+        <strong>{item.name}</strong>
+        <span>售价 {money(item.priceCents)}</span>
+        <span>每单佣金 <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></span>
+      </article>)}</div>
+    </div>)}
+  </section>;
+}
+
+function commissionLabel(order: AgentOrder) {
+  if (order.ruleVersion === 0) return "未配置佣金";
+  if (order.commissionState === "review") return "佣金待店主核查";
+  if (order.commissionState === "hold") return "佣金已冻结";
+  if (order.commissionState === "refunded") return "佣金已冲正";
+  const stage = order.commissionState === "pending" ? "待结算（T+1）" : order.commissionState === "matured" ? "已到结算日" : "等待核款及交付";
+  return stage + " · 佣金 " + money(order.commissionCents);
+}
+
+function OrderHistory({ orders }: { orders: AgentOrder[] }) {
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("");
+  const [limit, setLimit] = useState(8);
+  const matches = orders.filter(item =>
+    (!status || item.status === status) && (item.code + " " + item.title).toLowerCase().includes(query.trim().toLowerCase())
+  );
+  return <section className="agent-card" id="agent-orders">
+    <div className="agent-card-heading">
+      <h2><ReceiptText/>最近订单 <small>{matches.length} 笔</small></h2>
+      <div className="agent-filters">
+        <label className="agent-search"><Search/><input type="search" aria-label="搜索推广订单" placeholder="订单码或商品名称"
+          value={query} onChange={event => { setQuery(event.target.value); setLimit(8); }}/></label>
+        <select aria-label="订单状态" value={status} onChange={event => { setStatus(event.target.value); setLimit(8); }}>
+          <option value="">全部状态</option>
+          {Object.entries(statusNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </div>
+    </div>
+    <p className="agent-hint">最多显示最近 100 笔订单。佣金以结算概览中的到账情况为准。</p>
+    {!matches.length ? <div className="agent-empty">{orders.length ? "没有匹配的订单，请调整筛选条件" : "暂无推广订单"}</div> :
+      <div className="agent-orders">{matches.slice(0, limit).map((order, index) => <article className="agent-order" key={order.code + "-" + order.createdAt + "-" + index}>
+        <div><strong>{order.title}</strong><p>订单码 {order.code} · {displayDate(order.createdAt)}</p></div>
+        <div className="agent-order-end">
+          <span className="agent-status" data-status={order.status}>{statusNames[order.status] || "状态待确认"}</span>
+          <span>{commissionLabel(order)}</span>
+        </div>
+      </article>)}</div>}
+    {limit < matches.length && <button className="agent-secondary agent-more" type="button" onClick={() => setLimit(limit + 12)}>显示更多订单<ChevronDown/></button>}
+  </section>;
+}
+
+function BalanceOverview({ balance }: { balance: Balance }) {
+  return <section className="agent-card agent-overview" aria-labelledby="agent-balance-heading">
+    <div className="agent-card-heading">
+      <h2 id="agent-balance-heading"><Wallet/>结算概览</h2>
+      <a className="agent-primary" href="#agent-settlement">提现与记录<ArrowRight/></a>
+    </div>
+    <div className="agent-balances">
+      <div><span><Wallet/>可申请提现</span><strong>{money(balance.availableCents)}</strong></div>
+      <div><span><Clock3/>待结算</span><strong>{money(balance.pendingCents)}</strong></div>
+      <div><span><HandCoins/>提现处理中</span><strong>{money(balance.reservedCents)}</strong></div>
+      <div><span><CircleCheck/>已打款</span><strong>{money(balance.paidCents)}</strong></div>
+    </div>
+    {!balance.hasHold && (balance.debtCents > 0 || balance.reserveShortfallCents > 0) && <p className="agent-error">佣金调整后{balance.debtCents > 0 ? `存在 ${money(balance.debtCents)} 待抵扣金额` : "提现预留款需要核查"}，请联系店主。</p>}
+    {balance.hasHold && <p className="agent-error">佣金正在核查，暂不可申请提现，请联系店主。</p>}
+    <p className="agent-hint">订单确认收款并交付后，次日结算。店主批准提现后，次日安排人工打款。均按北京时间计算。</p>
+  </section>;
+}
 export function AgentWorkbench() {
   const [agent, setAgent] = useState<Agent | null>(null);
-  const [posterStyle,setPosterStyle]=useState<"blue"|"green">("blue"),[poster,setPoster]=useState("");
-  useEffect(()=>{if(!agent){setPoster("");return;}let active=true;async function make(){const canvas=document.createElement("canvas");canvas.width=720;canvas.height=900;const ctx=canvas.getContext("2d");if(!ctx)return;ctx.fillStyle=posterStyle==="blue"?"#163d79":"#12674d";ctx.fillRect(0,0,720,900);ctx.fillStyle="#fff";ctx.textAlign="center";ctx.font="bold 58px sans-serif";ctx.fillText("卡密大王",360,125);ctx.font="30px sans-serif";ctx.fillText("扫码访问专属推广商店",360,190);ctx.fillStyle="#fff";ctx.fillRect(110,245,500,500);const qr=document.createElement("canvas");await QRCode.toCanvas(qr,`https://musetoken.store/?ref=${agent!.referralCode}`,{width:460,margin:3,errorCorrectionLevel:"M"});ctx.drawImage(qr,130,265);ctx.fillStyle="#fff";ctx.font="28px sans-serif";ctx.fillText("长按保存图片 · 扫码进入",360,815);if(active)setPoster(canvas.toDataURL("image/png"));}void make();return()=>{active=false;};},[agent,posterStyle]);
   const [orders, setOrders] = useState<AgentOrder[]>([]);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
@@ -78,8 +279,6 @@ export function AgentWorkbench() {
   const [notice, setNotice] = useState("");
   const [balance, setBalance] = useState<Balance | null>(null);
   const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
-  const [prices,setPrices]=useState<{productKey:string;name:string;priceCents:number;category:string;commissionCents:number|null}[]>([]);
-  useEffect(()=>{if(!agent)return;let active=true;const load=()=>void agentRequest("/api/agent/prices").then(value=>{if(active)setPrices((value as {items:typeof prices}).items)}).catch(()=>{});load();const timer=window.setInterval(load,10000);return()=>{active=false;window.clearInterval(timer);};},[agent]);
   const [payoutMethod,setPayoutMethod]=useState<"alipay"|"wechat">("alipay"), [payoutImage,setPayoutImage]=useState<File|null>(null);
   const [pushEndpoint,setPushEndpoint]=useState("");
   const [pushBusy,setPushBusy]=useState(false);
@@ -100,6 +299,7 @@ export function AgentWorkbench() {
   const [withdrawalAmount, setWithdrawalAmount] = useState("");
   const [pendingWithdrawal, setPendingWithdrawal] = useState<PendingWithdrawal | null>(null);
   const withdrawalInFlight = useRef(false);
+  const payoutFile = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -109,7 +309,7 @@ export function AgentWorkbench() {
       setOrders(nextOrders);
       setBalance(nextBalance); setWithdrawals(nextWithdrawals);
       setPendingWithdrawal(recoverWithdrawal(current.id));
-    } catch (cause) { setAgent(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); throw cause; }
+    } catch (cause) { setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); throw cause; }
   }, []);
   useEffect(() => {
     let active = true;
@@ -141,22 +341,17 @@ export function AgentWorkbench() {
   async function logout() {
     if (busy) return;
     setBusy(true); setError("");
-    try { if(pushEndpoint){await agentRequest("/api/agent/push-unsubscribe",{endpoint:pushEndpoint});const reg=await navigator.serviceWorker.getRegistration("/agent/");const sub=await reg?.pushManager.getSubscription();await sub?.unsubscribe();setPushEndpoint("");} await agentRequest("/api/agent/logout", {}); setAgent(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
+    try { if(pushEndpoint){await agentRequest("/api/agent/push-unsubscribe",{endpoint:pushEndpoint});const reg=await navigator.serviceWorker.getRegistration("/agent/");const sub=await reg?.pushManager.getSubscription();await sub?.unsubscribe();setPushEndpoint("");} await agentRequest("/api/agent/logout", {}); setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
     catch (cause) {
-      if (cause instanceof AgentRequestError && cause.status === 401) { setAgent(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
+      if (cause instanceof AgentRequestError && cause.status === 401) { setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
       else setError(errorMessage(cause));
     }
     finally { setBusy(false); }
   }
-  async function copyLink() {
-    if (!agent) return;
-    try { await navigator.clipboard.writeText(`https://musetoken.store/?ref=${agent.referralCode}`); setNotice("推广链接已复制"); }
-    catch { setNotice("复制失败，请手动选择上方链接复制"); }
-  }
   async function refreshOrders() {
     if (busy) return;
     setBusy(true); setError("");
-    try { await refresh(); setNotice("订单已更新"); }
+    try { await refresh(); setNotice("订单和结算信息已更新"); }
     catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
@@ -189,6 +384,7 @@ export function AgentWorkbench() {
       await agentRequest("/api/agent/withdrawals", { amountCents: pending.amountCents, requestId: pending.requestId, expectedAgentId: agent.id, payoutCodeId:pending.payoutCodeId });
       submitted = true;
       sessionStorage.removeItem(withdrawalKey(agent.id)); setPendingWithdrawal(null); setWithdrawalAmount(""); setPayoutImage(null);
+      if (payoutFile.current) payoutFile.current.value = "";
       setNotice("提现申请已提交，等待店主审核。");
       await refresh();
     } catch (cause) {
@@ -199,47 +395,108 @@ export function AgentWorkbench() {
     } finally { withdrawalInFlight.current = false; setBusy(false); }
   }
 
+
+  if (!agent) return <main className="agent-page agent-auth">
+    <section className="agent-card agent-login">
+      <div className="agent-auth-icon"><ShieldCheck size={29}/></div>
+      <span className="agent-brand">卡密大王</span>
+      <h1>登录代理工作台</h1>
+      {loading ? <p className="agent-hint" role="status">正在连接工作台…</p> : <>
+        <p className="agent-hint">请使用店主提供的代理编号和登录密码。</p>
+        <form onSubmit={login}>
+          <label htmlFor="agent-code">代理编号</label>
+          <input id="agent-code" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={code}
+            onChange={event => setCode(event.target.value)} placeholder="输入代理编号" maxLength={32}/>
+          <label htmlFor="agent-password">登录密码</label>
+          <div className="agent-password-field">
+            <input id="agent-password" type={showPassword ? "text" : "password"} autoComplete="current-password" required
+              value={password} onChange={event => setPassword(event.target.value)} placeholder="输入登录密码" maxLength={256}/>
+            <button type="button" aria-label={showPassword ? "隐藏密码" : "显示密码"} aria-pressed={showPassword}
+              onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={19}/> : <Eye size={19}/>}</button>
+          </div>
+          {error && <p className="agent-error" role="alert">{error}</p>}
+          <button type="submit" className="agent-primary" disabled={busy}>{busy ? "正在登录…" : "登录"}<ArrowRight/></button>
+        </form>
+        <PushGuide/>
+      </>}
+    </section>
+  </main>;
+
   return <main className="agent-page">
     <div className="agent-shell">
-      <header className="agent-header"><div><span className="agent-brand">卡密大王</span><h1>代理工作台</h1><p>推广链接与订单记录</p></div>{agent && <div><button type="button" className="agent-text-button" disabled={pushBusy} onClick={() => void enablePush()}>{pushBusy ? "连接中…" : pushEndpoint ? "测试手机推送" : "开启手机推送"}</button><button type="button" className="agent-text-button" disabled={busy} onClick={() => void logout()}>退出登录</button></div>}</header>
-      <details className="agent-push-guide">
-        <summary>手机推送设置教程 <span>iPhone / 安卓</span></summary>
-        <div className="agent-push-guide-content">
-          <section><h2>iPhone / iPad</h2><ol><li>请确认系统为 iOS / iPadOS 16.4 或更高版本。用 Safari 打开代理工作台。</li><li>点击浏览器的“分享”按钮，选择“添加到主屏幕”。</li><li>从主屏幕上的“代理工作台”图标打开，登录代理账号。</li><li>点击页面顶部“开启手机推送”，在系统弹窗中选择允许；再点击“测试手机推送”检查通知。</li></ol><p>如未收到，在手机“设置 → 通知 → 代理工作台”中检查通知权限，并检查专注模式和网络。</p></section>
-          <section><h2>安卓手机</h2><ol><li>使用 Chrome 浏览器打开代理工作台并登录。</li><li>点击页面顶部“开启手机推送”，在通知弹窗中选择允许；再点击“测试手机推送”检查通知。</li><li>如需桌面快捷入口，可在 Chrome 右上角菜单选择“添加到主屏幕”或“安装应用”；具体名称可能因手机不同而变化。</li></ol><p>如未收到，请在 Chrome 的“设置 → 网站设置 → 通知”中允许本站通知，同时检查手机的通知权限和网络。</p></section>
-          <p>只有通过你的推广链接产生的新订单会提醒。退出代理账号会关闭当前设备的订阅；下次登录后请重新开启。</p>
+      <header className="agent-header">
+        <div><span className="agent-brand"><Store size={17}/>卡密大王</span><h1>代理工作台</h1></div>
+        <div className="agent-actions">
+          <button type="button" className="agent-secondary" disabled={busy} onClick={() => void refreshOrders()}><RefreshCw/>刷新</button>
+          <button type="button" className="agent-secondary" disabled={pushBusy} onClick={() => void enablePush()}>
+            <Bell/>{pushBusy ? "连接中…" : pushEndpoint ? "测试手机推送" : "开启手机推送"}
+          </button>
+          <button type="button" className="agent-secondary" disabled={busy} onClick={() => void logout()}><LogOut/>退出登录</button>
         </div>
-      </details>
-      {agent && pushMessage && <p className={pushMessage.error ? "agent-error agent-push-message" : "agent-notice agent-push-message"} role={pushMessage.error ? "alert" : "status"}>{pushMessage.text}</p>}
-      {loading ? <section className="agent-card"><p className="agent-muted">正在加载…</p></section> : !agent ? <section className="agent-card agent-login">
-        <h2>登录代理工作台</h2><p className="agent-muted">请输入店主提供的代理编号和密码。</p>
-        <form onSubmit={login}><label htmlFor="agent-code">代理编号</label><input id="agent-code" autoComplete="username" required value={code} onChange={event => setCode(event.target.value)} placeholder="输入代理编号" maxLength={32} />
-          <label htmlFor="agent-password">登录密码</label><div className="agent-password-field"><input id="agent-password" type={showPassword ? "text" : "password"} autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} placeholder="输入登录密码" maxLength={256} /><button type="button" aria-label={showPassword ? "隐藏密码" : "显示密码"} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={20}/> : <Eye size={20}/>}</button></div>
-          {error && <p className="agent-error" role="alert">{error}</p>}<button type="submit" className="agent-primary" disabled={busy}>{busy ? "正在登录…" : "登录"}</button>
-        </form>
-      </section> : <>
-        <section className="agent-card"><div className="agent-card-heading"><div><span className="agent-eyebrow">推广中心</span><h2>你好，{agent.name}</h2></div></div>
-          <p className="agent-muted">将专属链接分享给客户，通过链接进入并下单的订单会记录在这里。</p>
-          <label className="agent-link-label" htmlFor="agent-link">你的推广链接</label><div className="agent-link-row"><input id="agent-link" readOnly value={`https://musetoken.store/?ref=${agent.referralCode}`} onFocus={event => event.currentTarget.select()} /><button className="agent-primary" type="button" onClick={() => void copyLink()}>复制链接</button></div>
-          <p className="agent-hint">客户以后自行直接访问商店下单，订单将按自然流量处理。</p>
-        </section>
-        <section className="agent-card"><div className="agent-card-heading"><div><span className="agent-eyebrow">推广商品</span><h2>商品价格与佣金</h2></div></div><p className="agent-hint">客户通过你的推广链接下单，每单佣金按下单时的规则计算；页面约每 10 秒更新。</p>{Object.entries(prices.reduce<Record<string,typeof prices>>((groups,item)=>{(groups[item.category] ||= []).push(item);return groups;},{})).map(([category,items])=><div key={category}><h3 className="agent-withdraw-title">{category}</h3><div className="agent-price-grid">{items.map(item=><article className="agent-price-item" key={item.productKey}><strong>{item.name}</strong><p>商品售价 {money(item.priceCents)}</p><p>每单佣金 <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></p></article>)}</div></div>)}</section>
-        <section className="agent-card"><h2>我的推广二维码</h2><p className="agent-hint">二维码对应你的专属推广链接，保存后可分享给客户。</p><div className="agent-poster-buttons"><button type="button" className="agent-secondary" aria-pressed={posterStyle==="blue"} onClick={()=>setPosterStyle("blue")}>蓝色款</button><button type="button" className="agent-secondary" aria-pressed={posterStyle==="green"} onClick={()=>setPosterStyle("green")}>绿色款</button></div>{poster && <><img className="agent-poster" src={poster} alt="你的专属推广二维码"/><p className="agent-hint">手机可长按图片保存，电脑可点击下载。</p><a className="agent-primary agent-poster-download" href={poster} download="推广二维码.png">保存推广图片</a></>}</section>
-        {balance && <section className="agent-card"><div className="agent-card-heading"><div><span className="agent-eyebrow">佣金与提现</span><h2>结算概览</h2></div><button type="button" className="agent-secondary" disabled={busy} onClick={() => void refreshOrders()}>刷新</button></div>
-          <div className="agent-balances"><div><span>可申请提现</span><strong>{money(balance.availableCents)}</strong></div><div><span>待结算</span><strong>{money(balance.pendingCents)}</strong></div><div><span>提现处理中</span><strong>{money(balance.reservedCents)}</strong></div><div><span>已打款</span><strong>{money(balance.paidCents)}</strong></div></div>
-          {!balance.hasHold && (balance.debtCents > 0 || balance.reserveShortfallCents > 0) && <p className="agent-error">佣金调整后{balance.debtCents > 0 ? `存在 ${money(balance.debtCents)} 待抵扣金额` : "提现预留款需要核查"}，请联系店主。</p>}
-          {balance.hasHold && <p className="agent-error">佣金正在核查，暂不可申请提现，请联系店主。</p>}
-          <p className="agent-hint">订单确认收款并完成交付后，次日（北京时间自然日）结算。提现需店主审核，批准后的次日安排人工打款。建议优先使用支付宝，便于店主优先处理。</p>
-          {error && <p className="agent-error" role="alert">{error}</p>}{notice && <p className="agent-notice" role="status">{notice}</p>}
-          <form className="agent-withdraw" onSubmit={submitWithdrawal}><span className="agent-payout-label">收款方式</span><div className="agent-payout-methods" role="radiogroup" aria-label="收款方式">{(["alipay","wechat"] as const).map(method=><button key={method} type="button" role="radio" aria-checked={payoutMethod===method} className={`agent-payout-method ${payoutMethod===method ? "selected" : ""}`} disabled={busy || !!pendingWithdrawal} onClick={()=>setPayoutMethod(method)}><span className={`agent-payment-logo ${method}`} aria-hidden="true">{method === "alipay" ? "支" : <MessageCircle size={20}/>}</span><span>{method === "alipay" ? "支付宝" : "微信"}{method === "alipay" && <small>推荐</small>}</span></button>)}</div><span className="agent-payout-label">上传本人收款码</span><label className={`agent-upload-box ${busy || pendingWithdrawal ? "disabled" : ""}`} htmlFor="payout-image"><Plus size={28}/><strong>{payoutImage ? "更换收款码" : "点击上传收款码"}</strong><small>{payoutImage ? payoutImage.name : "PNG 或 JPG，最大 500 KB"}</small><input id="payout-image" type="file" accept="image/png,image/jpeg" disabled={busy || !!pendingWithdrawal} onChange={event=>setPayoutImage(event.target.files?.[0] || null)}/></label><p className="agent-hint">请确认收款码与所选方式一致，申请后店主将据此人工转账。</p><label htmlFor="withdraw-amount">提现金额（元）</label><div className="agent-link-row"><input id="withdraw-amount" type="text" inputMode="decimal" value={pendingWithdrawal ? (pendingWithdrawal.amountCents / 100).toFixed(2) : withdrawalAmount} onChange={event => setWithdrawalAmount(event.target.value)} disabled={busy || !!pendingWithdrawal} placeholder="输入提现金额" /><button type="submit" className="agent-primary" disabled={busy || (!pendingWithdrawal && balance.availableCents <= 0)}>{busy ? "处理中…" : pendingWithdrawal ? "重试同一申请" : "申请提现"}</button></div></form>
-          {pendingWithdrawal && <p className="agent-error">上一笔 {money(pendingWithdrawal.amountCents)} 申请结果尚未确认，请重试同一申请或联系店主核实，避免重复申请。</p>}
-          <h3 className="agent-withdraw-title">提现记录</h3>{!withdrawals.length ? <div className="agent-empty">暂无提现申请</div> : <div className="agent-orders">{withdrawals.map(item => <article className="agent-order" key={item.id}><div><strong>{money(item.amountCents)}</strong><p>申请时间 {displayDate(item.requestedAt)}{item.dueAt ? ` · 计划打款 ${displayDate(item.dueAt)}` : ""}</p></div><div className="agent-order-end"><span>{withdrawalStatus[item.status] || "状态待确认"}</span></div></article>)}</div>}
-        </section>}
-        <section className="agent-card"><div className="agent-card-heading"><div><span className="agent-eyebrow">订单记录</span><h2>最近订单</h2></div><button type="button" className="agent-secondary" disabled={busy} onClick={() => void refreshOrders()}>{busy ? "刷新中…" : "刷新"}</button></div>
-          <p className="agent-hint">显示最近 100 笔订单；金额为下单时的佣金规则记录，到账情况请查看结算概览。</p>
-          {!orders.length ? <div className="agent-empty">暂无推广订单</div> : <div className="agent-orders">{orders.map((order, index) => <article className="agent-order" key={`${order.code}-${order.createdAt}-${index}`}><div><strong>{order.title}</strong><p>订单码 {order.code} · {new Date(order.createdAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}</p></div><div className="agent-order-end"><span>{statusNames[order.status] || "状态待确认"}</span><b>{order.ruleVersion === 0 ? "未配置佣金" : order.commissionState === "review" ? "佣金待店主核查" : order.commissionState === "hold" ? "佣金已冻结" : order.commissionState === "refunded" ? "佣金已冲正" : `${order.commissionState === "pending" ? "待结算（T+1）" : order.commissionState === "matured" ? "已到结算日" : "等待核款及交付"} · 佣金 ¥${(order.commissionCents / 100).toFixed(2)}`}</b></div></article>)}</div>}
-        </section>
-      </>}
+      </header>
+      <div className="agent-welcome"><strong>你好，{agent.name}</strong><PushGuide/></div>
+      {pushMessage && <p className={pushMessage.error ? "agent-error" : "agent-notice"} role={pushMessage.error ? "alert" : "status"}>{pushMessage.text}</p>}
+      <nav className="agent-nav" aria-label="代理工作台快捷入口">
+        <a href="#agent-share"><Link2/>推广链接</a>
+        <a href="#agent-orders"><ReceiptText/>最近订单</a>
+        <a href="#agent-settlement"><HandCoins/>佣金提现</a>
+        <a href="#agent-catalog"><Tags/>商品佣金</a>
+      </nav>
+      {(error || notice) && <div className="agent-message">
+        {error ? <p className="agent-error" role="alert">{error}</p> : <p className="agent-notice" role="status">{notice}</p>}
+        <button type="button" aria-label="关闭提示" onClick={() => { setError(""); setNotice(""); }}>×</button>
+      </div>}
+      {balance && <BalanceOverview balance={balance}/>}
+      <Promotion key={agent.referralCode} link={`https://musetoken.store/?ref=${agent.referralCode}`}/>
+      <OrderHistory orders={orders}/>
+      {balance && <section className="agent-card" id="agent-settlement">
+        <h2><HandCoins/>佣金提现</h2>
+        <p className="agent-hint">可申请 {money(balance.availableCents)}，店主审核通过后次日安排人工打款。请确认收款码与所选方式一致。</p>
+        <div className="agent-settlement-layout">
+          <form className="agent-withdraw" onSubmit={submitWithdrawal}>
+            {pendingWithdrawal ? <p className="agent-error" role="alert">上一笔 {money(pendingWithdrawal.amountCents)} 申请结果尚未确认。请重试同一申请或联系店主核实，避免重复申请。</p> : <>
+              <fieldset className="agent-payout-methods" disabled={busy}>
+                <legend>收款方式</legend>
+                {(["alipay", "wechat"] as const).map(method => <label className="agent-payout-method" key={method}>
+                  <input type="radio" name="payout-method" checked={payoutMethod === method} onChange={() => setPayoutMethod(method)}/>
+                  <span className={`agent-payment-logo ${method}`} aria-hidden="true">{method === "alipay" ? "支" : <MessageCircle size={18}/>}</span>
+                  {method === "alipay" ? "支付宝" : "微信"}{method === "alipay" && <small>推荐</small>}
+                  {payoutMethod === method && <Check size={15}/>}
+                </label>)}
+              </fieldset>
+              <label className="agent-upload-box">
+                {payoutImage ? <FileImage size={23}/> : <UploadCloud size={23}/>}
+                <strong>{payoutImage ? "更换收款码" : "上传本人收款码"}</strong>
+                <small>{payoutImage ? payoutImage.name : "PNG 或 JPG，最大 500 KB"}</small>
+                <input id="payout-image" ref={payoutFile} type="file" accept="image/png,image/jpeg" disabled={busy}
+                  onChange={event => setPayoutImage(event.target.files?.[0] || null)}/>
+              </label>
+            </>}
+            <label htmlFor="withdraw-amount">提现金额（元）</label>
+            <div className="agent-link-row">
+              <input id="withdraw-amount" type="text" inputMode="decimal" value={pendingWithdrawal ? (pendingWithdrawal.amountCents / 100).toFixed(2) : withdrawalAmount}
+                onChange={event => setWithdrawalAmount(event.target.value)} disabled={busy || !!pendingWithdrawal} placeholder="输入提现金额"/>
+              <button type="submit" className="agent-primary" disabled={busy || (!pendingWithdrawal && balance.availableCents <= 0)}>
+                {busy ? "处理中…" : pendingWithdrawal ? "重试同一申请" : "申请提现"}
+              </button>
+            </div>
+          </form>
+          <div className="agent-history">
+            <h3>提现记录 <small>{withdrawals.length} 笔</small></h3>
+            {!withdrawals.length ? <div className="agent-empty">暂无提现申请</div> : <div className="agent-orders">{withdrawals.map(item =>
+              <article className="agent-order" key={item.id}>
+                <div>
+                  <strong>{money(item.amountCents)}</strong>
+                  <p>申请时间 {displayDate(item.requestedAt)}</p>
+                  {!!item.dueAt && <p>计划打款 {displayDate(item.dueAt)}</p>}
+                </div>
+                <span className="agent-status" data-status={item.status}>{withdrawalStatus[item.status] || "状态待确认"}</span>
+              </article>
+            )}</div>}
+          </div>
+        </div>
+      </section>}
+      <AgentCatalog key={agent.id}/>
     </div>
   </main>;
 }

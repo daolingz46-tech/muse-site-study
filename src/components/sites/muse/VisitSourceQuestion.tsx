@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { reportedSources, type ReportedSource } from "../../../lib/traffic";
 import { reportVisitSource } from "./traffic-client";
 
@@ -15,33 +15,39 @@ function hasAnswered() {
   }
 }
 
+function subscribeToVisibility(check: () => void) {
+  window.addEventListener("storage", check);
+  window.addEventListener("pageshow", check);
+  window.addEventListener(storageKey, check);
+  return () => {
+    window.removeEventListener("storage", check);
+    window.removeEventListener("pageshow", check);
+    window.removeEventListener(storageKey, check);
+  };
+}
+
+function shouldShowQuestion() {
+  return location.hostname === "musetoken.store" && !hasAnswered();
+}
+
+function rememberAnswer() {
+  answeredInPage = true;
+  try { localStorage.setItem(storageKey, "1"); } catch { /* Storage can be disabled. */ }
+  window.dispatchEvent(new Event(storageKey));
+}
+
 export function VisitSourceQuestion() {
-  const [visible, setVisible] = useState(false);
+  const visible = useSyncExternalStore(subscribeToVisibility, shouldShowQuestion, () => false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    const check = () => setVisible(location.hostname === "musetoken.store" && !hasAnswered());
-    const initial = window.setTimeout(check, 0);
-    window.addEventListener("storage", check);
-    window.addEventListener("pageshow", check);
-    return () => {
-      window.clearTimeout(initial);
-      window.removeEventListener("storage", check);
-      window.removeEventListener("pageshow", check);
-    };
-  }, []);
-
   async function answer(source: ReportedSource) {
-    if (hasAnswered()) { setVisible(false); return; }
-    if (saving) return;
+    if (hasAnswered() || saving) return;
     setSaving(true);
     setError("");
     try {
       await reportVisitSource(source);
-      answeredInPage = true;
-      try { localStorage.setItem(storageKey, "1"); } catch { /* Storage can be disabled. */ }
-      setVisible(false);
+      rememberAnswer();
     } catch {
       setError("没能保存你的选择，点一下可以重试。");
     } finally {

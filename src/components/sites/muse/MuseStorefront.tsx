@@ -107,8 +107,6 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const [savedOrders, setSavedOrders] = useState<SavedOrder[]>([]);
   const [orderError, setOrderError] = useState("");
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const checkoutRef = useRef<HTMLDivElement>(null);
-  const [checkoutHeight, setCheckoutHeight] = useState<number>();
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
   const [notification, setNotification] = useState("");
@@ -187,16 +185,6 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
     const timer = window.setTimeout(() => setNotification(""), 3000);
     return () => window.clearTimeout(timer);
   }, [notification]);
-
-  useEffect(() => {
-    const content = checkoutRef.current;
-    if (!content) return;
-    const observer = new ResizeObserver(() => {
-      setCheckoutHeight(Math.round(content.getBoundingClientRect().height));
-    });
-    observer.observe(content);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     if (!dialog) return;
@@ -378,12 +366,12 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
         </section>
 
         <section className="muse-checkout-card" aria-label="下单信息">
-          <div className="muse-checkout-viewport" style={{ height: checkoutHeight }}>
-          <div ref={checkoutRef} className="muse-checkout-content">
-          {step === "details" ? (
-            <form onSubmit={submitDetails} noValidate>
-              <h1>{product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
+          {step === "details" ? <>
+            <header className="muse-checkout-heading">
+              <h1 id="muse-checkout-title">{product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
               <p className="muse-subtitle">{product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 + 10亿 Token"}</p>
+            </header>
+            <form className="muse-checkout-viewport" aria-labelledby="muse-checkout-title" tabIndex={0} onSubmit={submitDetails} noValidate>
               {product === "gmail" ? <><div className="muse-token-plan-name">Gmail 邮箱成品号 · ¥15.80 <span className="muse-sales">{salesLabel("gpt:gmailAccount","gmail")}</span></div><p className="muse-field-hint">仅保障 Gmail 收件正常；注册地区及时间随机。</p><p className="muse-field-hint">请收到后尽快检查；部分货源的售后期限从采购时起算，详情请阅读购买须知。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "mail" ? <><div className="muse-token-plan-name">Mail.com 邮箱账号 · ¥5.00 <span className="muse-sales">{salesLabel("gpt:mailCom","mail")}</span></div><p className="muse-field-hint">交付邮箱和密码。库存暂不足时，店主将联系你安排人工发货。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "gpt" ? <>
                 <fieldset className="muse-token-plans gpt-plan-grid"><legend className="sr-only">选择 GPT 商品</legend>{gptPlans.map(plan => <label key={plan.id} className={gptPlanId === plan.id ? "is-selected" : ""}><input type="radio" name="gpt-plan" checked={gptPlanId === plan.id} onChange={() => { setGptPlanId(plan.id); setEligibleConfirmed(false); }}/><span className="gpt-plan-brand"><Image src={assetBase + "/sites/muse/openai-mark.svg"} width={20} height={20} alt=""/><span>GPT <b>PLUS</b></span><em className={plan.id === "vietnamPlus30" ? "gpt-recommended" : undefined}>{plan.id === "vietnamPlus30" ? "推荐" : plan.type}</em></span><span className="gpt-plan-title">{plan.label}</span><span className="muse-sales">{stock[plan.id] === false ? "可下单 · 人工处理" : "可下单"}</span><span className="gpt-plan-details">{plan.details.map(detail => <span key={detail}>{detail}</span>)}</span><span className="gpt-plan-bottom"><strong><span>¥</span>{plan.amountCents / 100}</strong><small>{salesLabel(`gpt:${plan.id}`)}</small></span></label>)}</fieldset>
                 {Object.entries(customProducts.reduce<Record<string,typeof customProducts>>((groups,item)=>{(groups[item.category] ||= []).push(item);return groups;},{})).map(([category,items])=><div key={category}><h2 className="custom-category-title">{category}</h2><fieldset className="muse-token-plans gpt-plan-grid"><legend className="sr-only">{category}</legend>{items.map(item=><label key={item.id} className={gptPlanId === `custom:${item.id}` ? "is-selected" : ""}><input type="radio" name="gpt-plan" checked={gptPlanId === `custom:${item.id}`} onChange={()=>setGptPlanId(`custom:${item.id}`)}/><span className="gpt-plan-brand">{item.category}</span><span className="gpt-plan-title">{item.title}</span><span className="muse-sales">可下单</span><span className="gpt-plan-details"><span>{item.description}</span></span><span className="gpt-plan-bottom"><strong><span>¥</span>{formatMoney(item.priceCents)}</strong><small>{salesLabel(`gpt:custom:${item.id}`,"current")}</small></span></label>)}</fieldset></div>)}
@@ -444,9 +432,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-          ) : step === "notice" ? <PurchaseNotice title={productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => setStep("details")} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
-          </div>
-          </div>
+          </> : step === "notice" ? <PurchaseNotice title={productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => setStep("details")} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
         </section>
       </main>
 

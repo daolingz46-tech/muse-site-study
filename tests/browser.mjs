@@ -45,7 +45,7 @@ try {
   const row = admin.locator("tbody tr").filter({ hasText: codeText }); await expect(row).toHaveCount(1);
   await row.getByRole("button", { name: "核实收款" }).click();
   await admin.getByLabel("支付交易单号").fill(`BROWSER-WECHAT-${Date.now()}`);
-  await admin.getByRole("button", { name: "确定", exact: true }).click();
+  await admin.getByRole("button", { name: "确认已到账", exact: true }).click();
   await expect(row.getByRole("button", { name: "完成充值" })).toBeVisible();
   await lookup.getByRole("button", { name: "刷新订单状态" }).click(); await expect(lookup.getByRole("heading", { name: "已收款，处理中" })).toBeVisible();
   await admin.screenshot({ path: "temp/evidence/workbench-desktop.png", fullPage: true });
