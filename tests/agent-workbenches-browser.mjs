@@ -22,6 +22,7 @@ try {
     if (url.pathname === "/api/agent/me") return agentLoggedIn ? respond({ id: "test", name: "测试代理", referralCode }) : respond({ message: "请登录" }, 401);
     if (url.pathname === "/api/agent/orders") return agentLoggedIn ? respond({ agentId: ordersAgentId, orders: [{ code: "1234", title: "Muse 成品账号", status: "complete", createdAt: Date.now(), commissionCents: 0, ruleVersion: 0, commissionState:"unconfigured" }] }) : respond({ message: "请登录" }, 401);
     if (url.pathname === "/api/agent/balance") return agentLoggedIn ? respond({agentId:"test",availableCents:500,pendingCents:100,reservedCents:0,paidCents:0,debtCents:0,reserveShortfallCents:0,hasHold:false}) : respond({message:"请登录"},401);
+    if (url.pathname === "/api/agent/payout-code") return respond({ id:"mock-code" });
     if (url.pathname === "/api/agent/withdrawals" && route.request().method() === "POST") { withdrawalRequest = route.request().postDataJSON(); return respond({withdrawal:pending}); }
     if (url.pathname === "/api/agent/withdrawals") return agentLoggedIn ? respond({agentId:"test",withdrawals:[]}) : respond({message:"请登录"},401);
     if (url.pathname === "/api/admin/orders") return respond({ orders: [], count: { total: 0 }, page: 0, summary: { total: 0, awaiting: 0, processing: 0, completed: 0, revenueCents: 0, todayCents: 0 } });
@@ -32,6 +33,8 @@ try {
     if (url.pathname === "/api/admin/agent-create") { agents.push({ id: "test", name: "测试代理", referralCode, status: "active", orderCount: 0, completedOrderCount: 0 }); return respond({ name: "测试代理", referralCode }); }
     if (url.pathname === "/api/admin/agent-rule") { const input = route.request().postDataJSON(); rules.splice(0, rules.length, { ...input, updatedAt: Date.now() }); return respond({ ok: true }); }
     if (url.pathname === "/api/admin/agent-status") { agents[0].status = route.request().postDataJSON().status; return respond({ ok: true }); }
+    if (url.pathname === "/api/admin/withdrawal-count") return respond({count:0});
+    if (url.pathname === "/api/agent/prices") return respond({ items:[] });
     if (url.pathname === "/api/admin/visits") return respond({ summary: { total: 0, today: 0, last7Days: 0 }, recent: [] });
     if (url.pathname === "/api/admin/catalog") return respond({ products: [] });
     if (url.pathname === "/api/admin/tutorial") return respond({ title: "教程", blocks: [], updatedAt: null });
@@ -44,7 +47,7 @@ try {
   await admin.getByRole("link", { name: "代理管理", exact: true }).click();
   await expect(admin).toHaveURL(/\/admin\/agents\/$/);
   const section = admin.locator("#agent-management");
-  await expect(section.getByRole("heading", { name: "代理管理" })).toBeVisible();
+  await expect(section.getByRole("heading", { name: "代理概览" })).toBeVisible();
   await section.getByLabel("店主审核密码").fill("test-owner-password");
   await section.getByRole("button", { name: "认证店主身份" }).click();
   await expect(section.getByRole("button", { name: "批准提现" })).toBeVisible();
@@ -69,6 +72,7 @@ try {
   await expect(agent.getByText("你好，测试代理")).toBeVisible();
   await expect(agent.getByText("未配置佣金")).toBeVisible();
   await expect(agent.getByLabel("你的推广链接")).toHaveValue(`https://musetoken.store/?ref=${referralCode}`);
+  await agent.locator("#payout-image").setInputFiles({name:"test.png",mimeType:"image/png",buffer:Buffer.from("mock")});
   await agent.getByLabel("提现金额（元）").fill("1.00");
   await agent.getByRole("button", {name:"申请提现"}).click();
   await expect.poll(() => withdrawalRequest?.amountCents).toBe(100);

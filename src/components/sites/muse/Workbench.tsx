@@ -1,13 +1,19 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUpRight, Download, LockKeyhole, LogOut, RefreshCw, Search, X, Bell, Volume2, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
+import { ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { formatMoney, storeName } from "./catalog";
 import { storeApiUrl } from "./store-api";
 import "./workbench.css";
 import {TrafficPanel,OrderTraffic} from "./TrafficPanel";
-import { ProductManager } from "./ProductManager";
+import dynamic from "next/dynamic";
+import { OrderOverview, OwnerHeader, type OwnerSection, type OrderSummary } from "./OwnerNavigation";
+import "./owner-workbench.css";
+
+const ProductManager = dynamic(() => import("./ProductManager").then(mod => mod.ProductManager), {
+  loading: () => <p role="status">正在加载商品管理…</p>,
+});
 
 type AdminOrder = {
   id: string; code: string; product: "muse" | "muse-token" | "gpt"; title: string;
@@ -19,7 +25,7 @@ type AdminOrder = {
   contactEmail?: string | null; contactedAt?: number | null; supplierPlan?: string | null;
 };
 type Result = { orders: AdminOrder[]; count: { total: number }; page: number;
-  summary: { total: number; awaiting: number; processing: number; completed: number; revenueCents: number; todayCents: number } };
+  summary: OrderSummary };
 type Visit = { id: string; page: string; source: string; device: string; createdAt: number };
 type VisitResult = { summary: { total: number; today: number; last7Days: number }; recent: Visit[] };
 type TutorialBlock = { type: "text"; content: string } | { type: "image"; url: string; caption: string };
@@ -53,6 +59,21 @@ async function api(path: string, input?: unknown, timeoutMs = ["send-delivery", 
 export function Workbench() {
   const [auth, setAuth] = useState<"loading" | "login" | "ready">("loading");
   const [password, setPassword] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [section, setSection] = useState<OwnerSection>("orders");
+  const [statsOpened, setStatsOpened] = useState(false);
+  const [goodsOpened, setGoodsOpened] = useState(false);
+  function showSection(next: OwnerSection) {
+    setSection(next);
+    if (next === "stats") setStatsOpened(true);
+    if (next === "goods") setGoodsOpened(true);
+  }
+  function filterOrders(value: string) {
+    setTelegramRef("");
+    setStatus(value);
+    setSearch("");
+    setQuery("");
+    setPage(0);
+  }
   const [pendingPayouts,setPendingPayouts]=useState(0);
   useEffect(()=>{if(auth!=="ready")return;let active=true;const refresh=()=>{void api("withdrawal-count").then((v:{count:number})=>{if(active)setPendingPayouts(v.count)}).catch(()=>{});};refresh();const timer=window.setInterval(refresh,10000);return()=>{active=false;window.clearInterval(timer);};},[auth]);
   const [result, setResult] = useState<Result | null>(null), [query, setQuery] = useState(""), [search, setSearch] = useState(""), [status, setStatus] = useState(""), [page, setPage] = useState(0);
@@ -69,6 +90,7 @@ export function Workbench() {
         setTelegramRef("");
         setStatus(orderStatus);
       } else return;
+      setSection("orders");
       setQuery("");
       setSearch("");
       setPage(0);
@@ -101,6 +123,8 @@ export function Workbench() {
 
   const [mailFiles, setMailFiles] = useState<DeliveryFile[]>([]), [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
   const [confirmFollowup,setConfirmFollowup]=useState(false);
+  const [loadingMailFiles, setLoadingMailFiles] = useState(false);
+  const [removingFile, setRemovingFile] = useState(false);
   const [mailBusy, setMailBusy] = useState(false), [uploadingFile, setUploadingFile] = useState(false), [mailError, setMailError] = useState("");
   const [supplierBusy, setSupplierBusy] = useState("");
   const [supplierFeedback, setSupplierFeedback] = useState<{ orderId: string; message: string; kind: "success" | "error" } | null>(null);
@@ -146,6 +170,7 @@ export function Workbench() {
     stockRunning.current=true; setStockBusy(true);
     try {
       const data: {products:CatalogProduct[]} = await api("catalog");
+      if (!Array.isArray(data.products)) throw new Error("未能读取商品目录");
       setCatalog(data.products);
       const entries=await Promise.all(data.products.filter(item=>item.supplier).map(async item=>{
         try { const result = await loadCatalogQuotes(item.key); return [item.key,Array.isArray(result.items) && result.items.length ? result.items : null] as const; }
@@ -157,14 +182,14 @@ export function Workbench() {
     finally { stockRunning.current=false; setStockBusy(false); }
   }, [loadCatalogQuotes]);
   useEffect(() => {
-    if (auth !== "ready") return;
-    void refreshStock();
+    if (auth !== "ready" || !goodsOpened) return;
+    const initial = window.setTimeout(() => void refreshStock(), 0);
     const timer=window.setInterval(()=>{
       const day=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
       if (stockDay.current && stockDay.current !== day) void refreshStock();
     },60000);
-    return ()=>window.clearInterval(timer);
-  }, [auth,refreshStock]);
+    return () => { window.clearTimeout(initial); window.clearInterval(timer); };
+  }, [auth, goodsOpened, refreshStock]);
   const [catalogChoice,setCatalogChoice]=useState<CatalogProduct|null>(null), [catalogSources,setCatalogSources]=useState<CatalogQuotes|null>(null), [catalogError,setCatalogError]=useState("");
   const catalogDialog=useRef<HTMLDialogElement>(null);
   const catalogRequest = useRef(0);
@@ -201,59 +226,69 @@ export function Workbench() {
     const audio=alertAudio.current;
     if (!audio) return;
     audio.currentTime=0;
-    void audio.play().then(()=>setSoundEnabled(true)).catch(()=>{setSoundEnabled(false);setAlert("浏览器需要先点击一次“开启订单提示音”，才能播放提醒。");});
+    void audio.play().then(()=>setSoundEnabled(true)).catch(()=>{setSoundEnabled(false);setAlert("请在订单工作台点击“开启提示音”，允许浏览器播放提醒。");});
   }, []);
   useEffect(()=>{
     if(auth !== "ready") return;
     const audio=new Audio("/admin/order-alert.mp3"); audio.preload="auto"; alertAudio.current=audio;
     let active=true;
-    void audio.play().then(()=>{if(active)setSoundEnabled(true);}).catch(()=>{if(active){setSoundEnabled(false);setAlert("浏览器阻止自动播放，请点击顶部“点击开启订单提示音”并试听。");}});
+    void audio.play().then(()=>{if(active)setSoundEnabled(true);}).catch(()=>{if (active) setSoundEnabled(false);});
     return ()=>{active=false;audio.pause();alertAudio.current=null;};
   },[auth]);
+  const onFirstPage = !telegramRef && !search && !status && page === 0;
+  const notifyOrders = useCallback((data: Result) => {
+    const current = new Map(data.orders.map(order => [order.id, order.status]));
+    if (knownOrders.current === null) { knownOrders.current = current; return; }
+    const fresh = data.orders.filter(order => !knownOrders.current?.has(order.id));
+    const newlyReported = data.orders.filter(order => order.status === "reported" && knownOrders.current?.has(order.id) && knownOrders.current.get(order.id) !== "reported");
+    knownOrders.current = current;
+    if (fresh.length || newlyReported.length) {
+      const message = fresh.length === 1 ? `新订单 ${fresh[0].code}${fresh[0].status === "reported" ? " 已反馈付款，请核实" : "，请留意付款"}`
+        : fresh.length > 1 ? `收到 ${fresh.length} 笔新订单，请查看工作台`
+        : newlyReported.length === 1 ? `订单 ${newlyReported[0].code} 已反馈付款，请核实`
+        : `有 ${newlyReported.length} 笔订单已反馈付款，请核实`;
+      setAlert(message);
+      playDing();
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+        try { new Notification("Muse 商店订单提醒", { body: message, tag: (fresh[0] || newlyReported[0]).id }); } catch { /* iPhone uses service worker push notifications. */ }
+      }
+      return true;
+    }
+  }, [playDing]);
+  const orderPath = `orders?q=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&page=${page}${telegramRef ? `&telegramRef=${telegramRef}` : ""}`;
+  const [displayedPath, setDisplayedPath] = useState("");
+  const refreshing = displayedPath !== orderPath;
   const load = useCallback(async () => {
     const current = ++sequence.current;
     try {
-      const data: Result = await api(`orders?q=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&page=${page}${telegramRef ? `&telegramRef=${telegramRef}` : ""}`);
+      const data: Result = await api(orderPath);
       if (current !== sequence.current) return;
-      if (!telegramRef && !search && !status && page === 0 && knownOrders.current === null) knownOrders.current = new Map(data.orders.map(order => [order.id, order.status]));
+      if (onFirstPage) notifyOrders(data);
+      setDisplayedPath(orderPath);
       setResult(data); setAuth("ready"); setError("");
     } catch (e) {
       if (current !== sequence.current) return;
-      if (e instanceof ApiError && e.status === 401) { setAuth("login"); setResult(null); setSelected(null); }
+      if (e instanceof ApiError && e.status === 401) { knownOrders.current = null; setAuth("login"); setResult(null); setSelected(null); }
       else setError(e instanceof Error ? e.message : "连接失败，请稍后重试");
     }
-  }, [search, status, page, telegramRef]);
+  }, [orderPath, onFirstPage, notifyOrders, setResult, setAuth, setError, setSelected]);
+  const signedOut = auth === "login";
   useEffect(() => {
+    if (signedOut) return;
     const refresh = () => { if (!document.hidden) void load(); };
     const initial = window.setTimeout(refresh, 0);
     const timer = window.setInterval(refresh, 5000);
     document.addEventListener("visibilitychange", refresh);
     return () => { window.clearTimeout(initial); window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [load]);
+  }, [load, signedOut]);
   useEffect(() => {
-    if (auth !== "ready") return;
+    if (auth !== "ready" || onFirstPage) return;
     let active = true;
     const checkOrders = async () => {
       try {
         const data: Result = await api("orders?page=0");
         if (!active) return;
-        const current = new Map(data.orders.map(order => [order.id, order.status]));
-        if (knownOrders.current === null) { knownOrders.current = current; return; }
-        const fresh = data.orders.filter(order => !knownOrders.current?.has(order.id));
-        const newlyReported = data.orders.filter(order => order.status === "reported" && knownOrders.current?.has(order.id) && knownOrders.current.get(order.id) !== "reported");
-        knownOrders.current = current;
-        if (fresh.length || newlyReported.length) {
-          const message = fresh.length === 1 ? `新订单 ${fresh[0].code}${fresh[0].status === "reported" ? " 已反馈付款，请核实" : "，请留意付款"}`
-            : fresh.length > 1 ? `收到 ${fresh.length} 笔新订单，请查看工作台`
-            : newlyReported.length === 1 ? `订单 ${newlyReported[0].code} 已反馈付款，请核实`
-            : `有 ${newlyReported.length} 笔订单已反馈付款，请核实`;
-          setAlert(message);
-          playDing();
-          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-            try { new Notification("Muse 商店订单提醒", { body: message, tag: (fresh[0] || newlyReported[0]).id }); } catch { /* iPhone uses service worker push notifications. */ }
-          }
-          void load();
-        }
+        if (notifyOrders(data)) void load();
       } catch { /* 主订单列表会显示连接错误；下一轮继续检查。 */ }
     };
     void checkOrders();
@@ -261,15 +296,15 @@ export function Workbench() {
     const visible = () => { if (!document.hidden) void checkOrders(); };
     document.addEventListener("visibilitychange", visible);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [auth, load, playDing]);
+  }, [auth, load, notifyOrders, onFirstPage]);
   useEffect(() => {
-    if (auth !== "ready") return;
+    if (auth !== "ready" || section !== "stats") return;
     let active = true;
     const refreshVisits = async () => { try { const data: VisitResult = await api("visits"); if (active) setVisits(data); } catch { /* 下一轮自动重试 */ } };
     void refreshVisits();
-    const timer = window.setInterval(() => void refreshVisits(), 15000);
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshVisits(); }, 15000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [auth]);
+  }, [auth, section]);
   useEffect(() => {
     if (auth !== "ready") return;
     let active = true;
@@ -293,11 +328,38 @@ export function Workbench() {
     return () => { active = false; };
   }, [auth]);
   useEffect(() => { if (selected) dialog.current?.showModal(); }, [selected]);
-  useEffect(() => { if (mailOrder) mailDialog.current?.showModal(); }, [mailOrder]);
+  useEffect(() => {
+    if (!mailOrder) return;
+    mailDialog.current?.showModal();
+    // Discard responses for any dialog that was closed or replaced.
+    let active = true;
+    void api("delivery-files?orderId=" + encodeURIComponent(mailOrder.id)).then((data: {
+      files: DeliveryFile[]; sources?: { goodsNo: string; instructions: string }[];
+    }) => {
+      if (!active) return;
+      if (!Array.isArray(data?.files)) throw new Error("附件列表加载失败");
+      setMailFiles(data.files);
+      setSelectedFileIds(data.files.map(file => file.id));
+      setMailSources(Array.isArray(data.sources) ? data.sources : []);
+    }).catch(cause => {
+      if (active) setMailError(cause instanceof Error ? cause.message : "附件列表加载失败");
+    }).finally(() => { if (active) setLoadingMailFiles(false); });
+    return () => { active = false; };
+  }, [mailOrder]);
   useEffect(() => { if (contactOrder) contactDialog.current?.showModal(); }, [contactOrder]);
   useEffect(() => { if (externalOrder) externalDialog.current?.showModal(); }, [externalOrder]);
   useEffect(() => { if (costOrder) costDialog.current?.showModal(); }, [costOrder]);
-  useEffect(() => { if (auth === "ready") void api("catalog").then((data: { products: CatalogProduct[] }) => setCatalog(data.products)).catch(() => {}); }, [auth, result]);
+  useEffect(() => {
+    if (auth !== "ready" || section !== "goods") return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      if (document.hidden || stockRunning.current) return;
+      void api("catalog").then((data: { products: CatalogProduct[] }) => {
+        if (active && Array.isArray(data.products)) setCatalog(data.products);
+      }).catch(() => {});
+    }, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [auth, section]);
   async function login(event: FormEvent) {
     event.preventDefault(); if (busy) return; setBusy(true); setError("");
     try { await api("login", { password }); setPassword(""); await load(); setInventoryVersion(v => v + 1); }
@@ -305,7 +367,7 @@ export function Workbench() {
     finally { setBusy(false); }
   }
   async function logout() {
-    try { await api("logout", {}); ++sequence.current; setAuth("login"); setResult(null); }
+    try { await api("logout", {}); ++sequence.current; knownOrders.current = null; setAuth("login"); setResult(null); }
     catch (e) { setError(e instanceof Error ? e.message : "退出失败"); }
   }
   async function enableDesktopAlerts() {
@@ -350,7 +412,7 @@ export function Workbench() {
   async function sendTestEmail() {
     if (emailTestBusy) return;
     setEmailTestBusy(true);
-    try { await api("email-test", {}); setAlert("测试邮件已提交发送，请检查 daolingz46@gmail.com 收件箱和垃圾邮件"); }
+    try { await api("email-test", {}); setAlert("测试邮件已提交发送，请检查收件箱和垃圾邮件"); }
     catch (e) { setAlert(e instanceof Error ? e.message : "测试邮件发送失败"); }
     finally { setEmailTestBusy(false); }
   }
@@ -379,10 +441,7 @@ export function Workbench() {
   function openMail(order: AdminOrder) {
     setMailOrder(order); setConfirmFollowup(false); setCard(""); setIncludeTutorial(true); setMailError(""); setMailFiles([]); setSelectedFileIds([]);
     setMailSources([]); setMailGoodsNo(""); setMailInstructions("");
-    void api(`delivery-files?orderId=${encodeURIComponent(order.id)}`).then((data: { files: DeliveryFile[]; sources?: {goodsNo:string;instructions:string}[] }) => {
-      setMailFiles(data.files); setSelectedFileIds(data.files.map(file => file.id));
-      setMailSources(data.sources || []);
-    }).catch(cause => setMailError(cause instanceof Error ? cause.message : "附件列表加载失败"));
+    setLoadingMailFiles(true);
   }
   async function confirmExternal(event: FormEvent) {
     event.preventDefault(); if (!externalOrder || externalBusy || !externalChecked) return;
@@ -394,8 +453,10 @@ export function Workbench() {
     } catch (cause) { setExternalError(cause instanceof Error ? cause.message : "确认结果不明，请刷新订单核查"); }
     finally { setExternalBusy(false); }
   }
+  const changingMail = mailBusy || uploadingFile || removingFile;
+  const mailPending = changingMail || loadingMailFiles;
   async function addMailFiles(fileList: FileList | null) {
-    if (!mailOrder || !fileList?.length || uploadingFile) return;
+    if (!mailOrder || !fileList?.length || mailPending) return;
     setUploadingFile(true); setUploadProgress(0); setMailError("");
     try {
       for (const file of Array.from(fileList)) {
@@ -417,11 +478,14 @@ export function Workbench() {
     finally { setUploadingFile(false); }
   }
   async function removeMailFile(id: string) {
+    if (mailPending) return;
+    setRemovingFile(true);
     try { await api("delivery-file/remove", { id }); setMailFiles(current => current.filter(file => file.id !== id)); setSelectedFileIds(current => current.filter(fileId => fileId !== id)); }
     catch (cause) { setMailError(cause instanceof Error ? cause.message : "删除附件失败"); }
+    finally { setRemovingFile(false); }
   }
   async function sendDelivery(event: FormEvent) {
-    event.preventDefault(); if (!mailOrder || mailBusy || uploadingFile) return;
+    event.preventDefault(); if (!mailOrder || mailPending) return;
     if (mailOrder.status === "complete" && !confirmFollowup) { setMailError("请先勾选确认补发"); return; }
     setMailBusy(true); setMailError("");
     try {
@@ -446,43 +510,146 @@ export function Workbench() {
     const url = URL.createObjectURL(new Blob(["\ufeff" + rows.map(r => r.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a"); a.href = url; a.download = `订单-第${page + 1}页.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  if (auth !== "ready") return <main className="workbench wb-auth"><form className="wb-login" onSubmit={login}>
-    <div className="wb-brand-icon"><LockKeyhole size={28}/></div><p className="wb-eyebrow">{storeName}</p><h1>店主工作台</h1><p>查看订单、核实收款、完成交付</p>
-    {auth === "loading" ? <p>正在连接工作台…</p> : <><label htmlFor="admin-password">管理密码</label><input id="admin-password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)}/><button className="wb-primary" disabled={busy}>{busy ? "登录中…" : "登录工作台"}</button></>}
-    {error && <p role="alert" className="wb-error">{error}</p>}<Link href="/">返回商店 <ArrowUpRight size={14}/></Link>
-  </form></main>;
-  return <main className="workbench">
+  if (auth !== "ready" || !result) return (
+    <main className="workbench wb-auth owner-desk">
+      <form className="wb-login" onSubmit={login}>
+        <div className="wb-brand-icon"><LockKeyhole size={24}/></div>
+        <p className="wb-eyebrow">{storeName}</p>
+        <h1>店主工作台</h1>
+        <p>登录后可核实收款、处理发货和管理商品。</p>
+        {auth === "loading" ? <p>正在连接工作台…</p> : <>
+          <label htmlFor="admin-password">管理密码</label>
+          <input id="admin-password" type="password" autoComplete="current-password" required
+            value={password} onChange={e => setPassword(e.target.value)} />
+          <button type="submit" className="wb-primary" disabled={busy}>{busy ? "登录中…" : "登录工作台"}</button>
+        </>}
+        {error && <p role="alert" className="wb-error">{error}</p>}
+        <Link href="/">返回商店 <ArrowUpRight size={14}/></Link>
+      </form>
+    </main>
+  );
+  const filtered = Boolean(status || search || telegramRef);
+  return <main className="workbench owner-desk">
     {mailSuccess && <div className="wb-mail-success" role="status"><span className="wb-success-check" aria-hidden="true">✓</span><div><strong>邮件发送成功</strong><p>订单 {mailSuccess.code} · {mailSuccess.to}</p></div><button type="button" aria-label="关闭发送成功提示" onClick={() => setMailSuccess(null)}><X size={20}/></button></div>}
-    <header className="wb-header"><div><p className="wb-eyebrow">{storeName} / 管理中心</p><h1>订单工作台</h1></div><nav><button onClick={() => void enableSound()}><Volume2 size={15}/>{soundEnabled ? "订单提示音已开启 · 试听" : "点击开启订单提示音"}</button><button onClick={() => void enablePhonePush()} disabled={pushBusy}><Bell size={15}/>{pushBusy ? "连接中…" : pushEndpoint ? "测试手机推送" : "开启手机推送"}</button><button onClick={() => void enableDesktopAlerts()}><Bell size={15}/>{desktopAlerts ? "桌面提醒已开" : "开启桌面提醒"}</button><a href={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/`} target="_blank" rel="noreferrer">打开商店 <ArrowUpRight size={15}/></a><button onClick={() => void logout()}><LogOut size={15}/>退出</button></nav></header>
-    <p className="wb-description">以微信、支付宝收款记录核实到账，再处理充值或账号交付。iPhone 请用 Safari 打开此页，分享 → 添加到主屏幕，从桌面图标进入后点“开启手机推送”。工作台打开时会尝试开启订单提示音；若浏览器限制自动播放，请点击“开启订单提示音”。</p>
-    {emailConfigured === false && <div className="wb-email-setup" role="status"><strong>订单邮件提醒还未启用</strong><span>邮件服务尚未配置。可用个人 Gmail 的 Apps Script 免域名发信，或配置 Resend API Key；新订单和买家付款反馈会发到 daolingz46@gmail.com。</span></div>}
-    {emailConfigured === true && <div className="wb-email-ready"><span>邮件提醒已连接 · 新订单和付款反馈将发送到 daolingz46@gmail.com</span><button onClick={() => void sendTestEmail()} disabled={emailTestBusy}>{emailTestBusy ? "发送中…" : "发送测试邮件"}</button></div>}
-    <section className="wb-visitors"><h2>核对邮件部署地址</h2><p>从 Apps Script 管理部署中复制网页应用网址，在这里核对是否为工作台当前使用的地址。</p><form onSubmit={async e => { e.preventDefault(); setBridgeBusy(true); setBridgeResult(""); try { const data = await api("email-bridge-match", {url:bridgeUrl.trim()}); setBridgeResult(data.matches ? "匹配：这是工作台正在使用的部署。" : "不匹配：请检查其他部署。 "); } catch (error) { setBridgeResult(error instanceof Error ? error.message : "核对失败"); } finally { setBridgeBusy(false); } }}><input aria-label="网页应用网址" value={bridgeUrl} onChange={e => setBridgeUrl(e.target.value)} placeholder="粘贴以 /exec 结尾的网址" style={{width:"100%",boxSizing:"border-box",padding:12,margin:"12px 0"}}/><button className="wb-primary" disabled={bridgeBusy || !bridgeUrl.trim()}>{bridgeBusy ? "正在核对…" : "核对地址"}</button></form>{bridgeResult && <p role="status">{bridgeResult}</p>}</section>
+    <OwnerHeader section={section} onSelect={showSection} payouts={pendingPayouts}
+      sound={soundEnabled} onSound={enableSound} onLogout={logout} offline={Boolean(error)} />
     {alert && <div className="wb-alert" role="status"><span>{alert}</span><button aria-label="关闭提醒" onClick={() => setAlert("")}>×</button></div>}
-    {!!result?.summary.awaiting && <button className="wb-awaiting" onClick={() => { setTelegramRef(""); setStatus("reported"); setSearch(""); setQuery(""); setPage(0); }}><strong>待核实到账：{result.summary.awaiting} 笔</strong><span>买家已提交付款反馈，点击查看并核对收款记录 →</span></button>}
-    <section className="wb-metrics" aria-label="经营数据">{[
-      ["累计确认收款", `¥${formatMoney(result?.summary.revenueCents || 0)}`, "已核实到账的订单"],
-      ["今日确认收款", `¥${formatMoney(result?.summary.todayCents || 0)}`, "北京时间今日"],
-      ["待核实到账", result?.summary.awaiting || 0, "买家已反馈付款 · 5 秒自动刷新"],
-      ["待交付", result?.summary.processing || 0, `${result?.summary.completed || 0} 笔已完成 · 共 ${result?.summary.total || 0} 笔订单`],
-    ].map(([title, value, note]) => <article key={title}><span>{title}</span><strong>{value}</strong><small>{note}</small></article>)}</section>
-    <nav className="wb-workspace-nav" aria-label="管理工作台"><Link className="active" aria-current="page" href="/admin/">订单工作台</Link><a href="/admin/agents/">代理管理{pendingPayouts>0 && <span className="wb-payout-badge">提现 {pendingPayouts}</span>}</a></nav>
-    <ProductManager api={api}/>
-    <InventoryManager version={inventoryVersion} onChange={() => setInventoryVersion(v => v + 1)}/>
-    <TrafficPanel/><section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>商品销量与货源</h2><p>每次打开工作台自动检查，跨天后再次检查；显示货源库存，本地库存请在库存管理中查看。{stockCheckedAt ? ` 最近检查：${date(stockCheckedAt)}` : " 尚未完成检查。"}</p></div><button type="button" className="wb-action" disabled={stockBusy} onClick={()=>void refreshStock()}><RefreshCw size={15}/>{stockBusy ? "正在刷新货源…" : "刷新货源库存"}</button></div>{Array.from(new Set(catalog.map(item => item.category))).map(category => {
-      const products=catalog.filter(item=>item.category===category), sources=products.flatMap(item=>stockResults[item.key] || []), missing=sources.filter(item=>stockState(item)==="missing").length, unknown=products.filter(item=>item.supplier && (!stockResults[item.key] || stockResults[item.key]?.some(source=>stockState(source)==="unknown"))).length;
-      return <div className="wb-catalog-group" key={category}><h3>{category} {missing > 0 && <span className="wb-stock-missing">⚠ {missing} 个货源缺货</span>} {unknown > 0 && <span className="wb-stock-unknown">{stockBusy ? "检查中" : "部分未确认"}</span>}</h3><div className="wb-catalog">{products.map(item => <article className="wb-catalog-card" key={item.key}>{catalogIcons[category] ? <Image className="wb-catalog-icon" src={catalogIcons[category]} alt="" width={42} height={42}/> : <span className="wb-catalog-icon wb-catalog-fallback" aria-hidden="true">{category.slice(0, 1)}</span>}<div className="wb-catalog-details"><strong>{item.title.replace(/^(GPT|Muse AI|Muse Token)\s*·\s*/, "")}</strong><span>销量 {item.sales}</span>{!item.supplier ? <span>手工充值</span> : <><span>货源编号：{item.supplier}</span>{stockResults[item.key] ? stockResults[item.key]!.map(source=><span className={`wb-stock-${stockState(source)}`} key={source.goodsNo}>{stockState(source)==="missing" ? "⚠ " : ""}{source.priority} {source.goodsNo}：{stockState(source)==="missing" ? "缺货" : stockState(source)==="unknown" ? "未确认" : `有货 ${source.stock} 件`}</span>) : <span className="wb-stock-unknown">{stockBusy ? "检查中…" : "库存未确认，请刷新"}</span>}<button type="button" className="wb-catalog-source" onClick={() => openCatalog(item)}>查看货源 ›</button></>}</div></article>)}</div></div>;
-    })}</section>
-    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2><p>匿名统计访问次数，不记录访客姓名、联系方式或完整来源网址。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map(visit => <div className="wb-visit-row" key={visit.id}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{visitSourceLabels[visit.source] || "其他网站"}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
-    {tutorial && <TutorialEditor key={tutorial.updatedAt ?? "new"} tutorial={tutorial} onSaved={setTutorial}/>}
-    <section className="wb-order-section"><div className="wb-toolbar"><h2>订单列表</h2><div><button onClick={() => void load()}><RefreshCw size={15}/>刷新</button><button onClick={exportCsv} disabled={!result?.orders.length}><Download size={15}/>导出当前页</button></div></div>
-      {telegramRef && <button type="button" className="wb-action" onClick={() => setTelegramRef("")}>查看全部订单</button>}
-      <form className="wb-filters" onSubmit={e => { e.preventDefault(); setTelegramRef(""); setPage(0); setSearch(query.trim()); }}><div><Search size={17}/><input aria-label="搜索订单" placeholder="订单码、订单号、邮箱或邀请码" value={query} onChange={e => setQuery(e.target.value)} maxLength={128}/></div><select aria-label="订单状态" value={status} onChange={e => { setTelegramRef(""); setStatus(e.target.value); setPage(0); }}><option value="">全部状态</option><option value="delivery">待发货</option><option value="attention">异常待处理</option>{Object.entries(labels).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select><button className="wb-primary">查询</button></form>
-      {error && <p className="wb-error" role="alert">{error}</p>}
-      <div className="wb-table-scroll"><table><thead><tr><th>订单 / 商品</th><th>买家信息</th><th>金额 / 方式</th><th>状态</th><th>下单时间</th><th>操作</th></tr></thead><tbody>{result?.orders.map(order => <tr key={order.id}>
-        <td>{["pending","expired","reported"].includes(order.status) && <button type="button" className="wb-cancel-order" aria-label={`取消订单 ${order.code}`} title="取消该订单" onClick={()=>void cancelOrder(order)}><X size={17}/></button>}<strong className="wb-code">{order.code}</strong>{order.agentId && <span className="wb-agent-badge">代理订单 · {order.agentName || "代理待核实"}</span>}<span>{order.title}</span><small title={order.id} className="wb-order-id">{order.id}</small><button type="button" className="wb-copy-all" onClick={() => copyOrder(order)}><Copy size={13}/>复制本单全部信息</button>{copyFeedback?.orderId === order.id && <small className="wb-copy-feedback" role="status">{copyFeedback.message}</small>}</td><td><small>{order.product === "muse-token" ? "账号邀请码" : "收件邮箱"}</small><button type="button" className="wb-copy-value" title="点击复制" onClick={() => void copyOrderText(order,order.target,order.product === "muse-token" ? "邀请码" : "收件邮箱")}><span>{order.target}</span><Copy size={13}/></button>{order.product === "muse-token" && order.contactEmail && <><small>联系邮箱</small><button type="button" className="wb-copy-value" title="点击复制联系邮箱" onClick={() => void copyOrderText(order,order.contactEmail!,"联系邮箱")}><span>{order.contactEmail}</span><Copy size={13}/></button></>}</td>
-        <td><strong>¥{formatMoney(order.amountCents)}</strong><span>{order.method === "wechat" ? "微信" : "支付宝"}</span></td><td><span className={`wb-status is-${order.status}`}>{labels[order.status]}</span>{order.reference && <small title={order.reference}>交易号：{order.reference}</small>}</td><td><span>{date(order.createdAt)}</span></td>
-        <td><details className="wb-cost"><summary>{order.costCents == null ? "成本待核实" : order.agentId && (!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents || order.commissionControlState === "refunded") ? "毛利待核实" : `毛利 ¥${formatMoney(order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))} · 毛利率 ${order.amountCents ? (((order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))/order.amountCents)*100).toFixed(1) : "0.0"}%`}</summary><div className="wb-cost-details"><span>货源：{order.costSupplierName || "待核实"}</span><span>商品编号：{order.costGoodsNo || "待核实"}</span><span>采购总成本：{order.costCents == null ? "待核实" : `¥${formatMoney(order.costCents)}`}</span>{order.agentId && <span>代理佣金：{!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents ? "待核实" : `¥${formatMoney(order.commissionCents)}`}{order.commissionControlState === "refunded" ? "（已冲正，请核实）" : order.commissionControlState === "hold" ? "（已冻结）" : ""}</span>}<small>毛利按订单金额减采购成本{order.agentId ? "及代理佣金" : ""}计算；未扣其他费用</small>{["processing","complete"].includes(order.status) && <button className="wb-action" onClick={() => openCost(order)}>{order.costCents == null ? "补录成本" : "修改成本"}</button>}</div></details>{contactFeedback?.orderId === order.id && <div className="wb-supplier-feedback success" role="status">{contactFeedback.message}</div>}{supplierFeedback?.orderId === order.id && !(supplierFeedback.kind === "error" && (order.status === "complete" || order.supplierState === "sent")) && <div className={`wb-supplier-feedback ${supplierFeedback.kind}`} role="alert">{supplierFeedback.message}</div>}{supplierBusy === order.id && <div className="wb-supplier-feedback" role="status">正在向货源查询并处理发货，请稍候…</div>}{(order.product === "gpt" || order.product === "muse" || (order.product === "muse-token" && order.title === "Muse Token · 300亿 Token")) && order.supplierState && <small>货源状态：{({ awaiting: "等待货源发货，可再次查询", purchasing: "采购处理中，请核查", purchase_unknown: "采购结果待核查", sending: "邮件发送中，请核查", mail_unknown: "邮件结果待核查", ready: "已获取卡密", sent: "已发货" } as Record<string, string>)[order.supplierState] || order.supplierState}</small>}
+    {error && <p className="wb-error" role="alert">{error}</p>}
+    <div hidden={section !== "orders"}>
+      <OrderOverview summary={result.summary} filter={search || telegramRef ? "" : status} select={filterOrders} />
+      <section className="wb-order-section" aria-busy={refreshing && !error}>
+        <div className="wb-toolbar">
+          <h2>订单列表 <span>{refreshing ? "…" : result.count.total}</span></h2>
+          <div>
+            <button type="button" className="owner-attention" aria-pressed={status === "attention"}
+              onClick={() => filterOrders(status === "attention" ? "" : "attention")}>
+              <TriangleAlert size={15} />异常待处理
+            </button>
+            <button type="button" onClick={() => void load()} aria-label="刷新" title="刷新">
+              <RefreshCw size={15} /><span>刷新</span>
+            </button>
+            <button type="button" onClick={exportCsv} disabled={refreshing || !result.orders.length}
+              aria-label="导出当前页" title="导出当前页">
+              <Download size={15} /><span>导出当前页</span>
+            </button>
+          </div>
+        </div>
+        <form className="wb-filters" onSubmit={event => {
+          event.preventDefault();
+          setTelegramRef("");
+          setPage(0);
+          setSearch(query.trim());
+        }}>
+          <div>
+            <Search size={17} />
+            <input aria-label="搜索订单" placeholder="订单码、订单号、邮箱或邀请码" value={query}
+              onChange={event => setQuery(event.target.value)} maxLength={128} />
+            {query && <button type="button" aria-label="清空搜索" onClick={() => {
+              setQuery("");
+              setSearch("");
+              setPage(0);
+            }}><X size={16} /></button>}
+          </div>
+          <select aria-label="订单状态" value={status} onChange={event => {
+            setTelegramRef("");
+            setStatus(event.target.value);
+            setPage(0);
+          }}>
+            <option value="">全部状态</option>
+            {Object.entries(labels).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+            <option value="delivery">待发货（排除异常）</option>
+            <option value="attention">异常待处理</option>
+          </select>
+          <button type="submit" className="wb-primary">查询</button>
+        </form>
+        {filtered && <div className={status === "attention" ? "owner-hint is-warning" : "owner-hint"}>
+          <span>{telegramRef ? "已定位到通知中的订单" : status === "attention"
+            ? "请先核查采购记录、发件箱和库存，避免重复采购或发货。"
+            : status === "reported" ? "请逐笔对照收款账单，核对金额、订单码和付款时间。"
+            : status === "processing" ? "收款已核实。请检查货源与收件信息，再逐笔确认交付。"
+            : "已筛选订单"}</span>
+          <button type="button" onClick={() => filterOrders("")}>查看全部订单</button>
+        </div>}
+        {refreshing ? <div className="wb-empty">{error ? "暂时无法加载订单" : "正在查询订单…"}</div>
+          : !result.orders.length ? <div className="wb-empty">
+            <ClipboardList size={30} />
+            <h3>{status === "attention" && !search ? "暂无待处理异常" : filtered ? "暂无匹配订单" : "暂无订单"}</h3>
+            <p>{filtered ? "可调整筛选条件，或查看全部订单。" : "客户下单后，订单会自动出现在这里。"}</p>
+          </div> : <div className="wb-table-scroll">
+            <table aria-label="订单明细">
+              <thead><tr>
+                <th scope="col">订单 / 商品</th><th scope="col">买家信息</th>
+                <th scope="col">金额 / 方式</th><th scope="col">状态</th>
+                <th scope="col">下单时间</th><th scope="col">操作</th>
+              </tr></thead>
+              <tbody>{result.orders.map(order => {
+                const outcomeUnknown = order.status === "processing" &&
+                  (order.supplierState === "purchase_unknown" || order.supplierState === "mail_unknown");
+                const canStartDelivery = order.status === "processing" && !order.supplierState && !order.emailSentAt;
+                const canResumeDelivery = order.status === "processing" && !order.emailSentAt &&
+                  (order.supplierState === "awaiting" || order.supplierState === "ready");
+                const customItem = order.supplierPlan?.startsWith("custom:");
+                const supplierToken = order.product === "muse-token" && order.title === "Muse Token · 300亿 Token";
+                const supplierItem = order.product === "muse" || supplierToken || (order.product === "gpt" && !customItem);
+                const canBuyDirect = supplierItem && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
+                const attention = outcomeUnknown || (order.status === "processing" && status === "attention");
+                return <tr key={order.id} className={attention ? "needs-review" : undefined}>
+                  <td className="owner-item">
+                    <strong className="wb-code">{order.code}</strong>
+                    {order.agentId && <span className="wb-agent-badge">代理订单 · {order.agentName || "代理待核实"}</span>}
+                    <span>{order.title}</span>
+                    <small title={order.id} className="wb-order-id">{order.id}</small>
+                    <button type="button" className="wb-copy-all" onClick={() => copyOrder(order)}>
+                      <Copy size={13} />复制本单全部信息
+                    </button>
+                    {copyFeedback?.orderId === order.id && <small className="wb-copy-feedback" role="status">{copyFeedback.message}</small>}
+                  </td>
+                  <td className="owner-contact">
+                    <small>{order.product === "muse-token" ? "账号邀请码" : "收件邮箱"}</small>
+                    <button type="button" className="wb-copy-value" title="点击复制"
+                      onClick={() => void copyOrderText(order, order.target, order.product === "muse-token" ? "邀请码" : "收件邮箱")}>
+                      <span>{order.target}</span><Copy size={13}/>
+                    </button>
+                    {order.product === "muse-token" && order.contactEmail && <>
+                      <small>联系邮箱</small>
+                      <button type="button" className="wb-copy-value" title="点击复制联系邮箱"
+                        onClick={() => void copyOrderText(order, order.contactEmail!, "联系邮箱")}>
+                        <span>{order.contactEmail}</span><Copy size={13}/>
+                      </button>
+                    </>}
+                  </td>
+                  <td className="owner-amount">
+                    <strong>¥{formatMoney(order.amountCents)}</strong>
+                    <span>{order.method === "wechat" ? "微信" : "支付宝"}</span>
+                  </td>
+                  <td className="owner-stage">
+                    <span className={`wb-status is-${order.status}`}>{labels[order.status]}</span>
+                    {attention && <small className="owner-risk"><TriangleAlert size={13} />需核查</small>}
+                    {order.reference && <small title={order.reference}>交易号：{order.reference}</small>}
+                  </td>
+                  <td className="owner-date"><span>{date(order.createdAt)}</span></td>
+                  <td className="owner-operations">
+                    {contactFeedback?.orderId === order.id && <div className="wb-supplier-feedback success" role="status">{contactFeedback.message}</div>}{supplierFeedback?.orderId === order.id && !(supplierFeedback.kind === "error" && (order.status === "complete" || order.supplierState === "sent")) && <div className={`wb-supplier-feedback ${supplierFeedback.kind}`} role="alert">{supplierFeedback.message}</div>}{supplierBusy === order.id && <div className="wb-supplier-feedback" role="status">正在向货源查询并处理发货，请稍候…</div>}{(order.product === "gpt" || order.product === "muse" || (order.product === "muse-token" && order.title === "Muse Token · 300亿 Token")) && order.supplierState && <small>货源状态：{({ awaiting: "等待货源发货，可再次查询", purchasing: "采购处理中，请核查", purchase_unknown: "采购结果待核查", sending: "邮件发送中，请核查", mail_unknown: "邮件结果待核查", ready: "已获取卡密", sent: "已发货" } as Record<string, string>)[order.supplierState] || order.supplierState}</small>}
           {order.supplierTradeNo && <div className="wb-procurement-order">
             <small>采购订单号</small>
             <button type="button" className="wb-copy-value" title="复制采购订单号"
@@ -490,18 +657,118 @@ export function Workbench() {
               <span>{order.supplierTradeNo}</span><Copy size={13} aria-hidden="true"/>
             </button>
           </div>}
-          {!!order.emailSentAt && <div className="wb-mail-sent"><strong>✓ 邮件已发送{(order.emailSendCount || 0) > 1 ? ` · ${order.emailSendCount} 次` : ""}</strong><small>最近发送：{date(order.emailSentAt)}</small></div>}<OrderTraffic id={order.id}/><div className="wb-order-actions">{!!order.contactedAt && <span className="wb-done">已联系</span>}{(order.product === "muse" || order.product === "gpt" || (order.product === "muse-token" && order.title === "Muse Token · 300亿 Token")) && <button className="wb-action" onClick={() => setHistoryOrder(order)}>查看发货内容</button>}{(order.product !== "muse-token" || order.contactEmail) && <button className="wb-action" onClick={() => setTimelineOrder(order)}>客户邮件与订单</button>}{(order.product !== "muse-token" || order.contactEmail) && <button className="wb-action" onClick={() => { setContactMessage(""); setContactError(""); setContactOrder(order); }}><Mail size={14}/>联系客户</button>}{order.status === "complete" && <span className="wb-done">已交付 · 可售后</span>}{!["processing", "complete", "cancelled"].includes(order.status) && <button className="wb-action wb-verify" onClick={() => open(order)}><ShieldCheck size={14}/>核实收款</button>}{(order.product === "gpt" || order.product === "muse" || (order.product === "muse-token" && order.title === "Muse Token · 300亿 Token")) && order.status === "processing" && <button className="wb-action wb-send" disabled={!!supplierBusy} onClick={() => void supplierDeliver(order)}>{supplierBusy === order.id ? "正在发货…" : (order.product === "muse" ? "优先库存并发货" : "采购并发邮件")}</button>}{(order.product === "muse" || (order.product === "gpt" && !!order.supplierPlan && order.supplierPlan !== "mailCom" && !order.supplierPlan.startsWith("custom:")) || (order.product === "muse-token" && order.title === "Muse Token · 300亿 Token")) && order.status === "processing" && !order.supplierState && !order.emailSentAt && <button className="wb-action wb-send" disabled={!!supplierBusy} onClick={() => void supplierDeliver(order, true)}>一键采购并发货</button>}{order.product === "gpt" && order.status === "processing" && !order.supplierState && !order.emailSentAt && <><button className="wb-action wb-send" disabled={!!supplierBusy} onClick={() => openMail(order)}><Mail size={14}/>手动发货</button><button className="wb-action" disabled={!!supplierBusy} onClick={() => { setExternalNote(""); setExternalChecked(false); setExternalError(""); setExternalOrder(order); }}>确认已交付</button></>}{order.product === "muse" && ["processing", "complete"].includes(order.status) ? <button className={`wb-action ${order.status === "complete" ? "wb-resend" : "wb-send"}`} title="向买家邮箱发送卡密" onClick={() => openMail(order)}><Mail size={14}/>{order.status === "complete" ? "再次发送" : "发送邮件"}</button> : order.product === "muse-token" && order.title !== "Muse Token · 300亿 Token" && order.status === "processing" && <button className="wb-action wb-send" onClick={() => open(order)}>完成充值</button>}</div></td>
-      </tr>)}</tbody></table></div>
-      {!result?.orders.length && <div className="wb-empty"><ShoppingBagIcon/><h3>暂无匹配订单</h3><p>客户下单后，订单会自动出现在这里。</p></div>}
-      <footer className="wb-pagination"><span>共 {result?.count.total || 0} 笔 · 每页 50 笔</span><div><button disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button><span>{page + 1}</span><button disabled={(page + 1) * 50 >= (result?.count.total || 0)} onClick={() => setPage(page + 1)}>下一页</button></div></footer>
-    </section>
+          {!!order.emailSentAt && <div className="wb-mail-sent"><strong>✓ 邮件已发送{(order.emailSendCount || 0) > 1 ? ` · ${order.emailSendCount} 次` : ""}</strong><small>最近发送：{date(order.emailSentAt)}</small></div>}
+                    {outcomeUnknown && <div className="owner-review-note">
+                      {order.supplierState === "purchase_unknown" ? "请核查采购记录，勿重复采购。" : "请核查邮件记录，勿重复发货。"}
+                    </div>}
+                    <div className="wb-order-actions">
+                      {!["processing", "complete", "cancelled"].includes(order.status) && <button className="wb-action wb-verify" onClick={() => open(order)}><ShieldCheck size={14}/>核实收款</button>}
+                      {supplierItem && (canStartDelivery || canResumeDelivery) && <button
+                        type="button" className="wb-action wb-send" disabled={!!supplierBusy}
+                        onClick={() => void supplierDeliver(order)}>
+                        {supplierBusy === order.id ? "正在发货…" : canResumeDelivery ? "继续查询与发货" :
+                          order.product === "muse" ? "优先库存并发货" : order.supplierPlan === "mailCom" ? "使用库存发货" : "采购并发邮件"}
+                      </button>}
+                      {canStartDelivery && canBuyDirect && <button type="button" className="wb-action wb-send"
+                        disabled={!!supplierBusy} onClick={() => void supplierDeliver(order, true)}>一键采购并发货</button>}
+                      {order.product === "gpt" && canStartDelivery && <>
+                        <button type="button" className="wb-action wb-send" disabled={!!supplierBusy} onClick={() => openMail(order)}>
+                          <Mail size={14}/>手动发货
+                        </button>
+                        <button type="button" className="wb-action" disabled={!!supplierBusy} onClick={() => {
+                          setExternalNote(""); setExternalChecked(false); setExternalError(""); setExternalOrder(order);
+                        }}>确认已交付</button>
+                      </>}
+                      {order.product === "muse" && (canStartDelivery || order.status === "complete") && <button
+                        type="button" className={order.status === "complete" ? "wb-action wb-resend" : "wb-action wb-send"}
+                        disabled={!!supplierBusy} title="向买家邮箱发送卡密" onClick={() => openMail(order)}>
+                        <Mail size={14}/>{order.status === "complete" ? "再次发送" : "发送邮件"}
+                      </button>}
+                      {order.product === "muse-token" && !supplierToken && canStartDelivery &&
+                        <button type="button" className="wb-action wb-send" onClick={() => open(order)}>完成充值</button>}
+                      {(order.product !== "muse-token" || order.contactEmail) && <button className="wb-action" onClick={() => { setContactMessage(""); setContactError(""); setContactOrder(order); }}><Mail size={14}/>联系客户</button>}
+                      {!!order.contactedAt && <span className="wb-done">已联系</span>}{order.status === "complete" && <span className="wb-done">已交付 · 可售后</span>}
+                    </div>
+                    <div className="owner-detail-bar">
+                      <details className="wb-cost"><summary>{order.costCents == null ? "成本待核实" : order.agentId && (!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents || order.commissionControlState === "refunded") ? "毛利待核实" : `毛利 ¥${formatMoney(order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))} · 毛利率 ${order.amountCents ? (((order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))/order.amountCents)*100).toFixed(1) : "0.0"}%`}</summary><div className="wb-cost-details"><span>货源：{order.costSupplierName || "待核实"}</span><span>商品编号：{order.costGoodsNo || "待核实"}</span><span>采购总成本：{order.costCents == null ? "待核实" : `¥${formatMoney(order.costCents)}`}</span>{order.agentId && <span>代理佣金：{!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents ? "待核实" : `¥${formatMoney(order.commissionCents)}`}{order.commissionControlState === "refunded" ? "（已冲正，请核实）" : order.commissionControlState === "hold" ? "（已冻结）" : ""}</span>}<small>毛利按订单金额减采购成本{order.agentId ? "及代理佣金" : ""}计算；未扣其他费用</small>{["processing","complete"].includes(order.status) && <button className="wb-action" onClick={() => openCost(order)}>{order.costCents == null ? "补录成本" : "修改成本"}</button>}</div></details>
+                      <details className="owner-actions">
+                        <summary>更多操作<ChevronDown size={14}/></summary>
+                        <div className="wb-order-actions">
+                          {(order.product === "muse" || order.product === "gpt" || (order.product === "muse-token" && order.title === "Muse Token · 300亿 Token")) && <button className="wb-action" onClick={() => setHistoryOrder(order)}>查看发货内容</button>}
+                          {(order.product !== "muse-token" || order.contactEmail) && <button className="wb-action" onClick={() => setTimelineOrder(order)}>客户邮件与订单</button>}
+                          <OrderTraffic id={order.id}/>
+                          {["pending","expired","reported"].includes(order.status) &&
+                            <button type="button" className="wb-action owner-cancel" aria-label={`取消订单 ${order.code}`}
+                              onClick={() => void cancelOrder(order)}>取消订单</button>}
+                        </div>
+                      </details>
+                    </div>
+                  </td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>}
+        <footer className="wb-pagination">
+          <span>共 {refreshing ? "…" : result.count.total} 笔 · 每页 50 笔</span>
+          <div>
+            <button disabled={page === 0 || refreshing} onClick={() => setPage(page - 1)}>上一页</button>
+            <span>{page + 1}</span>
+            <button disabled={refreshing || (page + 1) * 50 >= result.count.total} onClick={() => setPage(page + 1)}>下一页</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+    <div hidden={section !== "goods"}>
+    {goodsOpened && <>
+      <ProductManager api={api}/>
+      <InventoryManager version={inventoryVersion} onChange={() => setInventoryVersion(v => v + 1)}/>
+    </>}
+    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>商品销量与货源</h2><p>首次打开时检查货源库存，跨天自动刷新。本店库存见上方。{stockCheckedAt ? ` 最近检查：${date(stockCheckedAt)}` : " 尚未完成检查。"}</p></div><button type="button" className="wb-action" disabled={stockBusy} onClick={()=>void refreshStock()}><RefreshCw size={15}/>{stockBusy ? "正在刷新货源…" : "刷新货源库存"}</button></div>{Array.from(new Set(catalog.map(item => item.category))).map(category => {
+      const products=catalog.filter(item=>item.category===category), sources=products.flatMap(item=>stockResults[item.key] || []), missing=sources.filter(item=>stockState(item)==="missing").length, unknown=products.filter(item=>item.supplier && (!stockResults[item.key] || stockResults[item.key]?.some(source=>stockState(source)==="unknown"))).length;
+      return <div className="wb-catalog-group" key={category}><h3>{category} {missing > 0 && <span className="wb-stock-missing">⚠ {missing} 个货源缺货</span>} {unknown > 0 && <span className="wb-stock-unknown">{stockBusy ? "检查中" : "部分未确认"}</span>}</h3><div className="wb-catalog">{products.map(item => <article className="wb-catalog-card" key={item.key}>{catalogIcons[category] ? <Image className="wb-catalog-icon" src={catalogIcons[category]} alt="" width={42} height={42}/> : <span className="wb-catalog-icon wb-catalog-fallback" aria-hidden="true">{category.slice(0, 1)}</span>}<div className="wb-catalog-details"><strong>{item.title.replace(/^(GPT|Muse AI|Muse Token)\s*·\s*/, "")}</strong><span>销量 {item.sales}</span>{!item.supplier ? <span>手工充值</span> : <><span>货源编号：{item.supplier}</span>{stockResults[item.key] ? stockResults[item.key]!.map(source=><span className={`wb-stock-${stockState(source)}`} key={source.goodsNo}>{stockState(source)==="missing" ? "⚠ " : ""}{source.priority} {source.goodsNo}：{stockState(source)==="missing" ? "缺货" : stockState(source)==="unknown" ? "未确认" : `有货 ${source.stock} 件`}</span>) : <span className="wb-stock-unknown">{stockBusy ? "检查中…" : "库存未确认，请刷新"}</span>}<button type="button" className="wb-catalog-source" onClick={() => openCatalog(item)}>查看货源 ›</button></>}</div></article>)}</div></div>;
+    })}</section>
+    </div>
+    <div hidden={section !== "stats"}>
+      <section className="owner-figures" aria-label="经营数据">
+        <div><span>累计确认收款</span><strong>¥{formatMoney(result.summary.revenueCents)}</strong></div>
+        <div><span>今日确认收款（北京时间）</span><strong>¥{formatMoney(result.summary.todayCents)}</strong></div>
+        <div><span>累计订单</span><strong>{result.summary.total}</strong></div>
+        <div><span>已完成</span><strong>{result.summary.completed}</strong></div>
+      </section>
+      {statsOpened && <TrafficPanel />}
+    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2><p>匿名统计访问次数，不记录访客姓名、联系方式或完整来源网址。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map(visit => <div className="wb-visit-row" key={visit.id}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{visitSourceLabels[visit.source] || "其他网站"}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
+    </div>
+    <div hidden={section !== "settings"}>
+      <section className="wb-visitors">
+        <h2>订单提醒</h2>
+        <p>新订单和买家反馈付款时提醒你。iPhone 请在 Safari 中将工作台添加到主屏幕，再从主屏幕打开并开启推送。</p>
+        <div className="wb-order-actions">
+          <button className="wb-action" onClick={enablePhonePush} disabled={pushBusy}>
+            <Bell size={15}/>{pushBusy ? "连接中…" : pushEndpoint ? "测试手机推送" : "开启手机推送"}
+          </button>
+          <button className="wb-action" onClick={enableDesktopAlerts}>
+            <Monitor size={15}/>{desktopAlerts ? "桌面提醒已开" : "开启桌面提醒"}
+          </button>
+        </div>
+        {emailConfigured === false && <div className="wb-email-setup" role="status">
+          <strong>订单邮件提醒还未启用</strong>
+          <span>配置 Gmail 的 Apps Script 或 Resend 后，可接收新订单和付款反馈。</span>
+        </div>}
+        {emailConfigured === true && <div className="wb-email-ready">
+          <span>邮件提醒已连接 · 新订单和付款反馈将发送到店主邮箱</span>
+          <button onClick={sendTestEmail} disabled={emailTestBusy}>{emailTestBusy ? "发送中…" : "发送测试邮件"}</button>
+        </div>}
+      </section>
+    <section className="wb-visitors"><h2>核对邮件部署地址</h2><p>从 Apps Script 管理部署中复制网页应用网址，在这里核对是否为工作台当前使用的地址。</p><form onSubmit={async e => { e.preventDefault(); setBridgeBusy(true); setBridgeResult(""); try { const data = await api("email-bridge-match", {url:bridgeUrl.trim()}); setBridgeResult(data.matches ? "匹配：这是工作台正在使用的部署。" : "不匹配：请检查其他部署。 "); } catch (error) { setBridgeResult(error instanceof Error ? error.message : "核对失败"); } finally { setBridgeBusy(false); } }}><input aria-label="网页应用网址" value={bridgeUrl} onChange={e => setBridgeUrl(e.target.value)} placeholder="粘贴以 /exec 结尾的网址" className="owner-bridge"/><button className="wb-primary" disabled={bridgeBusy || !bridgeUrl.trim()}>{bridgeBusy ? "正在核对…" : "核对地址"}</button></form>{bridgeResult && <p role="status">{bridgeResult}</p>}</section>
+    {tutorial && <TutorialEditor key={tutorial.updatedAt ?? "new"} tutorial={tutorial} onSaved={setTutorial}/>}
+    </div>
     {timelineOrder && <CustomerTimeline order={timelineOrder} onClose={() => setTimelineOrder(null)}/>}
     {historyOrder && <DeliveryHistory order={historyOrder} onClose={() => setHistoryOrder(null)}/>}
     {contactOrder && <dialog ref={contactDialog} className="wb-dialog wb-contact-dialog" onCancel={e => { if (contactBusy) e.preventDefault(); else setContactOrder(null); }} aria-labelledby="wb-contact-title"><button type="button" className="wb-close" aria-label="关闭" disabled={contactBusy} onClick={() => setContactOrder(null)}><X size={18}/></button><form onSubmit={contactBuyer}><h2 id="wb-contact-title">联系客户</h2><p className="wb-contact-intro">这是沟通邮件，发送后不会改变订单状态。交付账号请使用“手动发货”；已经交付的 GPT 订单请使用“确认已交付”。</p><div className="wb-contact-recipient"><span>订单 {contactOrder.code}</span><button type="button" className="wb-copy-value" onClick={() => void copyOrderText(contactOrder,(contactOrder.product === "muse-token" ? contactOrder.contactEmail : contactOrder.target) || "","收件邮箱")}><span>{contactOrder.product === "muse-token" ? contactOrder.contactEmail : contactOrder.target}</span><Copy size={13}/></button>{copyFeedback?.orderId === contactOrder.id && <small role="status">{copyFeedback.message}</small>}</div><label htmlFor="wb-contact-message">邮件内容</label><textarea id="wb-contact-message" required maxLength={3000} rows={6} value={contactMessage} onChange={e => setContactMessage(e.target.value)} placeholder="例如：您好，您购买的商品暂时缺货，请联系我协商处理。"/><div className="wb-contact-hint"><span>请写明处理方式或你的联系方式</span><span>{contactMessage.length}/3000</span></div>{contactError && <p role="alert" className="wb-error">{contactError}</p>}<button className="wb-primary" disabled={contactBusy || !contactMessage.trim()}>{contactBusy ? "发送中…" : "发送邮件"}</button></form></dialog>}
     {selected && <dialog ref={dialog} className={`wb-dialog ${selected.status === "processing" ? "wb-complete-dialog" : "wb-verify-dialog"}`} onCancel={e => { if (busy) e.preventDefault(); else setSelected(null); }} aria-labelledby="wb-action-title"><button className="wb-close" aria-label="关闭" disabled={busy} onClick={() => setSelected(null)}><X size={18}/></button>
       <form onSubmit={save}><p className="wb-eyebrow">订单码 {selected.code}</p><h2 id="wb-action-title">{selected.status === "processing" ? "完成交付" : "核实收款"}</h2><p>{selected.title} · ¥{formatMoney(selected.amountCents)} · {selected.method === "wechat" ? "微信" : "支付宝"}</p><p className="wb-target">{selected.product === "muse-token" ? "账号邀请码" : "收件邮箱"}：<button type="button" className="wb-copy-value" onClick={() => void copyOrderText(selected,selected.target,selected.product === "muse-token" ? "邀请码" : "收件邮箱")}>{selected.target} <Copy size={13}/></button>{copyFeedback?.orderId === selected.id && <small role="status">{copyFeedback.message}</small>}</p>
-        {selected.status === "processing" ? <>{selected.product === "muse" && <><label>交付账号<input required value={delivery.email} maxLength={254} onChange={e => setDelivery({ ...delivery, email: e.target.value })}/></label><label>账号密码<input required value={delivery.password} maxLength={256} onChange={e => setDelivery({ ...delivery, password: e.target.value })}/></label><label>接码链接<input required type="url" pattern="https://.*" value={delivery.codeUrl} maxLength={1000} placeholder="https://…" onChange={e => setDelivery({ ...delivery, codeUrl: e.target.value })}/></label></>}<label className="wb-check"><input type="checkbox" required checked={checked} onChange={e => setChecked(e.target.checked)}/>{selected.product === "muse-token" ? "我已为此邀请码完成充值" : "我已核对账号资料，确认交付给买家"}</label></> : <><div className="wb-notice">请确认已收到 ¥{formatMoney(selected.amountCents)}，付款备注包含订单码 <b>{selected.code}</b>。</div><label>支付交易单号（选填）<input minLength={6} maxLength={100} value={reference} onChange={e => setReference(e.target.value)} placeholder="可选：从收款账单中复制交易单号"/></label></>}
-        {actionError && <p className="wb-error" role="alert">{actionError}</p>}<button className="wb-primary" disabled={selected.status === "processing" && !checked || busy}>{busy ? "保存中…" : selected.status === "processing" ? "确认已完成交付" : "确定"}</button>
+        {selected.status === "processing" ? <>{selected.product === "muse" && <><label>交付账号<input required value={delivery.email} maxLength={254} onChange={e => setDelivery({ ...delivery, email: e.target.value })}/></label><label>账号密码<input required value={delivery.password} maxLength={256} onChange={e => setDelivery({ ...delivery, password: e.target.value })}/></label><label>接码链接<input required type="url" pattern="https://.*" value={delivery.codeUrl} maxLength={1000} placeholder="https://…" onChange={e => setDelivery({ ...delivery, codeUrl: e.target.value })}/></label></>}<label className="wb-check"><input type="checkbox" required checked={checked} onChange={e => setChecked(e.target.checked)}/>{selected.product === "muse-token" ? "我已为此邀请码完成充值" : "我已核对账号资料，确认交付给买家"}</label></> : <><div className="wb-notice">请在收款账单中确认已收到 ¥{formatMoney(selected.amountCents)}，核对付款时间和备注中的订单码 <b>{selected.code}</b>。确认后进入待交付，仍需单独操作发货。</div><label>支付交易单号（选填）<input minLength={6} maxLength={100} value={reference} onChange={e => setReference(e.target.value)} placeholder="可选：从收款账单中复制交易单号"/></label></>}
+        {actionError && <p className="wb-error" role="alert">{actionError}</p>}<button className="wb-primary" disabled={selected.status === "processing" && !checked || busy}>{busy ? "保存中…" : selected.status === "processing" ? "确认已完成交付" : "确认已到账"}</button>
       </form>
     </dialog>}
     {catalogChoice && <dialog ref={catalogDialog} className="wb-dialog wb-source-dialog" onCancel={closeCatalog} aria-labelledby="wb-source-title"><button type="button" className="wb-close" aria-label="关闭" onClick={closeCatalog}><X size={18}/></button><h2 id="wb-source-title">货源详情</h2><p>{catalogChoice.title}</p>{catalogError && <p className="wb-error" role="alert">{catalogError}</p>}{(catalogError || catalogSources?.items.some(item => stockState(item) === "unknown")) && <button className="wb-action" type="button" onClick={() => void openCatalog(catalogChoice)}>重新询价</button>}{!catalogSources && !catalogError && <p role="status">正在查询货源价格…</p>}{catalogSources && <><p>价格为当前询价，实际采购时以再次确认的金额为准。</p>{catalogSources.items.map(item=><article className="wb-source-item" key={item.goodsNo}><div><strong>{item.name}</strong><span className="wb-source-badge">{item.priority}</span></div><p>商品编号：{item.goodsNo}</p><p>货源单价：{item.unitPrice == null ? "暂未获取" : `¥${item.unitPrice.toFixed(2)} / 件`}</p><p>询价数量：{item.quoteQuantity} 件</p><p>本次询价：{item.total == null ? "暂未获取" : `¥${item.total.toFixed(2)}（含手续费）`}</p><small>库存：{item.stock == null ? item.quoteMessage || "未确认" : item.stock === 0 ? "缺货" : `${item.stock} 件`}</small>{item.balanceEnough === false && <small className="wb-error">运营钱包余额不足</small>}</article>)}</>}</dialog>}
@@ -514,21 +781,21 @@ export function Workbench() {
         {externalError && <p className="wb-error" role="alert">{externalError}</p>}<button className="wb-primary" disabled={externalBusy || !externalChecked || externalNote.trim().length < 6}>{externalBusy ? "确认中…" : "确认完成，不重复发货"}</button>
       </form>
     </dialog>}
-    {mailOrder && <dialog ref={mailDialog} className="wb-dialog wb-mail-dialog" onCancel={e => { if (mailBusy) e.preventDefault(); else setMailOrder(null); }} aria-labelledby="wb-mail-title"><button className="wb-close" aria-label="关闭" disabled={mailBusy} onClick={() => setMailOrder(null)}><X size={18}/></button>
+    {mailOrder && <dialog ref={mailDialog} className="wb-dialog wb-mail-dialog" onCancel={e => { if (changingMail) e.preventDefault(); else setMailOrder(null); }} aria-labelledby="wb-mail-title"><button className="wb-close" aria-label="关闭" disabled={changingMail} onClick={() => setMailOrder(null)}><X size={18}/></button>
       <form onSubmit={sendDelivery}><p className="wb-mail-stage">邮件交付 · 订单码 {mailOrder.code}</p><h2 id="wb-mail-title">{mailOrder.status === "complete" ? "再次发送邮件" : "发送成品账号卡密"}</h2><p>收件人：<button type="button" className="wb-copy-value" onClick={() => void copyOrderText(mailOrder,mailOrder.target,"收件邮箱")}>{mailOrder.target} <Copy size={13}/></button>{copyFeedback?.orderId === mailOrder.id && <small role="status">{copyFeedback.message}</small>}</p><p>{mailOrder.status === "complete" ? "这笔订单保持已交付状态，可再次发送卡密、教程或附件。" : "发送成功后订单标记为已交付，之后仍可再次发送。"}</p>
         <label>{mailOrder.status === "complete" ? "补发内容（可填写教程）" : "卡密内容（必填）"}<textarea required={mailOrder.status !== "complete"} value={card} maxLength={4000} rows={6} placeholder={mailOrder.status === "complete" ? "填写要补发的教程或说明，也可仅发送附件" : "粘贴为这笔订单手动购买的完整账号或卡密"} onChange={e => setCard(e.target.value)}/></label>
         {mailOrder.product === "gpt" && mailOrder.status !== "complete" && <><label>实际采购商品编号<select required value={mailGoodsNo} onChange={e => { setMailGoodsNo(e.target.value); setMailInstructions(mailSources.find(source => source.goodsNo === e.target.value)?.instructions || ""); }}><option value="">请选择实际购买的货源</option>{mailSources.map(source => <option key={source.goodsNo} value={source.goodsNo}>{source.goodsNo}</option>)}</select></label><label>该货源使用说明<textarea required rows={6} maxLength={2000} value={mailInstructions} readOnly={!!mailSources.find(source => source.goodsNo === mailGoodsNo)?.instructions} onChange={e => setMailInstructions(e.target.value)} placeholder="粘贴实际购买货源的教程或兑换步骤，请勿使用其他商品教程"/></label></>}{mailOrder.product === "muse" && <label className="wb-mail-tutorial wb-check"><input type="checkbox" checked={includeTutorial} onChange={e => setIncludeTutorial(e.target.checked)}/><span><strong>附带默认教程</strong><small>{tutorial?.blocks.length ? `${tutorial.title} · ${tutorial.blocks.length} 段图文` : "教程尚未设置，勾选也不会附带内容"}</small></span></label>}
         <div className="wb-file-heading"><strong>订单专属附件</strong><span>可选图片或短视频，最多 4 个，合计 20 MB</span></div>
-        {mailFiles.map(file => <div className="wb-file-row" key={file.id}><label className="wb-check"><input type="checkbox" checked={selectedFileIds.includes(file.id)} onChange={event => setSelectedFileIds(current => event.target.checked ? [...current, file.id] : current.filter(id => id !== file.id))}/><span>{file.name} · {(file.size / 1_000_000).toFixed(1)} MB</span></label><button type="button" aria-label={`删除附件 ${file.name}`} onClick={() => void removeMailFile(file.id)}><Trash2 size={15}/></button></div>)}
-        <label className="wb-add-file"><Plus size={17}/>{uploadingFile ? `正在上传 ${uploadProgress}%` : "添加附件"}<input type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm" disabled={uploadingFile || mailBusy} onChange={event => { void addMailFiles(event.target.files); event.target.value = ""; }}/></label>
+        {loadingMailFiles && <p className="wb-file-help" role="status">正在读取本单附件和使用说明…</p>}
+        {mailFiles.map(file => <div className="wb-file-row" key={file.id}><label className="wb-check"><input type="checkbox" checked={selectedFileIds.includes(file.id)} onChange={event => setSelectedFileIds(current => event.target.checked ? [...current, file.id] : current.filter(id => id !== file.id))}/><span>{file.name} · {(file.size / 1_000_000).toFixed(1)} MB</span></label><button type="button" disabled={mailPending} aria-label={`删除附件 ${file.name}`} onClick={() => void removeMailFile(file.id)}><Trash2 size={15}/></button></div>)}
+        <label className="wb-add-file"><Plus size={17}/>{uploadingFile ? `正在上传 ${uploadProgress}%` : "添加附件"}<input type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm" disabled={mailPending} onChange={event => { void addMailFiles(event.target.files); event.target.value = ""; }}/></label>
         {attachmentReady === false && <p className="wb-file-help">暂未确认附件发信状态；可尝试发送，若失败会显示具体原因。</p>}
         {mailOrder.status === "complete" && <label className="wb-mail-tutorial wb-check"><input type="checkbox" checked={confirmFollowup} onChange={e=>setConfirmFollowup(e.target.checked)}/><span><strong>我确认向该客户补发以上内容</strong><small>本次只发送填写的内容、勾选的教程和附件，不会自动补发卡密或采购。</small></span></label>}
-        {mailError && <p className="wb-error" role="alert">{mailError}</p>}{mailOrder.status !== "complete" && !card.trim() && <p className="wb-file-help">填写卡密后即可发送。</p>}<button className="wb-primary wb-mail-submit" disabled={mailBusy || uploadingFile || (mailOrder.status === "complete" && !confirmFollowup) || (mailOrder.status === "complete" ? !card.trim() && !selectedFileIds.length && !(mailOrder.product === "muse" && includeTutorial && tutorial?.blocks.length) : !card.trim() || (mailOrder.product === "gpt" && (!mailGoodsNo || !mailInstructions.trim())))}>{mailBusy ? "发送中…" : mailOrder.status === "complete" ? "再次发送到买家邮箱" : "发送邮件并标记已交付"}</button>
+        {mailError && <p className="wb-error" role="alert">{mailError}</p>}{mailOrder.status !== "complete" && !card.trim() && <p className="wb-file-help">填写卡密后即可发送。</p>}<button className="wb-primary wb-mail-submit" disabled={mailPending || (mailOrder.status === "complete" && !confirmFollowup) || (mailOrder.status === "complete" ? !card.trim() && !selectedFileIds.length && !(mailOrder.product === "muse" && includeTutorial && tutorial?.blocks.length) : !card.trim() || (mailOrder.product === "gpt" && (!mailGoodsNo || !mailInstructions.trim())))}>{mailBusy ? "发送中…" : mailOrder.status === "complete" ? "再次发送到买家邮箱" : "发送邮件并标记已交付"}</button>
       </form>
     </dialog>}
   </main>;
 }
-function ShoppingBagIcon() { return <LockKeyhole size={26}/>; }
 
 async function prepareTutorialImage(file: File): Promise<Blob> {
   if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) throw new Error("请选择 PNG、JPG 或 WebP 图片");
@@ -595,7 +862,18 @@ function InventoryManager({ version, onChange }: { version: number; onChange: ()
   const [available, setAvailable] = useState<number | null>(null), [basicAvailable, setBasicAvailable] = useState<number | null>(null), [tradeNo, setTradeNo] = useState(""), [message, setMessage] = useState(""), [busy, setBusy] = useState(false);
   const [gptStock,setGptStock]=useState<{product:string;available:number}[]>([]);
   const [detailsOpen,setDetailsOpen]=useState(false), [details,setDetails]=useState<{id:string;title:string;goodsNo:string;tradeNo:string;createdAt:number;linked:boolean}[]|null>(null), [detailsError,setDetailsError]=useState("");
-  useEffect(() => { if (!detailsOpen) return; setDetails(null); setDetailsError(""); void api("inventory-details").then((value:{items:typeof details}) => setDetails(value.items)).catch(() => setDetailsError("库存明细读取失败，请刷新重试。")); }, [detailsOpen,version]);
+  useEffect(() => {
+    if (!detailsOpen) return;
+    let active = true;
+    void api("inventory-details")
+      .then((value: { items: typeof details }) => {
+        if (active) { setDetails(value.items); setDetailsError(""); }
+      })
+      .catch(() => {
+        if (active) { setDetails(null); setDetailsError("库存明细读取失败，请刷新重试。"); }
+      });
+    return () => { active = false; };
+  }, [detailsOpen, version]);
   useEffect(() => { void api("inventory").then((value: { available: number; basicAvailable: number; gpt: {product:string;available:number}[] }) => { setAvailable(value.available); setBasicAvailable(value.basicAvailable); setGptStock(value.gpt || []); }).catch(() => { setAvailable(null); setBasicAvailable(null); }); }, [version]);
   const grouped = (details || []).reduce<Record<string, Record<string, typeof details>>>((groups,item) => {
     const series = !item.linked ? "待关联商品" : item.title.startsWith("Mail.com") ? "Mail.com 邮箱" : item.title.startsWith("Gmail") ? "Gmail 邮箱" : item.title.startsWith("Muse") ? "Muse" : item.title.startsWith("GPT") ? "GPT" : "其他商品";

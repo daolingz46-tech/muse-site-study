@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Eye, EyeOff } from "lucide-react";
@@ -77,7 +78,7 @@ function CommissionControls() {
     } catch { setCommission(null); setSearched(false); setError("操作结果未确认。请先重新查询订单状态核对，确认后再决定是否继续，系统不会自动重试。"); }
     finally { setBusy(false); }
   }
-  return <div className="wb-commission-controls"><h3>订单佣金风险管理</h3><p className="wb-agent-help">按平台订单码查询。退款冲正不能直接恢复，请核实后操作。</p>
+  return <div id="commission-review" className="wb-commission-controls"><h3>订单佣金风险管理</h3><p className="wb-agent-help">按平台订单码查询。退款冲正不能直接恢复，请核实后操作。</p>
     <form className="wb-commission-search" onSubmit={search}><label>4 位订单码<input value={code} onChange={event => { setCode(event.target.value); setCommission(null); setSearched(false); }} inputMode="numeric" pattern="[0-9]{4}" maxLength={4} placeholder="例如 0123" required/></label><button className="wb-action" disabled={busy}>查询</button></form>
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-agent-success" role="status">{notice}</p>}
     {searched && !commission && <p className="wb-agent-help">未找到该订单对应的代理佣金。</p>}
@@ -130,15 +131,15 @@ function WithdrawalManagement() {
     finally { setBusy(false); }
   }
   async function changePage(next: number) { if (busy || next < 0) return; setBusy(true); setNotice(""); try { await load(next); } finally { setBusy(false); } }
-  return <div className="wb-withdrawals"><div className="wb-agent-section-title"><h3>代理提现审核</h3>{auth === "ready" && <div className="wb-withdrawal-actions"><button className="wb-action" type="button" disabled={busy} onClick={() => void changePage(page)}>刷新</button><button className="wb-action" type="button" disabled={busy} onClick={() => void logout()}>退出店主认证</button></div>}</div>
+  return <div id="payout-review" className="wb-withdrawals"><div className="wb-agent-section-title"><h3>代理提现审核</h3>{auth === "ready" && <div className="wb-withdrawal-actions"><button className="wb-action" type="button" disabled={busy} onClick={() => void changePage(page)}>刷新</button><button className="wb-action" type="button" disabled={busy} onClick={() => void logout()}>退出店主认证</button></div>}</div>
     <p className="wb-agent-help">批准后的北京时间次日，先锁定提现，再线下人工转账；确认成功后填写真实转账流水号。系统不会自动转账。</p>
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-agent-success" role="status">{notice}</p>}
     {auth === "loading" && <p>正在检查店主认证…</p>}
-    {auth === "login" && <form className="wb-owner-login" onSubmit={login}><label>店主审核密码<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required/></label><button className="wb-primary" disabled={busy}>{busy ? "认证中…" : "认证店主身份"}</button><p>提现审核需使用单独的店主密码。</p></form>}
+    {auth === "login" && <form id="commission-review" className="wb-owner-login" onSubmit={login}><label>店主审核密码<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required/></label><button className="wb-primary" disabled={busy}>{busy ? "认证中…" : "认证店主身份"}</button><p>提现审核和佣金风险管理需使用单独的店主密码。</p></form>}
     {auth === "ready" && <CommissionControls/>}
     {auth === "ready" && (rows.length ? <div className="wb-withdrawal-list">{rows.map(row => <article className="wb-withdrawal-card" key={row.id}>
       <div className="wb-agent-card-heading"><strong>{row.agentName}</strong><strong>¥{formatMoney(row.amountCents)}</strong></div>
-      <p>收款方式：{row.payoutMethod === "alipay" ? "支付宝" : row.payoutMethod === "wechat" ? "微信" : "旧申请未提供，请联系代理"}</p>{row.payoutCodeId && <details><summary>查看收款码</summary><img src={storeApiUrl(`/api/admin/owner-payout-code?withdrawalId=${encodeURIComponent(row.id)}`)} alt={`${row.agentName}的收款码`} style={{display:"block",maxWidth:240,maxHeight:300,marginTop:8}}/></details>}<p>状态：{withdrawalStatus[row.status] || row.status}</p><p>申请：{ownerDate(row.requestedAt)} · 批准：{ownerDate(row.approvedAt)} · 可安排打款：{ownerDate(row.dueAt)}（北京时间）</p>{row.paidAt && <p>打款记录：{ownerDate(row.paidAt)}</p>}
+      <p>收款方式：{row.payoutMethod === "alipay" ? "支付宝" : row.payoutMethod === "wechat" ? "微信" : "旧申请未提供，请联系代理"}</p>{row.payoutCodeId && <details><summary>查看收款码</summary><Image unoptimized width={240} height={240} src={storeApiUrl(`/api/admin/owner-payout-code?withdrawalId=${encodeURIComponent(row.id)}`)} alt={`${row.agentName}的收款码`} className="wb-payout-preview"/></details>}<p>状态：{withdrawalStatus[row.status] || row.status}</p><p>申请：{ownerDate(row.requestedAt)} · 批准：{ownerDate(row.approvedAt)} · 可安排打款：{ownerDate(row.dueAt)}（北京时间）</p>{row.paidAt && <p>打款记录：{ownerDate(row.paidAt)}</p>}
       {row.status === "unknown" && <p className="wb-error">打款结果待核查。请先查明转账状态，切勿重复打款；确认成功后填写真实流水号。</p>}
       <div className="wb-withdrawal-actions">
         {row.status === "pending" && <button className="wb-primary" type="button" disabled={busy} onClick={() => void action(row, "approve")}>批准提现</button>}
@@ -220,30 +221,34 @@ export function AgentManagement({ api }: { api: Api }) {
     try { await navigator.clipboard.writeText(value); setNotice("推广链接已复制。"); }
     catch { setError("复制失败，请手动选择并复制下方链接。"); }
   }
+  const [search, setSearch] = useState("");
   const agents = data?.agents || [];
+  const visibleAgents = agents.filter(agent => agent.name.toLowerCase().includes(search.trim().toLowerCase()));
   return <section className="wb-visitors wb-agents" id="agent-management" aria-labelledby="agent-heading">
-    <div className="wb-visitor-heading"><div><h2 id="agent-heading">代理管理</h2><p>管理代理、推广链接与每个商品的佣金规则。</p></div><button className="wb-action" type="button" onClick={() => void load()} disabled={busy}>刷新</button></div>
-    <div className="wb-agent-explainer"><strong>创建或停用代理、修改佣金之前，请先在下方“代理提现审核”完成店主认证。</strong> 佣金按订单规则记录，提现审核同样需要店主认证。</div>
+    <div className="wb-visitor-heading"><div><h2 id="agent-heading">代理概览</h2><p>管理代理、推广链接与每个商品的佣金规则。</p></div><button className="wb-action" type="button" onClick={() => void load()} disabled={busy}>刷新</button></div>
+    <div className="wb-agent-explainer">创建或停用代理、修改佣金和审核提现，都需要<a href="#payout-review">店主认证</a>。</div>
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-agent-success" role="status">{notice}</p>}
     {!data && !error && <p>正在加载代理信息…</p>}
     {data && <>
-      <div className="wb-agent-summary"><div><span>显示代理数</span><strong>{agents.length}</strong></div><div><span>显示启用数</span><strong>{agents.filter(a => a.status === "active").length}</strong></div><div><span>显示代理订单</span><strong>{agents.reduce((sum,a) => sum + (a.orderCount || 0), 0)}</strong></div><div><span>显示已完成（未冲正）</span><strong>{agents.reduce((sum,a) => sum + (a.completedOrderCount || 0), 0)}</strong></div><div><span>显示已冲正</span><strong>{agents.reduce((sum,a)=>sum+(a.refundedOrderCount || 0),0)}</strong></div></div>
+      <div className="wb-agent-summary"><div><span>代理总数</span><strong>{agents.length}</strong></div><div><span>已启用</span><strong>{agents.filter(a => a.status === "active").length}</strong></div><div><span>代理订单</span><strong>{agents.reduce((sum,a) => sum + (a.orderCount || 0), 0)}</strong></div><div><span>已完成（未冲正）</span><strong>{agents.reduce((sum,a) => sum + (a.completedOrderCount || 0), 0)}</strong></div><div><span>已冲正</span><strong>{agents.reduce((sum,a)=>sum+(a.refundedOrderCount || 0),0)}</strong></div></div>
       <RefundedOrders api={api}/>
       <p className="wb-agent-help">统计只包含当前列表中的代理，最多显示 200 位；订单数量不代表可提现金额。</p>
-      <div className="wb-agent-section-title"><h3>代理列表</h3><button className="wb-primary" type="button" onClick={() => { setCreateOpen(!createOpen); setShowPassword(false); setError(""); }} disabled={busy}>{createOpen ? "取消创建" : "创建代理"}</button></div>
+      <div className="wb-agent-section-title"><h3 id="agent-list">代理列表</h3><button className="wb-primary" type="button" onClick={() => { setCreateOpen(!createOpen); setShowPassword(false); setError(""); }} disabled={busy}>{createOpen ? "取消创建" : "创建代理"}</button></div>
       {createOpen && <form className="wb-agent-create" onSubmit={create}>
         <label>代理名称<input value={name} onChange={e => setName(e.target.value)} maxLength={80} required autoComplete="off"/></label>
         <div><label htmlFor="new-agent-password">设置登录密码</label><div className="wb-agent-password"><input id="new-agent-password" type={showPassword ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)} minLength={12} maxLength={256} required autoComplete="new-password"/><button type="button" aria-label={showPassword ? "隐藏密码" : "显示密码"} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={18}/> : <Eye size={18}/>}</button></div></div>
         <p>密码至少 12 位。代理登录账号为创建后显示的推广码；密码不会再次显示，请安全交给代理。</p>
         <button className="wb-primary" disabled={busy}>{busy ? "处理中…" : "确认创建"}</button>
       </form>}
-      {!agents.length ? <p className="wb-agent-help">还没有代理，点击“创建代理”开始。</p> : <div className="wb-agent-list">{agents.map(agent => {
+      {agents.length > 0 && <input type="search" className="owner-agent-search" aria-label="搜索代理名称" placeholder="搜索代理名称" value={search} onChange={e => setSearch(e.target.value)} />}
+      {agents.length > 0 && !visibleAgents.length && <p role="status">没有匹配的代理</p>}
+      {!agents.length ? <p className="wb-agent-help">还没有代理，点击“创建代理”开始。</p> : <div className="wb-agent-list">{visibleAgents.map(agent => {
         const link = `https://musetoken.store/?ref=${encodeURIComponent(agent.referralCode)}`;
         return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><button className="wb-action" type="button" disabled={busy} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用" : "启用"}</button></div>
           <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button><details><summary>查看代理登录账号</summary><code>{agent.referralCode}</code></details></div><AgentOrders agent={agent} api={api}/></article>;
       })}</div>}
       <WithdrawalManagement/>
-      <div className="wb-agent-section-title"><h3>商品佣金设置</h3><span>统一规则 · 每笔订单</span></div>
+      <div className="wb-agent-section-title"><h3 id="agent-rules">商品佣金设置</h3><span>统一规则 · 每笔订单</span></div>
       <p className="wb-agent-help">未配置的商品暂按 0 元记录；修改只影响之后的新订单，不会更改历史订单。</p>
       {!data.products?.length && <p className="wb-error" role="alert">无法获取商品列表，请刷新后重试。</p>}
       {Array.from(new Set((data.products || []).map(p => p.category))).map(category => <div className="wb-agent-category" key={category}><h4>{category}</h4>{data.products.filter(p => p.category === category).map(product => {
