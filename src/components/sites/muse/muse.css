@@ -388,7 +388,6 @@
 }
 @media (max-width: 650px) {
   .muse-storefront {
-    --storefront-min-height: 800px;
     --storefront-header-height: 120px;
     --storefront-footer-height: 62px;
   }
@@ -400,12 +399,16 @@
   .muse-switch { top: 73px; width: min(300px, calc(100vw - 32px)); padding: 4px; }
   .muse-switch [role=tab] { height: 34px; }
   .muse-switch-indicator { top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3); }
-  .muse-product-layout { display: flex; flex-direction: column; align-items: center; gap: 7px; width: calc(100% - 36px); margin: 0 auto; padding: 6px 0 28px; }
+  .muse-product-layout { display: flex; flex-direction: column; align-items: center; gap: 7px; width: calc(100% - 36px); height: auto; margin: 0 auto; padding: 6px 0 28px; }
   .muse-product-stage { flex-shrink: 0; width: 100%; height: 239px; min-height: 0; padding: 0; }
   .muse-logo-composition { width: 174px; height: 174px; margin: 0 0 5px; }
   .muse-stage-halo { top: -5px; width: 330px; max-width: 100%; height: 250px; filter: blur(17px); }
+  .muse-product-stage.is-gpt { height: 112px; }
+  .muse-product-stage.is-gpt .muse-logo-composition { width: 100px; height: 100px; margin: 0; }
+  .muse-product-stage.is-gpt .muse-stage-halo { height: 112px; }
   .muse-stage-caption, .muse-pagination { display: none; }
-  .muse-checkout-card { flex: 1; width: 100%; max-width: 430px; padding: 26px; }
+  .muse-checkout-card { width: 100%; max-width: 430px; padding: 26px; }
+  .muse-checkout-viewport { flex: none; overflow: visible; overscroll-behavior-y: auto; }
   .muse-checkout-card h1 { margin-bottom: 7px; font-size: 34px; }
   .muse-subtitle { font-size: 14px; }
   .muse-selected-plan { margin: 23px 0 22px; }
