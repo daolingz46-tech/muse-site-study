@@ -1,0 +1,108 @@
+const baseUrl = "https://tal.leadxus.org/v1/reseller";
+
+export const leadxusProducts = {
+  museWarranty: {
+    id: "8fb10c4e-7160-4dc1-858d-4edbd80aa257",
+    instructions: "请在 https://muse.ai/ 使用邮件中的账号登录。如需登录验证码，请通过随账号提供的邮箱或取码链接查看。请在 8 小时内检查首次登录及 10 亿 Token 额度。",
+  },
+  vietnamPlus30: {
+    id: "9bf7042e-2181-4880-80d2-5d451aec76fa",
+    instructions: "请在 https://chatgpt.com/ 使用邮件中的独享账号登录。遇到双重验证时，将 2FA 密钥添加到你自己的验证器中生成验证码。如遇封号或订阅异常，请凭订单号联系店主。",
+  },
+  gmailAccount: {
+    id: "57100db3-508b-4d2f-8a91-f05838204afa",
+    instructions: "请使用手机 Gmail App 添加邮件中的账号，首次登录后请确认可以正常收件。如有问题请尽快联系店主。桌面端登录及其他关联服务以实际账号为准。",
+  },
+} as const;
+
+export function leadxusProduct(plan: string | null) {
+  return plan && Object.hasOwn(leadxusProducts, plan) ? leadxusProducts[plan as keyof typeof leadxusProducts] : undefined;
+}
+
+export function leadxusConfigured(key: string | undefined): key is string {
+  return Boolean(key?.startsWith("rsk_live_"));
+}
+
+type Money = { usd: string; micros: string };
+type Product = {
+  id: string;
+  type: "instant" | "manual";
+  available: boolean;
+  variants: { id: string; available: boolean; price: Money }[];
+  parameters?: { required: boolean }[];
+};
+type Order = {
+  order_id: string;
+  client_order_id: string;
+  product: { id: string; variant_id: string };
+  quantity: number;
+  status: "pending" | "processing" | "completed" | "failed" | "cancelled" | "refunded";
+  total_price: Money;
+  delivery?: { items?: { credentials?: string }[] } | null;
+};
+
+export class LeadxusError extends Error {
+  readonly code: string;
+
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
+async function request<T>(key: string, path: string, order?: object): Promise<T> {
+  const headers = new Headers({ Authorization: `Bearer ${key}`, Accept: "application/json" });
+  if (order) headers.set("Content-Type", "application/json");
+  let response: Response;
+  try {
+    response = await fetch(baseUrl + path, {
+      headers,
+      method: order ? "POST" : "GET",
+      body: order ? JSON.stringify(order) : undefined,
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch { throw new LeadxusError("NETWORK_ERROR"); }
+  if (response.status >= 300 && response.status < 400) throw new LeadxusError("UNEXPECTED_REDIRECT");
+  if (response.headers.get("X-Sandbox") === "true") throw new LeadxusError("SANDBOX_RESPONSE");
+  const result = await response.json().catch(() => null) as { success?: boolean; data?: T; error?: { code?: string } } | null;
+  if (!response.ok || result?.success !== true || !result.data) {
+    const code = result?.error?.code;
+    throw new LeadxusError(typeof code === "string" && /^[A-Z_]{1,48}$/.test(code) ? code : "INVALID_RESPONSE");
+  }
+  return result.data;
+}
+
+function micros(value: unknown) {
+  if (typeof value !== "string" || !/^[1-9]\d{0,10}$/.test(value)) throw new LeadxusError("INVALID_PRICE");
+  return BigInt(value);
+}
+
+// RMB reference conversion. The supplier charges USD.
+export function leadxusCostCents(value: string) {
+  const denominator = BigInt(100_000_000);
+  return Number((micros(value) * BigInt(67_057) + denominator / BigInt(2)) / denominator);
+}
+
+export async function leadxusQuote(key: string, productId: string) {
+  const product = await request<Product>(key, `/products/${encodeURIComponent(productId)}`);
+  if (product.id !== productId || product.type !== "instant" || product.variants?.length !== 1 ||
+      product.parameters?.some(parameter => parameter.required)) throw new LeadxusError("PRODUCT_CHANGED");
+  const variant = product.variants[0];
+  if (!product.available || !variant.available) throw new LeadxusError("PRODUCT_UNAVAILABLE");
+  if (typeof variant.id !== "string" || !variant.id || variant.id.length > 64) throw new LeadxusError("PRODUCT_CHANGED");
+  const expectedMicros = micros(variant.price?.micros);
+  return {
+    goodsNo: productId, supplierName: "Leadxus", variantId: variant.id,
+    usd: (Number(expectedMicros) / 1_000_000).toFixed(2), micros: expectedMicros.toString(),
+    total: leadxusCostCents(expectedMicros.toString()) / 100, quantity: 1,
+  };
+}
+
+export function placeLeadxusOrder(key: string, productId: string, variantId: string, clientOrderId: string) {
+  return request<Order>(key, "/orders", { product_id: productId, variant_id: variantId, quantity: 1, client_order_id: clientOrderId });
+}
+
+export function readLeadxusOrder(key: string, orderId: string) {
+  return request<Order>(key, `/orders/${encodeURIComponent(orderId)}`);
+}
