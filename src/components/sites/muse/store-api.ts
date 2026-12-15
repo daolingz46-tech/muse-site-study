@@ -15,6 +15,7 @@ export type CreateStoreOrder = {
   acceptedTerms: true;
   eligibleConfirmed?: boolean;
   referralCode?: string;
+  quantity?: number;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -24,7 +25,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function readOrder(value: unknown): StoreOrder {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.token !== "string"
     || !value.id || !value.token || typeof value.code !== "string" || !/^\d{4}$/.test(value.code)
-    || typeof value.title !== "string" || !Number.isSafeInteger(value.amountCents) || Number(value.amountCents) <= 0
+    || typeof value.title !== "string" || (value.quantity !== undefined && (!Number.isSafeInteger(value.quantity) || Number(value.quantity) < 1)) || !Number.isSafeInteger(value.amountCents) || Number(value.amountCents) <= 0
     || !Number.isSafeInteger(value.feeCents) || Number(value.feeCents) < 0
     || typeof value.expiresAt !== "number" || !Number.isFinite(value.expiresAt)
     || !["pending", "reported", "processing", "complete", "expired", "cancelled"].includes(String(value.status))

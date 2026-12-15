@@ -6,12 +6,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, ShoppingBag, Ticket, X } from "lucide-react";
 import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
-import { accountPriceCents, accountTitle, formatMoney, orderHandlingTime, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
+import { accountPriceCents, accountTitle, formatMoney, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
 import "./muse.css";
-import { gptPlusPriceCents } from "@/lib/products";
+import { gptPlusPriceCents, maxOrderQuantity } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
 import {trackProduct} from "./traffic-client";
 import { VisitSourceQuestion } from "./VisitSourceQuestion";
@@ -72,6 +72,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const [step, setStep] = useState<Step>("details");
   const [email, setEmail] = useState("");
   const [inviteCode, setInviteCode] = useState("");
+  const [quantity, setQuantity] = useState(1);
   const [tokenPlanId, setTokenPlanId] = useState<string>(tokenPlans[0].id);
   const [salesCounts,setSalesCounts]=useState<Record<string,number>>({});
   useEffect(()=>{let active=true;const refresh=()=>void fetch(storeApiUrl("/api/catalog/sales"),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(data=>{if(active && data?.counts && typeof data.counts === "object")setSalesCounts(data.counts);}).catch(()=>{});refresh();const timer=window.setInterval(refresh,30000);return()=>{active=false;window.clearInterval(timer);};},[]);
@@ -266,7 +267,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
         let referralCode = temporaryReferral.current;
         if (!referralCode) { try { referralCode = storedReferralCode(sessionStorage); } catch { /* Storage may be disabled. */ } }
         const order = await createStoreOrder({ product: product === "gmail" || product === "mail" ? "gpt" : product, referralCode, planId: product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : product === "gpt" ? gptPlanId : "warranty",
-          email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined,
+          email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
         setActiveOrder(order);
@@ -284,9 +285,10 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
     setActiveOrder(order);
     setProduct(order.product);
     setPaymentMethod(order.method);
+    setQuantity(order.quantity ?? 1);
     if (order.product === "muse-token") {
       setInviteCode(order.inviteCode);
-      setTokenPlanId(tokenPlans.find(plan => plan.amountCents === order.amountCents)?.id || tokenPlans[0].id);
+      setTokenPlanId(tokenPlans.find(plan => order.title === `Muse Token · ${plan.label}`)?.id || tokenPlans[0].id);
     } else {
       setEmail(order.email);
     }
@@ -404,12 +406,15 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                   <legend className="sr-only">充值档次</legend>
                   {tokenPlans.map(plan => <label key={plan.id} className={tokenPlanId === plan.id ? "is-selected" : ""}>
                     <input type="radio" name="token-plan" value={plan.id} checked={tokenPlanId === plan.id} onChange={() => { setTokenPlanId(plan.id); setError(""); }}/>
-                    <span className="muse-token-plan-name">{plan.label}</span><span className="muse-sales">{salesLabel(`token:${plan.id}`,plan.id === "300" ? "exact" : "minimum")}</span>
+                    <span className="muse-token-plan-name">{plan.label}{plan.id === "10" && <small> · 最稳手搓</small>}</span><span className="muse-sales">{salesLabel(`token:${plan.id}`,plan.id === "300" ? "exact" : "minimum")}</span>
                     <strong><span>¥</span>{formatMoney(plan.amountCents)}</strong>
                     <span className="muse-token-plan-check" aria-hidden="true">{tokenPlanId === plan.id && <Check size={11}/>}</span>
                   </label>)}
                 </fieldset>
-                <div className="muse-token-notice"><strong>需已有 Muse 账号</strong><p>请填写要充值的 Muse 邀请码。{orderHandlingTime}。</p></div>
+                <div className="muse-token-notice">
+                  <strong>{tokenPlanId === "10" ? "最稳手搓" : "需已有 Muse 账号"}</strong>
+                  <p>{tokenPlanId === "10" ? "店主按订单数量把额度手动充到你填写邀请码的同一个账号。" : "每份 300 亿发一张兑换码。请确认账号剩余额度，多张兑换码可用于不同账号。"}</p>
+                </div>
                 <div className="muse-email-field muse-invite-field">
                   <label htmlFor="muse-invite-code">账号邀请码 <span className="muse-required-badge">* 必填</span></label>
                   <div className={`muse-input-wrap ${error.includes("邀请码") ? "has-error" : ""}`}><Ticket size={17}/><input id="muse-invite-code" placeholder="必填：请输入需要充值的账号邀请码" required aria-invalid={error.includes("邀请码")} aria-describedby="muse-invite-hint" autoComplete="off" maxLength={128} spellCheck={false} value={inviteCode} onChange={event => { setInviteCode(event.target.value); setError(""); }}/></div>
@@ -432,6 +437,15 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                   <p className="muse-field-hint">卡密和使用教程将发到此邮箱，请仔细核对</p>
               </div></>}
               <div className="muse-payment-row">
+                <label htmlFor="muse-quantity">购买数量</label>
+                <div className="muse-payment-select">
+                  <select id="muse-quantity" value={quantity} onChange={event => setQuantity(Number(event.target.value))}>
+                    {Array.from({ length: maxOrderQuantity }, (_, index) => index + 1).map(count => <option key={count} value={count}>{count} 份</option>)}
+                  </select>
+                  <ChevronDown size={15} aria-hidden="true"/>
+                </div>
+              </div>
+              <div className="muse-payment-row">
                 <label htmlFor="muse-payment-method">支付方式</label>
                 <div className="muse-payment-select">
                   {paymentMethod === "alipay" ? <span className="muse-alipay" aria-hidden="true">支</span> : <span className="muse-wechat" aria-hidden="true"><MessageCircle size={14}/></span>}
@@ -449,12 +463,12 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
               </div>
               {error && <p className="muse-error" role="alert">{error}</p>}
               <div className="muse-order-total">
-                <div><span>合计</span><small>{product === "gmail" || product === "mail" || product === "gpt" ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : "含成品账号与 10亿 Token"}</small></div>
-                <strong><span>¥</span>{formatMoney(amountCents + feeCents)}</strong>
+                <div><span>合计</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : product === "gmail" || product === "mail" || product === "gpt" ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : "含成品账号与 10亿 Token"}</small></div>
+                <strong><span>¥</span>{formatMoney(amountCents * quantity + feeCents)}</strong>
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-          </> : step === "notice" ? <PurchaseNotice title={productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => setStep("details")} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </> : step === "notice" ? <PurchaseNotice title={quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => setStep("details")} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
         </section>
       </main>
 
