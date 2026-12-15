@@ -1,7 +1,7 @@
 const BASE = 'https://api.musetoken.store';
 const products = {
   muse: [{ id:'account', title:'Muse 成品账号 + 10亿 Token', price:12, detail:'7 天内封号可免费换号，请在 8 小时内首次登录验证。' }],
-  token: [{id:'300',title:'300亿 Token',price:55.3},{id:'10',title:'10亿 Token',price:1.5,detail:'最稳手搓'}],
+  token: [{id:'300',title:'300亿 Token',price:39.9},{id:'10',title:'10亿 Token',price:1.5,detail:'最稳手搓'}],
   gpt: [{id:'vietnamPlus30',title:'GPT Plus 独享成品号 · 35 天质保',price:90,detail:'独享账号，已开通 1 个月 Plus。'},{id:'philippinesTopup',title:'GPT Plus 代充',price:128,detail:'自助充值卡密。'}]
 };
 const labels={pending:'待付款',reported:'待核实到账',processing:'已收款，处理中',complete:'已完成',expired:'已超时'};

@@ -133,10 +133,18 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(new Set([order.code, ...created.map(r => r.data.code)]).size, 7); other = created[0].data;
   });
   await t.test("改价后旧订单重试保留原金额，所有 Muse 档位按新价创建", async () => {
-    for (const [planId, amountCents] of [["300",5530],["10",150]]) {
+    for (const [planId, amountCents] of [["300",3990],["10",150]]) {
       const r = await call("/api/orders", { ...input, planId, requestId: randomUUID() });
       assert.equal(r.data.amountCents, amountCents);
     }
+    const oldPriceInput = { ...input, planId: "300", quantity: 2, requestId: randomUUID() };
+    const original = (await call("/api/orders", oldPriceInput)).data;
+    const oldPriceHash = createHash("sha256").update(JSON.stringify(["muse-token", original.title, 11060, oldPriceInput.inviteCode, oldPriceInput.method])).digest("hex");
+    await db.prepare("UPDATE orders SET amountCents=?,inputHash=? WHERE id=?").bind(11060, oldPriceHash, original.id).run();
+    const oldPriceRetry = await call("/api/orders", oldPriceInput);
+    assert.equal(oldPriceRetry.status, 200);
+    assert.equal(oldPriceRetry.data.id, original.id);
+    assert.equal(oldPriceRetry.data.amountCents, 11060);
     const legacyInput = { ...input, requestId: randomUUID() };
     const legacy = (await call("/api/orders", legacyInput)).data;
     const oldHash = createHash("sha256").update(JSON.stringify(["muse-token", "Muse Token · 100亿 Token", 2900, legacyInput.inviteCode, legacyInput.method])).digest("hex");
@@ -416,7 +424,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       ["gmailAccount", 1580, leadxusProducts.gmailAccount.id],
       ["philippinesTopup", 12800, "G53967132"],
       ["mailCom", 500, "G24433963"],
-      ["token:300亿 Token", 5530, "G47298847"],
+      ["token:300亿 Token", 3990, "G47298847"],
     ]) {
       const item = catalog.find(item => item.key === key);
       assert.equal(item.priceCents, price);
@@ -497,7 +505,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(leadxusOrders.get(gpt.id).quantity,2);
     assert.match(sentMessages.findLast(m=>m.to==="bulk-plus@example.com").text,/fixture-1/);
     const top = await create("muse-token","300","bulk-cdk@example.com");
-    assert.equal(top.amountCents,11060);
+    assert.equal(top.amountCents,7980);
     const topPreview=await call("/api/admin/supplier-preview",{id:top.id},session);
     assert.equal(topPreview.status,200,JSON.stringify(topPreview.data));
     quote = topPreview.data;
