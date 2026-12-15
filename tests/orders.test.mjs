@@ -325,7 +325,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/orders/lookup", gpt)).data.status, "complete");
     const catalog = await call("/api/admin/catalog", undefined, session);
     assert.equal(catalog.data.products.find(item => item.supplier === "G53967132").sales, 1);
-    assert.equal(catalog.data.products.find(item => item.supplier === "G95786160").sales, 0);
+    assert.ok(!catalog.data.products.some(item => item.key === "halfPriceAccountOneMonth"));
     assert.ok(sentMessages.some(item => item.to === "gpt@example.com" && item.text.includes("TEST-CARD")));
     const gptMail = sentMessages.find(item => item.to === "gpt@example.com" && item.text.includes("TEST-CARD"));
     assert.doesNotMatch(gptMail.text, /<h3|<a /); assert.match(gptMail.text, /https:\/\/example.com\/redeem/);
@@ -395,6 +395,25 @@ test("订单、收款核实和交付的数据库流程", async t => {
 
   await t.test("新商品使用指定美元货源，核款询价后才采购，失败可安全重试", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
+    const catalog = (await call("/api/admin/catalog", undefined, session)).data.products;
+    assert.equal(catalog.filter(item => item.category === "Muse").length, 1);
+    for (const [key, price, stockId] of [
+      ["museWarranty", 1200, leadxusProducts.museWarranty.id],
+      ["vietnamPlus30", 9000, leadxusProducts.vietnamPlus30.id],
+      ["gmailAccount", 1580, leadxusProducts.gmailAccount.id],
+      ["philippinesTopup", 12800, "G53967132"],
+      ["mailCom", 500, "G24433963"],
+      ["token:300亿 Token", 5530, "G47298847"],
+    ]) {
+      const item = catalog.find(item => item.key === key);
+      assert.equal(item.priceCents, price);
+      assert.equal(item.supplier, stockId);
+    }
+    assert.ok(!catalog.some(item => ["museBasic", "halfPriceTopup", "halfPriceAccountOneMonth"].includes(item.key)));
+    const commissionCatalog = (await call("/api/admin/agents", undefined, session)).data.products;
+    assert.equal(commissionCatalog.find(item => item.productKey === "museAccount").priceCents, 1200);
+    assert.equal(commissionCatalog.find(item => item.productKey === "gpt:vietnamPlus30").priceCents, 9000);
+    assert.ok(!commissionCatalog.some(item => ["museAccountBasic", "gpt:halfPriceTopup", "gpt:halfPriceAccountOneMonth"].includes(item.productKey)));
     const purchaseBefore = supplierPurchases;
     for (const [product, planId, amount, cost] of [["muse","warranty",1200,402],["gpt","vietnamPlus30",9000,4976],["gpt","gmailAccount",1580,503]]) {
       const email = planId+"-leadxus@example.com";
@@ -402,7 +421,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(created.status,201);
       const id=created.data.id;
       assert.equal(created.data.amountCents,amount);
-      assert.equal((await db.prepare("SELECT supplierProvider FROM orders WHERE id=?").bind(id).first()).supplierProvider,"leadxus");
+      assert.equal((await call(`/api/admin/orders?q=${id}`,undefined,session)).data.orders[0].supplierProvider,"leadxus");
       assert.equal((await call("/api/admin/supplier-deliver",{id},session)).status,409);
       assert.equal(leadxusOrders.has(id),false);
       assert.equal((await call("/api/admin/update",{id,action:"confirm"},session)).status,200);
@@ -466,7 +485,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const mail = sentMessages.find(item => item.to === "plus@example.com" && item.text.includes("TEST-CARD"));
     assert.ok(mail); assert.match(mail.text, /692972690@qq\.com/); assert.match(mail.text, /源头订单编号：TEST-16688/); assert.match(mail.text, /联系售后时，请提供以上源头订单编号/); assert.match(mail.html, /源头订单编号：/); assert.match(mail.html, /TEST-16688/); assert.doesNotMatch(mail.text, /3557785836/);
     const catalog = await call("/api/admin/catalog", undefined, session);
-    assert.ok(catalog.data.products.some(item => item.supplier === "G39595340" && item.sales === 1));
+    assert.ok(!catalog.data.products.some(item => item.key === "plusAccount"));
   });
 
   await t.test("69 元 Plus 老号对应指定货源和售后", async () => {
@@ -479,7 +498,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const mail = sentMessages.find(item => item.to === "plus15@example.com" && item.text.includes("TEST-CARD"));
     assert.ok(mail); assert.match(mail.text, /692972690@qq\.com/); assert.match(mail.text, /源头订单编号：TEST-16688/); assert.match(mail.text, /联系售后时，请提供以上源头订单编号/); assert.match(mail.html, /源头订单编号：/); assert.match(mail.html, /TEST-16688/); assert.match(mail.text, /https:\/\/2fa\.fun\//); assert.match(mail.text, /请勿换绑/); assert.match(mail.text, /部分账号重置次数以实际库存为准/);
     const catalog = await call("/api/admin/catalog", undefined, session);
-    assert.ok(catalog.data.products.some(item => item.supplier === "G94215456" && item.sales === 1));
+    assert.ok(!catalog.data.products.some(item => item.key === "plus15Day"));
     const original={product:"gpt",planId:"plus15Day",email:"old-plus@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()};
     const old=await seedHistoricalGptOrder(original, "GPT · Plus 老号（15 天质保）", 6900);
     const oldHash=createHash("sha256").update(JSON.stringify(["gpt",old.title,7200,original.email,original.method])).digest("hex");
