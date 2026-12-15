@@ -28,6 +28,8 @@ type Product = {
   id: string;
   type: "instant" | "manual";
   available: boolean;
+  min_quantity?: number;
+  max_quantity?: number;
   variants: { id: string; available: boolean; price: Money }[];
   parameters?: { required: boolean }[];
 };
@@ -84,23 +86,25 @@ export function leadxusCostCents(value: string) {
   return Number((micros(value) * BigInt(67_057) + denominator / BigInt(2)) / denominator);
 }
 
-export async function leadxusQuote(key: string, productId: string) {
+export async function leadxusQuote(key: string, productId: string, quantity = 1) {
   const product = await request<Product>(key, `/products/${encodeURIComponent(productId)}`);
   if (product.id !== productId || product.type !== "instant" || product.variants?.length !== 1 ||
       product.parameters?.some(parameter => parameter.required)) throw new LeadxusError("PRODUCT_CHANGED");
   const variant = product.variants[0];
   if (!product.available || !variant.available) throw new LeadxusError("PRODUCT_UNAVAILABLE");
   if (typeof variant.id !== "string" || !variant.id || variant.id.length > 64) throw new LeadxusError("PRODUCT_CHANGED");
-  const expectedMicros = micros(variant.price?.micros);
+  if ((product.min_quantity ?? 1) > quantity || (product.max_quantity ?? 50) < quantity) throw new LeadxusError("INVALID_QUANTITY");
+  const unitMicros = micros(variant.price?.micros);
+  const expectedMicros = unitMicros * BigInt(quantity);
   return {
     goodsNo: productId, supplierName: "Leadxus", variantId: variant.id,
     usd: (Number(expectedMicros) / 1_000_000).toFixed(2), micros: expectedMicros.toString(),
-    total: leadxusCostCents(expectedMicros.toString()) / 100, quantity: 1,
+    total: leadxusCostCents(expectedMicros.toString()) / 100, quantity,
   };
 }
 
-export function placeLeadxusOrder(key: string, productId: string, variantId: string, clientOrderId: string) {
-  return request<Order>(key, "/orders", { product_id: productId, variant_id: variantId, quantity: 1, client_order_id: clientOrderId });
+export function placeLeadxusOrder(key: string, productId: string, variantId: string, clientOrderId: string, quantity: number) {
+  return request<Order>(key, "/orders", { product_id: productId, variant_id: variantId, quantity, client_order_id: clientOrderId });
 }
 
 export function readLeadxusOrder(key: string, orderId: string) {

@@ -31,7 +31,7 @@ Page({
       const detail = !quote ? '继续查询或发送已经采购的卡密。' : quote.inventory
         ? `已导入库存：${quote.supplierName}。`
         : `货源：${quote.supplierName}。采购价：${quote.usd ? '$' + quote.usd : '¥' + quote.total.toFixed(2)}${quote.quantity > 1 ? '，共 ' + quote.quantity + ' 件' : ''}。`;
-      if (!await modal('确认发货', `${detail}确认已核实收款并向 ${order.target} 发货？`)) return;
+      if (!await modal('确认发货', `${detail}确认已核实收款并向 ${order.target} 发货 ${order.quantity || 1} 份？`)) return;
       const payload = { id: order.id };
       if (quote) {
         payload.expectedGoodsNo = quote.goodsNo;

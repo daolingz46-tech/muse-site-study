@@ -157,7 +157,7 @@
 .muse-notice-continue { margin-top: 21px; }
 .muse-payment-summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(112px, auto); grid-template-rows: auto auto; align-items: end; gap: 3px 18px; min-height: 44px; margin: 0 0 25px; }
 .muse-checkout-card .muse-payment-summary h1 { grid-area: 1 / 1 / span 2; align-self: end; margin: 0; font-size: 27px; line-height: 1.2; letter-spacing: -.8px; white-space: nowrap; }
-.muse-payment-summary > p { grid-area: 1 / 2; justify-self: end; max-width: 100%; margin: 0; color: #7b8290; font-size: 12px; line-height: 1.5; text-align: right; white-space: nowrap; }
+.muse-payment-summary > p { grid-area: 1 / 2; min-width: 0; justify-self: end; max-width: 100%; margin: 0; color: #7b8290; font-size: 12px; line-height: 1.5; text-align: right; overflow-wrap: anywhere; }
 .muse-payment-amount { grid-area: 2 / 2; justify-self: end; display: flex; align-items: baseline; gap: 3px; color: #252a33; font-variant-numeric: tabular-nums; }
 .muse-payment-amount > span { font-size: 17px; font-weight: 500; }
 .muse-payment-amount strong { font-size: 33px; font-weight: 600; line-height: 1.1; letter-spacing: -1.1px; }

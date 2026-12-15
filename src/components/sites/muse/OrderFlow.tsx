@@ -7,7 +7,7 @@ import { formatMoney, orderHandlingTime, supportQQ, type OrderDetails } from "./
 import { lookupStoreOrder, reportStorePayment } from "./store-api";
 
 export type StoreOrder = OrderDetails & {
-  id: string; token: string; code: string; createdAt: number;
+  id: string; token: string; code: string; createdAt: number; quantity?: number;
   method: "alipay" | "wechat"; expiresAt: number; status: OrderStatus;
   reportedAt?: number | null; qrImageUrl?: string;
   stockIssue?: boolean;
@@ -47,6 +47,7 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
   const [qrRetry, setQrRetry] = useState(0);
   const inFlight = useRef(false), qrDialog = useRef<HTMLDialogElement>(null);
   const label = order.method === "wechat" ? "微信" : "支付宝", total = formatMoney(order.amountCents + order.feeCents);
+  const quantity = order.quantity ?? 1;
   const expired = (order.status === "expired" || order.status === "cancelled") || (order.status === "pending" && remaining === 0);
   const canPay = order.status === "pending" && !expired;
   const qrUrl = order.qrImageUrl;
@@ -84,13 +85,13 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
     finally { setReporting(false); }
   }
   function download() {
-    const text = ["Muse 商店订单凭据", `订单链接：${orderLink(order)}`, `订单码（付款备注）：${order.code}`, `订单号：${order.id}`, `商品：${order.title}`, `金额：¥${total}`, order.product === "muse-token" ? `邀请码：${order.inviteCode}` : `邮箱：${order.email}`, `支持 QQ：${supportQQ}`, "订单链接包含查询口令，请勿公开。"].join("\n");
+    const text = ["Muse 商店订单凭据", `订单链接：${orderLink(order)}`, `订单码（付款备注）：${order.code}`, `订单号：${order.id}`, `商品：${order.title}`, `数量：${quantity} 份`, `金额：¥${total}`, order.product === "muse-token" ? `邀请码：${order.inviteCode}` : `邮箱：${order.email}`, `支持 QQ：${supportQQ}`, "订单链接包含查询口令，请勿公开。"].join("\n");
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" })); const a = document.createElement("a"); a.href = url; a.download = `订单-${order.code}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <div className="muse-order-stage muse-step">
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" onClick={onBack}><ArrowLeft size={15}/> 返回商品</button>
-      <div className="muse-payment-summary"><h1 id="muse-checkout-title">{canPay ? "支付订单" : order.status === "reported" ? "等待核实到账" : order.status === "processing" ? "已收款，处理中" : order.status === "complete" ? "订单已完成" : "订单已超时"}</h1><p>{order.title}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
+      <div className="muse-payment-summary"><h1 id="muse-checkout-title">{canPay ? "支付订单" : order.status === "reported" ? "等待核实到账" : order.status === "processing" ? "已收款，处理中" : order.status === "complete" ? "订单已完成" : "订单已超时"}</h1><p>{order.title}{quantity > 1 && ` × ${quantity} 份`}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
       {(canPay || expired) && <div className="muse-remark-box">
@@ -114,7 +115,7 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
       </div>}
       {order.status === "complete" && order.delivery && "email" in order.delivery && <div className="muse-delivery-fields">{[["账号邮箱", order.delivery.email], ["密码", order.delivery.password], ["接码链接", order.delivery.codeUrl]].map(([name, value]) => <div key={name}><span>{name}</span><div><code>{value}</code><button type="button" aria-label={`复制${name}`} onClick={() => void copy(value)}><Copy size={14}/></button></div></div>)}</div>}
       {order.stockIssue && order.status === "processing" && <div className="muse-token-notice" role="status"><strong>商品暂时缺货</strong><p>店主正在安排，请留意订单进度，也可以加 QQ 好友查询。</p></div>}
-      <dl className="muse-payment-details"><div><dt>4 位订单码</dt><dd><b>{order.code}</b></dd></div><div><dt>订单号</dt><dd>{order.id}</dd></div><div><dt>{order.product === "muse-token" ? "账号邀请码" : "收件邮箱"}</dt><dd>{order.product === "muse-token" ? order.inviteCode : order.email}</dd></div><div><dt>支付方式</dt><dd>{label}</dd></div><div><dt>金额</dt><dd>¥{total}</dd></div></dl>
+      <dl className="muse-payment-details"><div><dt>4 位订单码</dt><dd><b>{order.code}</b></dd></div><div><dt>订单号</dt><dd>{order.id}</dd></div><div><dt>{order.product === "muse-token" ? "账号邀请码" : "收件邮箱"}</dt><dd>{order.product === "muse-token" ? order.inviteCode : order.email}</dd></div><div><dt>支付方式</dt><dd>{label}</dd></div>{quantity > 1 && <div><dt>购买数量</dt><dd>{quantity} 份</dd></div>}<div><dt>金额</dt><dd>¥{total}</dd></div></dl>
       <div className="muse-order-actions"><button type="button" onClick={() => void copy(orderLink(order))}><Copy size={15}/>复制订单链接</button><button type="button" onClick={download}><Download size={15}/>保存订单凭据</button></div>
       <div className="muse-order-tools"><button type="button" onClick={() => void copy(order.id)}><Copy size={15}/>复制订单编号（单独可查）</button></div>
       <div className="muse-order-tools"><button type="button" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={14}/>{refreshing ? "查询中…" : "刷新订单状态"}</button></div>

@@ -43,11 +43,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
       if (request.method === "POST") {
         const input = await request.json();
         assert.deepEqual(Object.keys(input).sort(), ["client_order_id","product_id","quantity","variant_id"]);
-        assert.equal(input.quantity, 1);
+        assert.ok(Number.isInteger(input.quantity) && input.quantity >= 1 && input.quantity <= 10);
         assert.ok(priceByProduct.has(input.product_id));
         const previous = leadxusOrders.get(input.client_order_id);
         if (previous) return Response.json({success:true,data:previous});
-        const data = {order_id:"test-"+input.client_order_id,client_order_id:input.client_order_id,product:{id:input.product_id,variant_id:input.variant_id},quantity:1,total_price:{micros:priceByProduct.get(input.product_id)},status:"pending"};
+        const data = {order_id:"test-"+input.client_order_id,client_order_id:input.client_order_id,product:{id:input.product_id,variant_id:input.variant_id},quantity:input.quantity,total_price:{micros:String(Number(priceByProduct.get(input.product_id))*input.quantity)},status:"pending"};
         leadxusOrders.set(input.client_order_id,data);
         if (leadxusTimeout) return Response.json({success:false,error:{code:"TEMPORARILY_UNAVAILABLE"}},{status:503});
         return Response.json({success:true,data},{status:201});
@@ -55,14 +55,14 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const order = [...leadxusOrders.values()].find(o=>o.order_id===id);
       assert.ok(order);
       const credentials = order.product.id === leadxusProducts.museWarranty.id ? "muse-fixture@example.com----fixture-pass----https://inbox.example.com/otp" : "account-fixture@example.com|fixture-password|fixture-2fa";
-      return Response.json({success:true,data:{...order,status:leadxusStatus,delivery:leadxusStatus==="completed"?{items:[{credentials,instructions:"<script>upstream-brand</script>"}]}:null}});
+      return Response.json({success:true,data:{...order,status:leadxusStatus,delivery:leadxusStatus==="completed"?{items:Array.from({length:order.quantity},(_,index)=>({credentials:index?credentials.replace("fixture","fixture-"+index):credentials,instructions:"<script>upstream-brand</script>"}))}:null}});
     }
     if (url.hostname === "www.16688.com.cn") {
       const path = new URL(request.url).pathname;
       const params = await request.json();
       if (path.endsWith("/quotePrice") && supplierQuoteErrors.get(params.goods_no) === "network") throw new Error("simulated supplier quote failure");
-      if (path.endsWith("/quotePrice")) return supplierQuoteErrors.has(params.goods_no) ? Response.json(supplierQuoteErrors.get(params.goods_no)) : Response.json({ code: 1, data: { balance_enough: supplierBalanceEnough, available_quantity: emptyGoods.has(params.goods_no) ? 0 : supplierStock, total_amount: supplierQuotePrices.get(params.goods_no) ?? (params.goods_no === "G27467630" ? 5.8 : params.goods_no === "G47298847" ? 14.39 : params.goods_no === "G88230690" ? 12.61 : params.goods_no === "G30430004" ? 4.85 : params.goods_no === "G42078548" ? 0.05 : params.goods_no === "G85161614" ? params.quantity * 1.03 : params.goods_no === "G82369242" ? 60.6 : params.goods_no === "G17614190" ? 58.5 : ["G95786160", "G88655555", "G75777360", "G63757710"].includes(params.goods_no) ? 3.10 : ["G37376813", "G43844575", "G66668406"].includes(params.goods_no) ? 4.12 : params.goods_no === "G39595340" ? 11.31 : params.goods_no === "G94215456" ? 40.65 : 110) } });
-      if (path.endsWith("/create")) { supplierGoods = params.goods_no; supplierQuantity = params.quantity; supplierRemark = params.remark; supplierPurchases++; if (supplierTimeout) throw new Error("simulated network failure"); return Response.json({ code: 1, data: { trade_no: params.goods_no === "G88230690" ? "BATCH-16688" : "TEST-16688", total_amount: params.goods_no === "G47298847" ? 14.39 : params.goods_no === "G88230690" ? 12.61 : params.goods_no === "G75777360" ? 3.27 : 3.10 } }); }
+      if (path.endsWith("/quotePrice")) return supplierQuoteErrors.has(params.goods_no) ? Response.json(supplierQuoteErrors.get(params.goods_no)) : Response.json({ code: 1, data: { balance_enough: supplierBalanceEnough, available_quantity: emptyGoods.has(params.goods_no) ? 0 : supplierStock, total_amount: supplierQuotePrices.get(params.goods_no) ?? (params.goods_no === "G27467630" ? 5.8 : params.goods_no === "G47298847" ? 14.39 * params.quantity : params.goods_no === "G88230690" ? 12.61 : params.goods_no === "G30430004" ? 4.85 : params.goods_no === "G42078548" ? 0.05 : params.goods_no === "G85161614" ? params.quantity * 1.03 : params.goods_no === "G82369242" ? 60.6 : params.goods_no === "G17614190" ? 58.5 : ["G95786160", "G88655555", "G75777360", "G63757710"].includes(params.goods_no) ? 3.10 : ["G37376813", "G43844575", "G66668406"].includes(params.goods_no) ? 4.12 : params.goods_no === "G39595340" ? 11.31 : params.goods_no === "G94215456" ? 40.65 : 110) } });
+      if (path.endsWith("/create")) { supplierGoods = params.goods_no; supplierQuantity = params.quantity; supplierRemark = params.remark; supplierPurchases++; if (supplierTimeout) throw new Error("simulated network failure"); return Response.json({ code: 1, data: { trade_no: params.goods_no === "G88230690" ? "BATCH-16688" : "TEST-16688", total_amount: params.goods_no === "G47298847" ? 14.39 * params.quantity : params.goods_no === "G88230690" ? 12.61 : params.goods_no === "G75777360" ? 3.27 : 3.10 } }); }
       if (path.endsWith("/query") && params.trade_no === "INVENTORY-ORDER") return Response.json({ code: 1, data: { goods_no: "G37376813", status: 4, cards: [{ code: "stock@example.com—pass--https://example.com/code" }], instruction: "说明" } });
       if (path.endsWith("/query") && params.trade_no === "BATCH-16688") return Response.json({code:1,data:{goods_no:"G88230690",status:4,total_amount:12.61,cards:[{code:"new-batch-a"},{code:"new-batch-b"},{code:"new-batch-c"}]}});
       if (path.endsWith("/query") && params.trade_no === "GMAIL-BACKUP") return Response.json({code:1,data:{goods_no:"G88230690",status:4,cards:[{code:"backup-card-a"},{code:"backup-card-b"},{code:"backup-card-c"}]}});
@@ -73,6 +73,9 @@ test("订单、收款核实和交付的数据库流程", async t => {
       if (path.endsWith("/query") && params.trade_no === "OTHER-STOCK") return Response.json({code:1,data:{goods_no:"G12345678",status:4,cards:[{code:"other-stock-card"}]}});
       if (path.endsWith("/query") && supplierGoods === "G85161614") return Response.json({code:1,data:{status:4,cards:Array.from({length:supplierQuantity},(_,i)=>({code:`TEST-${i}`}))}});
       if (path.endsWith("/query") && supplierGoods === "G27467630") return Response.json({code:1,data:{goods_no:"G27467630",status:4,cards:[{code:"test@example.com----example-password----ABCDEFGHIJKLMNOP"}],instruction:supplierNoInstructions ? "" : "<p>打开api网站：<a href=\"https://dongvanfb.net/read_mail_box/\">邮箱读取</a>，粘贴全部卡密，点击 Read Inbox。</p>"}});
+      if (path.endsWith("/query") && supplierGoods === "G47298847" && supplierQuantity>1 && params.trade_no==="TEST-16688") {
+        return Response.json({code:1,data:{goods_no:"G47298847",status:4,cards:Array.from({length:supplierQuantity},(_,i)=>({code:"MULTI-CDK-"+i}))}});
+      }
       if (path.endsWith("/query") && supplierNoInstructions) return Response.json({code:1,data:{status:4,cards:[{code:"TEST-CARD"}],instruction:""}});
       if (path.endsWith("/query")) return Response.json({ code: 1, data: { status: 4, cards: [{ code: supplierGoods === "G37376813" ? "muse@example.com—mailpass--https://example.com/code" : "TEST-CARD" }], instruction: `<h3>${supplierGoods === "G24324524" ? "新货源教程" : "旧货源教程"}</h3><p>打开 <a href="https://example.com/redeem">兑换地址</a></p>` } });
       throw new Error("unexpected supplier request");
@@ -93,7 +96,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const response = await mf.dispatchFetch(`https://shop.example${path}`, { method: payload === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie }, body: payload === undefined ? undefined : JSON.stringify(payload) });
     return { status: response.status, data: await response.json(), cookie: response.headers.get("set-cookie")?.split(";")[0] };
   };
-  const input = { product: "muse-token", planId: "100", inviteCode: "TEST-INVITE", method: "wechat", acceptedTerms: true, requestId: randomUUID(), amountCents: 1 };
+  const input = { product: "muse-token", planId: "10", inviteCode: "TEST-INVITE", method: "wechat", acceptedTerms: true, requestId: randomUUID(), amountCents: 1 };
   let order, session, other;
   await t.test("Telegram 店主管理员链接仅用一次并可撤销结算权限", async () => {
     const chatId = "42", site = "https://musetoken.store";
@@ -117,7 +120,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   await t.test("服务器决定价格，4 位订单码包含前导零规则，邀请码必填", async () => {
     assert.equal((await call("/api/orders", { ...input, inviteCode: "" })).status, 400);
     const r = await call("/api/orders", input); assert.equal(r.status, 201); order = r.data;
-    assert.equal(order.amountCents, 2030); assert.match(order.code, /^\d{4}$/); assert.equal(order.status, "pending");
+    assert.equal(order.amountCents, 150); assert.match(order.code, /^\d{4}$/); assert.equal(order.status, "pending");
     assert.equal(order.qrImageUrl, "/api/payment-qr/wechat");
     const rows = await db.prepare("SELECT * FROM orders").all(); assert.equal(rows.results.length, 1);
     assert.notEqual(rows.results[0].tokenHash, order.token);
@@ -130,17 +133,27 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(new Set([order.code, ...created.map(r => r.data.code)]).size, 7); other = created[0].data;
   });
   await t.test("改价后旧订单重试保留原金额，所有 Muse 档位按新价创建", async () => {
-    for (const [planId, amountCents] of [["300",5530],["200",3640],["150",3150],["100",2030]]) {
+    for (const [planId, amountCents] of [["300",5530],["10",150]]) {
       const r = await call("/api/orders", { ...input, planId, requestId: randomUUID() });
       assert.equal(r.data.amountCents, amountCents);
     }
     const legacyInput = { ...input, requestId: randomUUID() };
     const legacy = (await call("/api/orders", legacyInput)).data;
     const oldHash = createHash("sha256").update(JSON.stringify(["muse-token", "Muse Token · 100亿 Token", 2900, legacyInput.inviteCode, legacyInput.method])).digest("hex");
-    await db.prepare("UPDATE orders SET amountCents=?,inputHash=? WHERE id=?").bind(2900, oldHash, legacy.id).run();
-    const retried = await call("/api/orders", legacyInput);
+    await db.prepare("UPDATE orders SET title=?,amountCents=?,inputHash=? WHERE id=?").bind("Muse Token · 100亿 Token", 2900, oldHash, legacy.id).run();
+    const retried = await call("/api/orders", { ...legacyInput, planId: "100" });
     assert.equal(retried.data.id, legacy.id); assert.equal(retried.data.amountCents, 2900);
     assert.equal((await call("/api/orders", { ...legacyInput, planId: "200" })).status, 409);
+    for (const planId of ["100","150","200"]) assert.equal((await call("/api/orders", {...input, planId, requestId: randomUUID()})).status,410);
+    for (const quantity of [0, 11, 1.5, "2", null]) assert.equal((await call("/api/orders", {...input, quantity, requestId: randomUUID()})).status,400);
+    const bulk = { ...input, quantity: 3, requestId: randomUUID() };
+    const attempts = await Promise.all([call("/api/orders",bulk), call("/api/orders",bulk)]);
+    assert.deepEqual(attempts.map(result=>result.status).sort(),[200,201]);
+    assert.equal(attempts[0].data.code,attempts[1].data.code);
+    assert.equal(attempts[0].data.id,attempts[1].data.id);
+    assert.equal(attempts[0].data.quantity,3);
+    assert.equal(attempts[0].data.amountCents,450);
+    assert.equal((await call("/api/orders",{...bulk,quantity:2})).status,409);
     await db.prepare("DELETE FROM rate_limits").run();
   });
   await t.test("订单口令与管理权限隔离，拒绝跨站写入", async () => {
@@ -161,7 +174,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/update", { id: order.id, action: "complete", checked: true }, session)).status, 409);
     assert.equal((await call("/api/admin/update", { id: order.id, action: "confirm" }, session)).status, 200);
     const list = await call("/api/admin/orders?q=" + order.code, undefined, session);
-    assert.equal(list.data.count.total, 1); assert.equal(list.data.summary.revenueCents, 2030); assert.equal(list.data.orders[0].status, "processing");
+    assert.equal(list.data.count.total, 1); assert.equal(list.data.summary.revenueCents, 150); assert.equal(list.data.orders[0].status, "processing");
     const first = (await call("/api/orders", { product: "muse", email: "first@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() })).data;
     const second = (await call("/api/orders", { product: "muse", email: "second@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() })).data;
     const reference = "TEST-TRANSACTION-001";
@@ -205,7 +218,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const endpoint = "https://web.push.apple.com/test-subscription";
     await db.prepare("INSERT INTO push_subscriptions(endpoint,subscription,createdAt) VALUES(?,?,?)")
       .bind(endpoint, JSON.stringify({ endpoint, expirationTime: null, keys: { auth: "a".repeat(22), p256dh: "b".repeat(87) } }), Date.now()).run();
-    const request = { product: "muse-token", planId: "100", inviteCode: "PUSH-TEST", method: "wechat", acceptedTerms: true, requestId: randomUUID() };
+    const request = { product: "muse-token", planId: "10", inviteCode: "PUSH-TEST", method: "wechat", acceptedTerms: true, requestId: randomUUID() };
     const created = (await call("/api/orders", request)).data;
     await call("/api/orders", request);
     await call("/api/orders/report", { ...created, remarkConfirmed: true });
@@ -295,7 +308,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     await db.prepare("UPDATE orders SET amountCents=?,inputHash=? WHERE id=?").bind(12800, currentHash, gpt.id).run();
     assert.equal((await call("/api/admin/supplier-deliver", { id: gpt.id }, session)).status, 409);
     assert.equal(supplierPurchases, 0);
-    const tokenWithEmail = await call("/api/orders", { product: "muse-token", planId: "100", inviteCode: "INVITE", email: "token@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() });
+    const tokenWithEmail = await call("/api/orders", { product: "muse-token", planId: "10", inviteCode: "INVITE", email: "token@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() });
     assert.equal(tokenWithEmail.status, 201);
     assert.equal((await call("/api/admin/contact-buyer", { id: tokenWithEmail.data.id, message: "充值进度" }, session)).status, 200);
     assert.ok(sentMessages.some(item => item.to === "token@example.com" && item.text.includes("充值进度")));
@@ -466,6 +479,52 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(sentMessages.some(item=>item.purpose==="buyer_delivery" && item.to==="refund-fixture@example.com"),false);
   });
 
+  await t.test("批量采购、Mail.com 库存分配和交付件数与单笔收款一致", async () => {
+    const previousStock=supplierStock;
+    supplierStock=10;
+    await db.prepare("DELETE FROM rate_limits").run();
+    const create = async (product,planId,email,quantity=2) => {
+      const result=await call("/api/orders",{product,planId,quantity,email,inviteCode:"BULK-INVITE",method:"wechat",acceptedTerms:true,requestId:randomUUID()});
+      assert.equal(result.status,201,JSON.stringify(result.data));
+      assert.equal((await call("/api/admin/update",{id:result.data.id,action:"confirm"},session)).status,200);
+      return result.data;
+    };
+    const gpt = await create("gpt","vietnamPlus30","bulk-plus@example.com");
+    assert.equal(gpt.amountCents,18000);
+    let quote = (await call("/api/admin/supplier-preview",{id:gpt.id},session)).data;
+    assert.equal(quote.micros,"14840000");
+    assert.equal((await call("/api/admin/supplier-deliver",{id:gpt.id,expectedGoodsNo:quote.goodsNo,expectedMicros:quote.micros,expectedVariantId:quote.variantId},session)).status,200);
+    assert.equal(leadxusOrders.get(gpt.id).quantity,2);
+    assert.match(sentMessages.findLast(m=>m.to==="bulk-plus@example.com").text,/fixture-1/);
+    const top = await create("muse-token","300","bulk-cdk@example.com");
+    assert.equal(top.amountCents,11060);
+    const topPreview=await call("/api/admin/supplier-preview",{id:top.id},session);
+    assert.equal(topPreview.status,200,JSON.stringify(topPreview.data));
+    quote = topPreview.data;
+    assert.equal(quote.quantity,2);
+    assert.equal(quote.total,28.78);
+    const payload={id:top.id,expectedGoodsNo:quote.goodsNo,expectedCents:2878};
+    assert.equal((await call("/api/admin/supplier-deliver",payload,session)).status,200);
+    assert.equal(supplierQuantity,2);
+    assert.match(sentMessages.findLast(m=>m.to==="bulk-cdk@example.com").text,/MULTI-CDK-0[\s\S]*MULTI-CDK-1/);
+    await db.prepare("DELETE FROM rate_limits").run();
+    const mail = await create("gpt","mailCom","bulk-mail@example.com");
+    assert.equal(mail.amountCents,1000);
+    assert.equal((await call("/api/admin/supplier-preview",{id:mail.id},session)).status,409);
+    for (const card of ["bulk-test-mail-1","bulk-test-mail-2"]) {
+      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt,costCents) VALUES(?,'gpt:G24433963',?,?,?,?,?)").bind(card,card,card,"bulk-test",Date.now(),100).run();
+    }
+    quote=(await call("/api/admin/supplier-preview",{id:mail.id},session)).data;
+    assert.equal(quote.quantity,2);
+    const request={id:mail.id,expectedGoodsNo:quote.goodsNo,expectedInventory:true};
+    const results=await Promise.all([call("/api/admin/supplier-deliver",request,session),call("/api/admin/supplier-deliver",request,session)]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,409],JSON.stringify(results));
+    const held=await db.prepare("SELECT COUNT(*) AS n FROM inventory_cards WHERE batchOrderId=?").bind(mail.id).first();
+    assert.equal(held.n,2);
+    assert.equal(sentMessages.filter(m=>m.to==="bulk-mail@example.com" && m.purpose==="buyer_delivery").length,1);
+    supplierStock=previousStock;
+  });
+
   await t.test("下架的 GPT 和 Muse 规格拒绝新订单", async () => {
     for (const planId of ["plusAccount", "plus15Day", "freeAccount", "halfPriceTopup", "halfPriceAccountOneMonth"]) {
       const response = await call("/api/orders", { product: "gpt", planId, email: "retired@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() });
@@ -577,14 +636,14 @@ test("订单、收款核实和交付的数据库流程", async t => {
 
   await t.test("Token 手工充值不触发货源采购，保留历史采购记录", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
-    const order=(await call("/api/orders",{product:"muse-token",planId:"100",inviteCode:"TEST-INVITE",method:"alipay",acceptedTerms:true,requestId:randomUUID()})).data;
+    const order=(await call("/api/orders",{product:"muse-token",planId:"10",inviteCode:"TEST-INVITE",method:"alipay",acceptedTerms:true,requestId:randomUUID()})).data;
     await call("/api/admin/update",{id:order.id,action:"confirm"},session);
     const before=supplierPurchases;
     assert.equal((await call("/api/admin/token-quote",{id:order.id},session)).status,410);
     assert.equal((await call("/api/admin/token-purchase",{id:order.id,expectedCents:1030},session)).status,410);
     assert.equal(supplierPurchases,before);
     assert.equal((await call("/api/admin/update",{id:order.id,action:"complete",checked:true},session)).status,200);
-    const old=(await call("/api/orders",{product:"muse-token",planId:"100",inviteCode:"HISTORY",method:"alipay",acceptedTerms:true,requestId:randomUUID()})).data;
+    const old=(await call("/api/orders",{product:"muse-token",planId:"10",inviteCode:"HISTORY",method:"alipay",acceptedTerms:true,requestId:randomUUID()})).data;
     await call("/api/admin/update",{id:old.id,action:"confirm"},session);
     await db.prepare("INSERT INTO supplier_fulfillment(orderId,state,tradeNo,card,updatedAt) VALUES(?,'ready','HISTORY-TEST','test-card',?)").bind(old.id,Date.now()).run();
     const history=await call("/api/admin/token-purchase",{id:old.id},session);assert.equal(history.status,200);assert.equal(history.data.card,"test-card");assert.equal(supplierPurchases,before);
@@ -792,7 +851,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/agent/push-test",{endpoint:subscription.endpoint},secondLogin.cookie)).status,404);
     const secondOrders=await call("/api/agent/orders",undefined,secondLogin.cookie);
     assert.equal(secondOrders.data.orders.length,0);
-    const unset=(await call("/api/orders",{product:"muse-token",planId:"100",inviteCode:"TEST",email:"new@example.com",method:"wechat",acceptedTerms:true,requestId:randomUUID(),referralCode:second.data.referralCode})).data;
+    const unset=(await call("/api/orders",{product:"muse-token",planId:"10",inviteCode:"TEST",email:"new@example.com",method:"wechat",acceptedTerms:true,requestId:randomUUID(),referralCode:second.data.referralCode})).data;
     const secondAfter=(await call("/api/agent/orders",undefined,secondLogin.cookie)).data.orders;
     assert.equal(secondAfter.find(order=>order.code===unset.code).ruleVersion,0);
     assert.ok(!(await call("/api/agent/orders",undefined,login.cookie)).data.orders.some(order=>order.code===unset.code));
@@ -885,8 +944,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const reversed=(await call("/api/agent/balance",undefined,login.cookie)).data;
     assert.equal(reversed.availableCents,0);assert.equal(reversed.debtCents,150);
     assert.equal((await call("/api/admin/owner-commission-action",{...refund,action:"release",requestId:randomUUID()},ownerSession)).status,409);
-    assert.equal((await call("/api/admin/agent-rule",{productKey:"muse-token:100",amountCents:100},ownerSession)).status,200);
-    const preRefund=(await call("/api/orders",{product:"muse-token",planId:"100",inviteCode:"TEST-REFUND",email:"refund@example.com",method:"wechat",acceptedTerms:true,requestId:randomUUID(),referralCode:second.data.referralCode})).data;
+    assert.equal((await call("/api/admin/agent-rule",{productKey:"muse-token:10",amountCents:100},ownerSession)).status,200);
+    const preRefund=(await call("/api/orders",{product:"muse-token",planId:"10",inviteCode:"TEST-REFUND",email:"refund@example.com",method:"wechat",acceptedTerms:true,requestId:randomUUID(),referralCode:second.data.referralCode})).data;
     assert.equal((await call("/api/admin/update",{id:preRefund.id,action:"confirm"},session)).status,200);
     assert.equal((await call("/api/admin/update",{id:preRefund.id,action:"complete",checked:true},session)).status,200);
     await db.prepare("UPDATE orders SET paidAt=?,completedAt=? WHERE id=?").bind(Date.now()-3*86400000,Date.now()-3*86400000,preRefund.id).run();
@@ -1251,7 +1310,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/inventory-details")).status,401);
     await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt) VALUES(?,?,?,?,?,?)").bind(randomUUID(),"gpt:G24433963","inventory-private-test",randomUUID(),"TEST-DETAIL",Date.now()).run();
     const r=await call("/api/admin/inventory-details",undefined,session);assert.equal(r.status,200);
-    const cards=await db.prepare("SELECT COUNT(*) AS count FROM inventory_cards WHERE orderId IS NULL").first();assert.equal(r.data.items.length,cards.count);
+    const cards=await db.prepare("SELECT COUNT(*) AS count FROM inventory_cards WHERE orderId IS NULL AND batchOrderId IS NULL").first();assert.equal(r.data.items.length,cards.count);
     assert.ok(r.data.items.some(item=>item.goodsNo==="G24433963" && item.title.includes("Mail.com")));
     assert.ok(r.data.items.every(item=>!("card" in item) && !("cardHash" in item)));
     assert.ok(!JSON.stringify(r.data).includes("inventory-private-test"));

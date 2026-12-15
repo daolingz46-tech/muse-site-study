@@ -17,7 +17,7 @@ const ProductManager = dynamic(() => import("./ProductManager").then(mod => mod.
 
 type AdminOrder = {
   id: string; code: string; product: "muse" | "muse-token" | "gpt"; title: string;
-  amountCents: number; target: string; method: "wechat" | "alipay";
+  amountCents: number; quantity?: number; target: string; method: "wechat" | "alipay";
   status: string; createdAt: number; reportedAt: number | null;
   reference: string | null; emailSentAt?: number | null; emailSendCount?: number;
   agentId?: string | null; agentName?: string | null; commissionCents?: number | null; commissionRuleVersion?: number | null; commissionControlState?: string | null;
@@ -424,7 +424,7 @@ export function Workbench() {
     try {
       let quote: {goodsNo:string;supplierName:string;total:number;unitPrice?:number;quantity?:number;inventory?:boolean; usd?:string; micros?:string; variantId?:string}|undefined;
       if (!order.supplierState) quote=await api("supplier-preview",{id:order.id, directPurchase});
-      const description=quote?.inventory ? `本次优先使用已导入库存\n货源商：${quote.supplierName}\n货源商品编号：${quote.goodsNo || "待核实"}\n如果库存发生变化，系统将停止并要求重新确认。\n确认向 ${order.target} 发货？` : quote ? `货源商：${quote.supplierName}\n货源商品编号：${quote.goodsNo}\n采购总价：${quote.usd ? `$${quote.usd}（参考约 ¥${quote.total.toFixed(2)}）` : `¥${quote.total.toFixed(2)}（含手续费）`}${quote.quantity === 3 ? "\n将采购 3 件：本单发 1 件，其余 2 件入库。" : ""}\n确认已核实收款并向 ${order.target} 发货？` : `该订单已有采购记录，将继续查询或发送已采购卡密。确认向 ${order.target} 发货？`;
+      const description=quote?.inventory ? `本次优先使用已导入库存\n货源商：${quote.supplierName}\n货源商品编号：${quote.goodsNo || "待核实"}\n如果库存发生变化，系统将停止并要求重新确认。\n确认向 ${order.target} 发货 ${order.quantity ?? 1} 份？` : quote ? `货源商：${quote.supplierName}\n货源商品编号：${quote.goodsNo}\n采购总价：${quote.usd ? `$${quote.usd}（参考约 ¥${quote.total.toFixed(2)}）` : `¥${quote.total.toFixed(2)}（含手续费）`}${quote.quantity === 3 && (order.quantity || 1) === 1 ? "\n将采购 3 件：本单发 1 件，其余 2 件入库。" : ""}\n本单发货：${order.quantity ?? 1} 份\n确认已核实收款并向 ${order.product === "muse-token" ? order.contactEmail : order.target} 发货？` : `该订单已有采购记录，将继续查询或发送已采购卡密。确认向 ${order.target} 发货？`;
       if (!window.confirm(description)) return;
       await api("supplier-deliver", { id: order.id, directPurchase, ...(quote?.inventory ? {expectedInventory:true,expectedGoodsNo:quote.goodsNo} : quote ? {expectedGoodsNo:quote.goodsNo,expectedCents:Math.round(quote.total*100),expectedMicros:quote.micros,expectedVariantId:quote.variantId} : {}) }); setSupplierFeedback({ orderId: order.id, kind: "success", message: "卡密邮件已提交发送。" }); await load();
     }
@@ -642,6 +642,7 @@ export function Workbench() {
                   </td>
                   <td className="owner-amount">
                     <strong>¥{formatMoney(order.amountCents)}</strong>
+                    {(order.quantity ?? 1) > 1 && <span>{order.quantity} 份</span>}
                     <span>{order.method === "wechat" ? "微信" : "支付宝"}</span>
                   </td>
                   <td className="owner-stage">
