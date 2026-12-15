@@ -336,12 +336,17 @@ async function telegramAdminLogin(env: Env, request: Request) {
   if (elevation) response.headers.append("Set-Cookie", elevation);
   return response;
 }
+function activeGptProducts() {
+  return Object.entries(GPT_SUPPLIER_PRODUCTS).filter(([key]) => key !== "halfPriceAccount" && !unlistedGptPlans.has(key));
+}
+
+const museWarrantyTitle = `${accountTitle} · 7 天封号质保`;
+
 function agentProducts() {
   return [
-    { productKey: "museAccount", name: `${accountTitle} · 7 天质保`, priceCents: accountPriceCents, category: "Muse" },
-    { productKey: "museAccountBasic", name: `${accountTitle} · 基础款`, priceCents: 1400, category: "Muse" },
+    { productKey: "museAccount", name: museWarrantyTitle, priceCents: accountPriceCents, category: "Muse" },
     ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: plan.amountCents, category: "Muse Token" })),
-    ...Object.entries(GPT_SUPPLIER_PRODUCTS).filter(([key]) => key !== "halfPriceAccount" && !unlistedGptPlans.has(key)).map(([key,plan]) => ({ productKey: `gpt:${key}`, name: plan.title, priceCents: plan.priceCents, category: "GPT" })),
+    ...activeGptProducts().map(([key,plan]) => ({ productKey: `gpt:${key}`, name: plan.title, priceCents: plan.priceCents, category: "GPT" })),
   ];
 }
 async function agentApi(env: Env, request: Request, path: string, ctx: ExecutionContextLike) {
@@ -993,13 +998,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   }
   if (path === "/api/admin/catalog" && request.method === "GET") {
     const sales = await env.DB.prepare("SELECT product,title,supplierPlan,COUNT(*) AS sales FROM orders WHERE paidAt IS NOT NULL GROUP BY product,title,supplierPlan").all<{product:string;title:string;supplierPlan:string|null;sales:number}>();
-    const customStock = await env.DB.prepare("SELECT id,title,category,goodsNo FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all<{id:string;title:string;category:string;goodsNo:string}>();
+    const customStock = await env.DB.prepare("SELECT id,title,category,goodsNo,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all<{id:string;title:string;category:string;goodsNo:string;priceCents:number}>();
     const products = [
-      ...customStock.results.filter(p=>p.goodsNo).map(p=>({key:`custom:${p.id}`,category:p.category || "其他商品",title:p.title,supplier:p.goodsNo,sales:sales.results.filter(x=>x.product === "gpt" && x.supplierPlan === `custom:${p.id}`).reduce((n,x)=>n+x.sales,0)})),
-      { key:"museWarranty", category: "Muse", title: `${accountTitle} · 7 天质保`, supplier: leadxusProduct("museWarranty")?.id, sales: sales.results.filter(x => x.product === "muse" && x.supplierPlan === "museWarranty").reduce((n,x) => n + x.sales,0) },
-      { key:"museBasic", category: "Muse", title: `${accountTitle} · 基础款`, supplier: MUSE_BASIC_SUPPLIER.goodsNo, sales: sales.results.filter(x => x.product === "muse" && x.supplierPlan !== "museWarranty").reduce((n,x) => n + x.sales,0) },
-      ...tokenPlans.map(p => ({ key:`token:${p.label}`, category: "Muse Token", title: `Muse Token · ${p.label}`, supplier: p.id === "300" ? museToken300Supplier.goodsNo : null, sales: sales.results.filter(x => x.product === "muse-token" && x.title === `Muse Token · ${p.label}`).reduce((n,x) => n + x.sales,0) })),
-      ...Object.entries(GPT_SUPPLIER_PRODUCTS).filter(([key]) => key !== "halfPriceAccount").map(([key,p]) => ({ key, category: key === "mailCom" ? "Mail.com" : key === "gmailAccount" ? "Gmail" : "GPT", title: p.title, supplier: leadxusProduct(key)?.id || p.goodsNo, sales: sales.results.filter(x => x.product === "gpt" && x.supplierPlan === key).reduce((n,x) => n + x.sales,0) })),
+      ...customStock.results.map(p=>({key:`custom:${p.id}`,category:p.category || "其他商品",title:p.title,priceCents:p.priceCents,supplier:p.goodsNo || null,sales:sales.results.filter(x=>x.product === "gpt" && x.supplierPlan === `custom:${p.id}`).reduce((n,x)=>n+x.sales,0)})),
+      { key:"museWarranty", category: "Muse", title: museWarrantyTitle, priceCents: accountPriceCents, supplier: leadxusProduct("museWarranty")?.id, sales: sales.results.filter(x => x.product === "muse" && x.supplierPlan === "museWarranty").reduce((n,x) => n + x.sales,0) },
+      ...tokenPlans.map(p => ({ key:`token:${p.label}`, category: "Muse Token", title: `Muse Token · ${p.label}`, priceCents: p.amountCents, supplier: p.id === "300" ? museToken300Supplier.goodsNo : null, sales: sales.results.filter(x => x.product === "muse-token" && x.title === `Muse Token · ${p.label}`).reduce((n,x) => n + x.sales,0) })),
+      ...activeGptProducts().map(([key,p]) => ({ key, category: key === "mailCom" ? "Mail.com" : key === "gmailAccount" ? "Gmail" : "GPT", title: p.title, priceCents: p.priceCents, supplier: leadxusProduct(key)?.id || p.goodsNo, sales: sales.results.filter(x => x.product === "gpt" && x.supplierPlan === key).reduce((n,x) => n + x.sales,0) })),
     ];
     return json({ products });
   }
@@ -1105,7 +1109,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       (status === "delivery" ? " AND id IN (SELECT id FROM telegram_order_status WHERE status='processing' AND stage NOT IN ('purchase_unknown','mail_unknown','stock_issue'))" : "");
     const values = [search, search, search, `%${search.replace(/[\\%_]/g, "\\$&")}%`, specialStage ? "" : status, status];
     if (telegramRef !== null) values.push(/^[0-9a-f]{32}$/.test(telegramRef) ? telegramRef : "");
-    const rows = await env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(contactedAt) FROM telegram_order_messages WHERE orderId=orders.id) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_attribution WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50).all();
+    const rows = await env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(contactedAt) FROM telegram_order_messages WHERE orderId=orders.id) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_attribution WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50).all();
     const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values).first();
     const summary = await env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000).first();
     return json({ orders: rows.results, count, summary, page });
@@ -1517,8 +1521,7 @@ const worker = {
       }
       if (path === "/api/availability" && request.method === "GET") {
         await limit(env, request, "availability", 90, 60);
-        const supplierProducts = Object.entries(GPT_SUPPLIER_PRODUCTS)
-          .filter(([key]) => key !== "halfPriceAccount" && !unlistedGptPlans.has(key) && !leadxusProduct(key));
+        const supplierProducts = activeGptProducts().filter(([key]) => !leadxusProduct(key));
         const resellerKey = env.LEADXUS_RESELLER_API_KEY;
         const resellerEntries = leadxusConfigured(resellerKey) ? Promise.all(Object.entries({
           museAccount: "museWarranty", vietnamPlus30: "vietnamPlus30", gmailAccount: "gmailAccount",

@@ -22,7 +22,7 @@ type AdminOrder = {
   reference: string | null; emailSentAt?: number | null; emailSendCount?: number;
   agentId?: string | null; agentName?: string | null; commissionCents?: number | null; commissionRuleVersion?: number | null; commissionControlState?: string | null;
   supplierState?: string | null; supplierTradeNo?: string | null; costGoodsNo?: string | null; costSupplierName?: string | null; costCents?: number | null; costSource?: string | null;
-  contactEmail?: string | null; contactedAt?: number | null; supplierPlan?: string | null;
+  contactEmail?: string | null; contactedAt?: number | null; supplierPlan?: string | null; supplierProvider?: string | null;
 };
 type Result = { orders: AdminOrder[]; count: { total: number }; page: number;
   summary: OrderSummary };
@@ -31,7 +31,7 @@ type VisitResult = { summary: { total: number; today: number; last7Days: number 
 type TutorialBlock = { type: "text"; content: string } | { type: "image"; url: string; caption: string };
 type Tutorial = { title: string; blocks: TutorialBlock[]; updatedAt: number | null };
 type DeliveryFile = { id: string; name: string; mime: string; size: number; uploadedBytes: number };
-type CatalogProduct = { key: string; category: string; title: string; supplier: string | null; sales: number };
+type CatalogProduct = { key: string; category: string; title: string; priceCents?: number; supplier: string | null; sales: number };
 type StockItem = { goodsNo:string; name:string; priority:string; stock:number|null; quoteQuantity:number; quoteMessage?:string; available?:boolean; usd?:string | null; };
 type CatalogQuotes = { items: (StockItem & { unitPrice: number | null; total: number | null; balanceEnough?: boolean | null })[] };
 type StockResults = Record<string, StockItem[] | null>;
@@ -612,7 +612,8 @@ export function Workbench() {
                 const customItem = order.supplierPlan?.startsWith("custom:");
                 const supplierToken = order.product === "muse-token" && order.title === "Muse Token · 300亿 Token";
                 const supplierItem = order.product === "muse" || supplierToken || (order.product === "gpt" && !customItem);
-                const canBuyDirect = supplierItem && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
+                const fromLeadxus = order.supplierProvider === "leadxus";
+                const canBuyDirect = supplierItem && !fromLeadxus && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
                 const attention = outcomeUnknown || (order.status === "processing" && status === "attention");
                 return <tr key={order.id} className={attention ? "needs-review" : undefined}>
                   <td className="owner-item">
@@ -662,13 +663,14 @@ export function Workbench() {
                     {outcomeUnknown && <div className="owner-review-note">
                       {order.supplierState === "purchase_unknown" ? "请核查采购记录，勿重复采购。" : "请核查邮件记录，勿重复发货。"}
                     </div>}
+                    {fromLeadxus && <small>采购渠道：Leadxus</small>}
                     <div className="wb-order-actions">
                       {!["processing", "complete", "cancelled"].includes(order.status) && <button className="wb-action wb-verify" onClick={() => open(order)}><ShieldCheck size={14}/>核实收款</button>}
                       {supplierItem && (canStartDelivery || canResumeDelivery) && <button
                         type="button" className="wb-action wb-send" disabled={!!supplierBusy}
                         onClick={() => void supplierDeliver(order)}>
                         {supplierBusy === order.id ? "正在发货…" : canResumeDelivery ? "继续查询与发货" :
-                          order.product === "muse" ? "优先库存并发货" : order.supplierPlan === "mailCom" ? "使用库存发货" : "采购并发邮件"}
+                          fromLeadxus ? "询价并发货" : order.product === "muse" ? "优先库存并发货" : order.supplierPlan === "mailCom" ? "使用库存发货" : "采购并发邮件"}
                       </button>}
                       {canStartDelivery && canBuyDirect && <button type="button" className="wb-action wb-send"
                         disabled={!!supplierBusy} onClick={() => void supplierDeliver(order, true)}>一键采购并发货</button>}
@@ -724,9 +726,9 @@ export function Workbench() {
       <ProductManager api={api}/>
       <InventoryManager version={inventoryVersion} onChange={() => setInventoryVersion(v => v + 1)}/>
     </>}
-    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>商品销量与货源</h2><p>首次打开时检查货源库存，跨天自动刷新。本店库存见上方。{stockCheckedAt ? ` 最近检查：${date(stockCheckedAt)}` : " 尚未完成检查。"}</p></div><button type="button" className="wb-action" disabled={stockBusy} onClick={()=>void refreshStock()}><RefreshCw size={15}/>{stockBusy ? "正在刷新货源…" : "刷新货源库存"}</button></div>{Array.from(new Set(catalog.map(item => item.category))).map(category => {
+    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>在售商品与货源</h2><p>首次打开时检查货源库存，跨天自动刷新。本店库存见上方。{stockCheckedAt ? ` 最近检查：${date(stockCheckedAt)}` : " 尚未完成检查。"}</p></div><button type="button" className="wb-action" disabled={stockBusy} onClick={()=>void refreshStock()}><RefreshCw size={15}/>{stockBusy ? "正在刷新货源…" : "刷新货源库存"}</button></div>{Array.from(new Set(catalog.map(item => item.category))).map(category => {
       const products=catalog.filter(item=>item.category===category), sources=products.flatMap(item=>stockResults[item.key] || []), missing=sources.filter(item=>stockState(item)==="missing").length, unknown=products.filter(item=>item.supplier && (!stockResults[item.key] || stockResults[item.key]?.some(source=>stockState(source)==="unknown"))).length;
-      return <div className="wb-catalog-group" key={category}><h3>{category} {missing > 0 && <span className="wb-stock-missing">⚠ {missing} 个货源缺货</span>} {unknown > 0 && <span className="wb-stock-unknown">{stockBusy ? "检查中" : "部分未确认"}</span>}</h3><div className="wb-catalog">{products.map(item => <article className="wb-catalog-card" key={item.key}>{catalogIcons[category] ? <Image className="wb-catalog-icon" src={catalogIcons[category]} alt="" width={42} height={42}/> : <span className="wb-catalog-icon wb-catalog-fallback" aria-hidden="true">{category.slice(0, 1)}</span>}<div className="wb-catalog-details"><strong>{item.title.replace(/^(GPT|Muse AI|Muse Token)\s*·\s*/, "")}</strong><span>销量 {item.sales}</span>{!item.supplier ? <span>手工充值</span> : <><span>货源编号：{item.supplier}</span>{stockResults[item.key] ? stockResults[item.key]!.map(source=><span className={`wb-stock-${stockState(source)}`} key={source.goodsNo}>{stockState(source)==="missing" ? "⚠ " : ""}{source.priority} {source.goodsNo}：{stockState(source)==="missing" ? "缺货" : stockState(source)==="unknown" ? "未确认" : source.stock == null ? "有货" : `有货 ${source.stock} 件`}</span>) : <span className="wb-stock-unknown">{stockBusy ? "检查中…" : "库存未确认，请刷新"}</span>}<button type="button" className="wb-catalog-source" onClick={() => openCatalog(item)}>查看货源 ›</button></>}</div></article>)}</div></div>;
+      return <div className="wb-catalog-group" key={category}><h3>{category} {missing > 0 && <span className="wb-stock-missing">⚠ {missing} 个货源缺货</span>} {unknown > 0 && <span className="wb-stock-unknown">{stockBusy ? "检查中" : "部分未确认"}</span>}</h3><div className="wb-catalog">{products.map(item => <article className="wb-catalog-card" key={item.key}>{catalogIcons[category] ? <Image className="wb-catalog-icon" src={catalogIcons[category]} alt="" width={42} height={42}/> : <span className="wb-catalog-icon wb-catalog-fallback" aria-hidden="true">{category.slice(0, 1)}</span>}<div className="wb-catalog-details"><strong>{item.title.replace(/^(GPT|Muse AI|Muse Token)\s*·\s*/, "")}</strong><span>{item.priceCents != null && `售价 ¥${formatMoney(item.priceCents)} · `}销量 {item.sales}</span>{!item.supplier ? <span>{item.key.startsWith("custom:") ? "手动交付" : "手工充值"}</span> : <><span>货源编号：{item.supplier}</span>{stockResults[item.key] ? stockResults[item.key]!.map(source=><span className={`wb-stock-${stockState(source)}`} key={source.goodsNo}>{stockState(source)==="missing" ? "⚠ " : ""}{source.priority} {source.goodsNo}：{stockState(source)==="missing" ? "缺货" : stockState(source)==="unknown" ? "未确认" : source.stock == null ? "有货" : `有货 ${source.stock} 件`}</span>) : <span className="wb-stock-unknown">{stockBusy ? "检查中…" : "库存未确认，请刷新"}</span>}<button type="button" className="wb-catalog-source" onClick={() => openCatalog(item)}>查看货源 ›</button></>}</div></article>)}</div></div>;
     })}</section>
     </div>
     <div hidden={section !== "stats"}>
