@@ -1,7 +1,7 @@
 export const maxOrderQuantity = 10;
 
 export const tokenPlans = [
-  { id: "300", label: "300亿 Token", amountCents: 5530 },
+  { id: "300", label: "300亿 Token", amountCents: 3990 },
   { id: "10", label: "10亿 Token", amountCents: 150 },
 ] as const;
 
