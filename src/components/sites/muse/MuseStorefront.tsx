@@ -89,6 +89,19 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const [requestBusy, setRequestBusy] = useState(false);
   const [requestError, setRequestError] = useState("");
   const requestId = useRef("");
+  const proProducts = customProducts.filter(item => item.category === "GPT" && item.title === "GPT Pro 100 美元档 · 30 天直充");
+  const otherProducts = customProducts.filter(item => !proProducts.includes(item));
+  const displayedGptPlans = [
+    ...gptPlans.map(plan => ({ ...plan, tier: "PLUS" })),
+    ...proProducts.map(item => ({
+      id: `custom:${item.id}`,
+      label: item.title,
+      amountCents: item.priceCents,
+      tier: "PRO",
+      type: "直充",
+      details: ["充值到自己的账号", "核款后手动发卡 · 自助充值", "订阅质保 30 天，不保封号"],
+    })),
+  ];
   const customProduct = customProducts.find(item => `custom:${item.id}` === gptPlanId);
   const gptPlan = gptPlans.find(plan => plan.id === gptPlanId) || gptPlans[0];
   const selectedTokenPlan = tokenPlans.find(plan => plan.id === tokenPlanId) || tokenPlans[0];
@@ -396,8 +409,29 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
             </header>
             <form className="muse-checkout-viewport" aria-labelledby="muse-checkout-title" tabIndex={0} onSubmit={submitDetails} noValidate>
               {product === "gmail" ? <><div className="muse-token-plan-name">Gmail 邮箱成品号 · ¥15.80 <span className="muse-sales">{salesLabel("gpt:gmailAccount","gmail")}</span></div><p className="muse-field-hint">请用手机 Gmail App 登录并检查收件。</p><p className="muse-field-hint">收到后请尽快检查，桌面端登录以实际账号为准。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "mail" ? <><div className="muse-token-plan-name">Mail.com 邮箱账号 · ¥5.00 <span className="muse-sales">{salesLabel("gpt:mailCom","mail")}</span></div><p className="muse-field-hint">交付邮箱和密码。库存暂不足时，店主将联系你安排人工发货。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "gpt" ? <>
-                <fieldset className="muse-token-plans gpt-plan-grid"><legend className="sr-only">选择 GPT 商品</legend>{gptPlans.map(plan => <label key={plan.id} className={gptPlanId === plan.id ? "is-selected" : ""}><input type="radio" name="gpt-plan" checked={gptPlanId === plan.id} onChange={() => setGptPlanId(plan.id)}/><span className="gpt-plan-brand"><Image src={assetBase + "/sites/muse/openai-mark.svg"} width={20} height={20} alt=""/><span>GPT <b>PLUS</b></span><em className={plan.id === "vietnamPlus30" ? "gpt-recommended" : undefined}>{plan.id === "vietnamPlus30" ? "推荐" : plan.type}</em></span><span className="gpt-plan-title">{plan.label}</span><span className="muse-sales">{stock[plan.id] === false ? "可下单 · 人工处理" : "可下单"}</span><span className="gpt-plan-details">{plan.details.map(detail => <span key={detail}>{detail}</span>)}</span><span className="gpt-plan-bottom"><strong><span>¥</span>{plan.amountCents / 100}</strong><small>{salesLabel(`gpt:${plan.id}`)}</small></span></label>)}</fieldset>
-                {Object.entries(customProducts.reduce<Record<string,typeof customProducts>>((groups,item)=>{(groups[item.category] ||= []).push(item);return groups;},{})).map(([category,items])=><div key={category}><h2 className="custom-category-title">{category}</h2><fieldset className="muse-token-plans gpt-plan-grid"><legend className="sr-only">{category}</legend>{items.map(item=><label key={item.id} className={gptPlanId === `custom:${item.id}` ? "is-selected" : ""}><input type="radio" name="gpt-plan" checked={gptPlanId === `custom:${item.id}`} onChange={()=>setGptPlanId(`custom:${item.id}`)}/><span className="gpt-plan-brand">{item.category}</span><span className="gpt-plan-title">{item.title}</span><span className="muse-sales">可下单</span><span className="gpt-plan-details"><span>{item.description}</span></span><span className="gpt-plan-bottom"><strong><span>¥</span>{formatMoney(item.priceCents)}</strong><small>{salesLabel(`gpt:custom:${item.id}`,"current")}</small></span></label>)}</fieldset></div>)}
+                <fieldset className="muse-token-plans gpt-plan-grid" style={{ gridAutoRows: "1fr" }}>
+                  <legend className="sr-only">选择 GPT 商品</legend>
+                  {displayedGptPlans.map(plan => (
+                    <label key={plan.id} className={gptPlanId === plan.id ? "is-selected" : ""}>
+                      <input type="radio" name="gpt-plan" checked={gptPlanId === plan.id} onChange={() => setGptPlanId(plan.id)}/>
+                      <span className="gpt-plan-brand">
+                        <Image src={assetBase + "/sites/muse/openai-mark.svg"} width={20} height={20} alt=""/>
+                        <span>GPT <b>{plan.tier}</b></span>
+                        <em className={plan.id === "vietnamPlus30" ? "gpt-recommended" : undefined}>
+                          {plan.id === "vietnamPlus30" ? "推荐" : plan.type}
+                        </em>
+                      </span>
+                      <span className="gpt-plan-title">{plan.label}</span>
+                      <span className="muse-sales">{stock[plan.id] === false ? "可下单 · 人工处理" : "可下单"}</span>
+                      <span className="gpt-plan-details">{plan.details.map(detail => <span key={detail}>{detail}</span>)}</span>
+                      <span className="gpt-plan-bottom">
+                        <strong><span>¥</span>{plan.amountCents / 100}</strong>
+                        <small>{salesLabel(`gpt:${plan.id}`, plan.id.startsWith("custom:") ? "current" : "minimum")}</small>
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+                {Object.entries(otherProducts.reduce<Record<string,typeof customProducts>>((groups,item)=>{(groups[item.category] ||= []).push(item);return groups;},{})).map(([category,items])=><div key={category}><h2 className="custom-category-title">{category}</h2><fieldset className="muse-token-plans gpt-plan-grid"><legend className="sr-only">{category}</legend>{items.map(item=><label key={item.id} className={gptPlanId === `custom:${item.id}` ? "is-selected" : ""}><input type="radio" name="gpt-plan" checked={gptPlanId === `custom:${item.id}`} onChange={()=>setGptPlanId(`custom:${item.id}`)}/><span className="gpt-plan-brand">{item.category}</span><span className="gpt-plan-title">{item.title}</span><span className="muse-sales">可下单</span><span className="gpt-plan-details"><span>{item.description}</span></span><span className="gpt-plan-bottom"><strong><span>¥</span>{formatMoney(item.priceCents)}</strong><small>{salesLabel(`gpt:custom:${item.id}`,"current")}</small></span></label>)}</fieldset></div>)}
                 {stock[gptPlanId] === false && <div className="muse-token-notice" role="status">当前货源暂缺，下单后店主将联系你安排处理。</div>}
                 <div className="gpt-plan-summary"><h2>商品说明</h2>{purchaseTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}</div>
                 <div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">卡密和使用说明将发送到此邮箱</p></div>
