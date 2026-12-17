@@ -1,5 +1,21 @@
 export const maxOrderQuantity = 10;
 
+export const geminiPro = {
+  id: "geminiPro3m",
+  title: "Gemini Pro · 3 个月兑换码",
+  earlyPriceCents: 4900,
+  regularPriceCents: 12000,
+  earlyLimit: 100,
+} as const;
+
+export type GeminiOffer = {
+  unitPriceCents: number;
+  available: number;
+  sold: number;
+  earlyBird: boolean;
+  earlyBirdHeld: boolean;
+};
+
 export const tokenPlans = [
   { id: "300", label: "300亿 Token", amountCents: 3990 },
   { id: "10", label: "10亿 Token", amountCents: 150 },

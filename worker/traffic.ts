@@ -7,7 +7,7 @@ export async function recordTraffic(db:D1Database,input:Record<string,unknown>,n
   if (!trafficId.test(id) || (reported !== undefined && !isReportedSource(reported))) return false;
   const v=classifyTraffic(input);
   const referral=typeof input.referralCode==="string" && /^[a-f0-9]{32}$/.test(input.referralCode) ? input.referralCode : "";
-  const product=["muse","muse-token","gpt","gmail","mail"].includes(String(input.product)) ? String(input.product) : "muse";
+  const product=["muse","muse-token","gpt","gmail","mail","gemini","antigravity"].includes(String(input.product)) ? String(input.product) : "muse";
   const statements = [
     db.prepare("INSERT OR IGNORE INTO visits(id,page,source,device,createdAt) VALUES(?,?,?,?,?)").bind(id,v.page,v.channel==="search" ? "search" : v.channel==="social" ? "social" : v.channel==="wechat" ? "wechat" : v.channel==="unknown" ? "direct" : "external",v.device,now),
     db.prepare("INSERT OR IGNORE INTO traffic_visits(id,channel,platform,referrerHost,medium,campaign,content,landingPage,evidence,device,wechat,agentId,createdAt,lastSeenAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,(SELECT id FROM agents WHERE referralCode=? AND status='active'),?,?)").bind(id,v.channel,v.platform,v.host,v.medium,v.campaign,v.content,v.page,v.evidence,v.device,v.wechat,referral,now,now),

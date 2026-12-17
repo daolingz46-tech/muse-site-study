@@ -11,12 +11,29 @@ import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type O
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
 import "./muse.css";
-import { gptPlusPriceCents, maxOrderQuantity } from "@/lib/products";
+import { geminiPro, gptPlusPriceCents, maxOrderQuantity, type GeminiOffer } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
 import {trackProduct} from "./traffic-client";
 import { VisitSourceQuestion } from "./VisitSourceQuestion";
 
-type Product = "muse" | "muse-token" | "gpt" | "mail" | "gmail";
+type Product = keyof typeof productPaths;
+const productTabs = [
+  { id: "muse", label: "Muse AI", logo: "muse-logo.svg" },
+  { id: "muse-token", label: "Muse Token", logo: "muse-logo.svg" },
+  { id: "gpt", label: "GPT", logo: "openai-mark.svg" },
+  { id: "mail", label: "Mail.com", logo: "mail-com.svg" },
+  { id: "gmail", label: "Gmail", logo: "google-g.png" },
+  { id: "gemini", label: "Gemini", logo: "gemini.svg" },
+  { id: "antigravity", label: "Gemini × Antigravity", logo: "antigravity.svg" },
+] as const;
+
+function GeminiFloatingLogo() {
+  return <div className="gemini-floating-logo" role="img" aria-label="Gemini × Antigravity">
+    <span><Image src={assetBase + "/sites/muse/gemini.svg"} width={92} height={92} alt="" draggable={false} />Gemini</span>
+    <b aria-hidden="true">×</b>
+    <span><Image src={assetBase + "/sites/muse/antigravity.svg"} width={92} height={92} alt="" draggable={false} />Antigravity</span>
+  </div>;
+}
 type Dialog = "terms" | "orders" | "support" | "request" | null;
 type Step = "details" | "notice" | "payment";
 type PaymentMethod = "alipay" | "wechat";
@@ -73,6 +90,31 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const [email, setEmail] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [quantity, setQuantity] = useState(1);
+  const isGemini = product === "gemini" || product === "antigravity";
+  const [geminiOffer, setGeminiOffer] = useState<GeminiOffer | null>(null);
+  const [geminiOfferError, setGeminiOfferError] = useState(false);
+  const [geminiQuote, setGeminiQuote] = useState<number>(geminiPro.earlyPriceCents);
+  useEffect(() => {
+    if (!isGemini) return;
+    const signal = new AbortController();
+    async function refresh() {
+      try {
+        const response = await fetch(storeApiUrl("/api/catalog/gemini"), { cache: "no-store", signal: signal.signal });
+        if (!response.ok) throw new Error("Offer unavailable");
+        const offer: GeminiOffer = await response.json();
+        if (!signal.signal.aborted) { setGeminiOffer(offer); setGeminiOfferError(false); }
+      } catch {
+        if (!signal.signal.aborted) setGeminiOfferError(true);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 10000);
+    window.addEventListener("focus", refresh);
+    return () => { signal.abort(); window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [isGemini]);
+  const geminiAvailable = geminiOfferError ? 0 : geminiOffer?.available ?? 0;
+  const geminiStatus = geminiOfferError ? "暂时无法核对库存" : !geminiOffer ? "正在核对库存" :
+    geminiOffer.earlyBirdHeld ? "早鸟名额正在核款" : geminiAvailable === 0 ? "待补货" : "有货";
   const [tokenPlanId, setTokenPlanId] = useState<string>(tokenPlans[0].id);
   const [salesCounts,setSalesCounts]=useState<Record<string,number>>({});
   useEffect(()=>{let active=true;const refresh=()=>void fetch(storeApiUrl("/api/catalog/sales"),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(data=>{if(active && data?.counts && typeof data.counts === "object")setSalesCounts(data.counts);}).catch(()=>{});refresh();const timer=window.setInterval(refresh,30000);return()=>{active=false;window.clearInterval(timer);};},[]);
@@ -106,9 +148,14 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const gptPlan = gptPlans.find(plan => plan.id === gptPlanId) || gptPlans[0];
   const selectedTokenPlan = tokenPlans.find(plan => plan.id === tokenPlanId) || tokenPlans[0];
   const isToken = product === "muse-token";
-  const productTitle = product === "gmail" ? "Gmail · 谷歌邮箱成品号" : product === "mail" ? "Mail.com · 邮箱账号" : product === "gpt" ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
+  const productTitle = isGemini ? geminiPro.title : product === "gmail" ? "Gmail · 谷歌邮箱成品号" : product === "mail" ? "Mail.com · 邮箱账号" : product === "gpt" ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
   let purchaseTerms = terms;
-  if (isToken) {
+  if (isGemini) {
+    purchaseTerms = [
+      { title: "商品内容", body: "Gemini Pro 3 个月兑换码，使用自己的 Google 账号兑换，无需绑定付款卡。" },
+      { title: "交付方式", body: "店主核实收款后，通过你填写的邮箱发送兑换码和兑换地址。" },
+    ];
+  } else if (isToken) {
     purchaseTerms = tokenTerms;
   } else if (product === "gmail") {
     purchaseTerms = [
@@ -133,7 +180,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
       { title: "交付与售后", body: "核实收款后发送卡密及对应说明。订阅异常可按货源售后规则处理，账号封禁或风控不在售后范围。" },
     ];
   }
-  const amountCents = product === "gmail" ? 1580 : product === "mail" ? 500 : product === "gpt" ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
+  const amountCents = isGemini ? (geminiOffer?.unitPriceCents ?? geminiPro.earlyPriceCents) : product === "gmail" ? 1580 : product === "mail" ? 500 : product === "gpt" ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
   const feeCents = 0;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("alipay");
   const [accepted, setAccepted] = useState(false);
@@ -245,6 +292,10 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
 
   function submitDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isGemini && geminiAvailable < quantity) {
+      setError("当前可购份数不足");
+      return;
+    }
     if (product === "gpt" && gptPlanId.startsWith("custom:") && !customProduct) { setError("该商品已下架，请重新选择商品。"); return; }
     if (isToken && !inviteCode.trim()) {
       setError("请填写需要充值的账号邀请码");
@@ -261,6 +312,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
     }
     setError("");
     orderRequestRef.current = "";
+    if (isGemini) setGeminiQuote(amountCents);
     setStep("notice");
   }
 
@@ -279,7 +331,8 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
         if (!referralVerified) throw new Error("推广链接暂时无法验证，请检查网络后重试。");
         let referralCode = temporaryReferral.current;
         if (!referralCode) { try { referralCode = storedReferralCode(sessionStorage); } catch { /* Storage may be disabled. */ } }
-        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" ? "gpt" : product, referralCode, planId: product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : product === "gpt" ? gptPlanId : "warranty",
+        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || product === "antigravity" ? "gpt" : product, referralCode, planId: isGemini ? geminiPro.id : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : product === "gpt" ? gptPlanId : "warranty",
+          expectedUnitPriceCents: isGemini ? geminiQuote : undefined,
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
@@ -296,7 +349,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const openOrder = useCallback((order: StoreOrder) => {
     setSavedOrders(saveOrder(order));
     setActiveOrder(order);
-    setProduct(order.product);
+    setProduct(order.planId === geminiPro.id ? (initialProduct === "antigravity" ? "antigravity" : "gemini") : order.product);
     setPaymentMethod(order.method);
     setQuantity(order.quantity ?? 1);
     if (order.product === "muse-token") {
@@ -309,7 +362,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
     setDialog(null);
     setOrderError("");
     window.history.replaceState(null, "", orderLink(order));
-  }, [setOrderError]);
+  }, [initialProduct, setOrderError]);
 
   useEffect(() => {
     let disposed = false;
@@ -358,16 +411,19 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
           <span>{storeName}</span>
         </Link>
         <div className="muse-switch" role="tablist" aria-label="商品">
-          <span className={`muse-switch-indicator ${product === "gmail" ? "is-gmail" : product === "mail" ? "is-mail" : product === "gpt" ? "is-gpt" : product === "muse-token" ? "is-token" : ""}`} />
-          {([["muse", "Muse AI"], ["muse-token", "Muse Token"], ["gpt", "GPT"], ["mail", "Mail.com"], ["gmail", "Gmail"]] as const).map(([id, label]) => (
+          <span className="muse-switch-indicator" style={{ transform: "translateX(" + productTabs.findIndex(tab => tab.id === product) * 100 + "%)" }} />
+          {productTabs.map(({ id, label, logo }) => (
             <a key={id} id={`tab-${id}`} href={assetBase + productPaths[id]} role="tab"
-              aria-selected={product === id} aria-controls="muse-product-panel"
+              aria-selected={product === id} aria-label={label} aria-controls="muse-product-panel"
               tabIndex={product === id ? 0 : -1}
               onKeyDown={event => {
                 if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
                   event.preventDefault();
-                  const items: Product[] = ["muse", "muse-token", "gpt", "mail", "gmail"];
-                  const next = event.key === "Home" ? items[0] : event.key === "End" ? items[4] : items[(items.indexOf(product) + (event.key === "ArrowRight" ? 1 : 4)) % 5];
+                  const index = productTabs.findIndex(tab => tab.id === product);
+                  const last = productTabs.length - 1;
+                  const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? last :
+                    (index + (event.key === "ArrowRight" ? 1 : last)) % productTabs.length;
+                  const next = productTabs[nextIndex].id;
                   if (next === product) return;
                   focusTabAfterNavigation = next;
                   selectProduct(next);
@@ -378,8 +434,8 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                 event.preventDefault();
                 if (id !== product || step !== "details") selectProduct(id);
               }}>
-              <Image src={assetBase + (id === "gmail" ? "/sites/muse/google-g.png" : id === "mail" ? "/sites/muse/mail-com.svg" : id === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg")} width={20} height={20} alt="" draggable={false} />
-              {label}
+              <Image src={assetBase + "/sites/muse/" + logo} width={20} height={20} alt="" draggable={false} />
+              {id === "antigravity" ? <><span className="gemini-tab-full">Gemini × 反重力</span><span className="gemini-tab-short">反重力</span></> : label}
             </a>
           ))}
         </div>
@@ -390,25 +446,44 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
       <VisitSourceQuestion />
 
       <main className="muse-product-layout" id="muse-product-panel" role="tabpanel" aria-labelledby={`tab-${product}`}>
-        <section className={`muse-product-stage is-${product}`} aria-label={product === "gmail" ? "Gmail" : product === "mail" ? "Mail.com" : product === "gpt" ? "GPT" : product === "muse" ? "Muse AI" : "Muse Token"} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
+        <section className={`muse-product-stage is-${product}`} aria-label={productTabs.find(tab => tab.id === product)?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
           <div className="muse-logo-composition">
-            <span className="muse-logo-inner"><Image key={product} src={assetBase + (product === "gmail" ? "/sites/muse/google-g.png" : product === "mail" ? "/sites/muse/mail-com.svg" : product === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg")} width={product === "mail" ? 300 : product === "gpt" ? 151 : product === "gmail" ? 512 : 100} height={product === "mail" ? 80 : product === "gpt" ? 150 : product === "gmail" ? 512 : 100} sizes="(max-width: 650px) 158px, 354px" alt={product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志"} loading="eager" draggable={false} /></span>
+            {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><Image key={product} src={assetBase + (product === "gmail" ? "/sites/muse/google-g.png" : product === "mail" ? "/sites/muse/mail-com.svg" : product === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg")} width={product === "mail" ? 300 : product === "gpt" ? 151 : product === "gmail" ? 512 : 100} height={product === "mail" ? 80 : product === "gpt" ? 150 : product === "gmail" ? 512 : 100} sizes="(max-width: 650px) 158px, 354px" alt={product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志"} loading="eager" draggable={false} /></span>}
           </div>
-          <div className="muse-stage-caption" key={product}>
+          <div className="muse-stage-caption" key={product} hidden={isGemini}>
             <strong>{product === "gmail" ? "Gmail" : product === "mail" ? "Mail.com" : product === "gpt" ? "GPT" : product === "muse" ? "Muse AI" : "Muse Token"}</strong>
           </div>
-          <div className="muse-pagination" aria-hidden="true"><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
+          <div className="muse-pagination" aria-hidden="true" hidden={isGemini}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
         </section>
 
-        <section className="muse-checkout-card" aria-label="下单信息">
+        <section className={isGemini && step === "details" && geminiAvailable === 0 ? "muse-checkout-card gemini-out-of-stock" : "muse-checkout-card"} aria-label="下单信息">
           {step === "details" ? <>
             <header className="muse-checkout-heading">
-              <h1 id="muse-checkout-title">{product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
-              <p className="muse-subtitle">{product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 + 10亿 Token"}</p>
+              <h1 id="muse-checkout-title">{isGemini ? "Gemini Pro 3 个月" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
+              <p className="muse-subtitle">{isGemini ? "兑换码（CDK） · 无需绑定付款卡" : product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 + 10亿 Token"}</p>
             </header>
             <form className="muse-checkout-viewport" aria-labelledby="muse-checkout-title" tabIndex={0} onSubmit={submitDetails} noValidate>
-              {product === "gmail" ? <><div className="muse-token-plan-name">Gmail 邮箱成品号 · ¥15.80 <span className="muse-sales">{salesLabel("gpt:gmailAccount","gmail")}</span></div><p className="muse-field-hint">请用手机 Gmail App 登录并检查收件。</p><p className="muse-field-hint">收到后请尽快检查，桌面端登录以实际账号为准。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "mail" ? <><div className="muse-token-plan-name">Mail.com 邮箱账号 · ¥5.00 <span className="muse-sales">{salesLabel("gpt:mailCom","mail")}</span></div><p className="muse-field-hint">交付邮箱和密码。库存暂不足时，店主将联系你安排人工发货。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "gpt" ? <>
+              {isGemini ? <>
+                <div className="gemini-offer">
+                  <div className="gemini-offer-brand">
+                    <Image src={assetBase + "/sites/muse/gemini.svg"} width={36} height={36} alt="Gemini" />
+                    <span>Gemini Pro</span>
+                    <span className="gemini-scarce">市场稀缺</span>
+                  </div>
+                  <div className="gemini-offer-price">
+                    <strong>¥{amountCents / 100}</strong>
+                    <span>{geminiOffer?.earlyBird === false ? "正式价" : "早鸟价"}</span>
+                  </div>
+                  <p>{geminiOffer?.earlyBird === false ? "前 100 份早鸟已售完" : "前 100 份 ¥49，售满后 ¥120"}</p>
+                  <span className="gemini-stock" role="status">{geminiStatus}</span>
+                </div>
+                {geminiAvailable > 0 && <div className="muse-email-field">
+                  <label htmlFor="muse-email">收件邮箱</label>
+                  <div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" maxLength={254} placeholder="you@example.com" value={email} onChange={event => { setEmail(event.target.value); setError(""); }} /></div>
+                  <p className="muse-field-hint">兑换码和兑换地址将发送至此邮箱</p>
+                </div>}
+              </> : product === "gmail" ? <><div className="muse-token-plan-name">Gmail 邮箱成品号 · ¥15.80 <span className="muse-sales">{salesLabel("gpt:gmailAccount","gmail")}</span></div><p className="muse-field-hint">请用手机 Gmail App 登录并检查收件。</p><p className="muse-field-hint">收到后请尽快检查，桌面端登录以实际账号为准。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "mail" ? <><div className="muse-token-plan-name">Mail.com 邮箱账号 · ¥5.00 <span className="muse-sales">{salesLabel("gpt:mailCom","mail")}</span></div><p className="muse-field-hint">交付邮箱和密码。库存暂不足时，店主将联系你安排人工发货。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "gpt" ? <>
                 <fieldset className="muse-token-plans gpt-plan-grid" style={{ gridAutoRows: "1fr" }}>
                   <legend className="sr-only">选择 GPT 商品</legend>
                   {displayedGptPlans.map(plan => (
@@ -470,11 +545,12 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                 </div>
                   <p className="muse-field-hint">卡密和使用教程将发到此邮箱，请仔细核对</p>
               </div></>}
+              {(!isGemini || geminiAvailable > 0) && <>
               <div className="muse-payment-row">
                 <label htmlFor="muse-quantity">购买数量</label>
                 <div className="muse-payment-select">
                   <select id="muse-quantity" value={quantity} onChange={event => setQuantity(Number(event.target.value))}>
-                    {Array.from({ length: maxOrderQuantity }, (_, index) => index + 1).map(count => <option key={count} value={count}>{count} 份</option>)}
+                    {Array.from({ length: isGemini ? Math.max(quantity, geminiAvailable) : maxOrderQuantity }, (_, index) => index + 1).map(count => <option key={count} value={count} disabled={isGemini && count > geminiAvailable}>{count} 份</option>)}
                   </select>
                   <ChevronDown size={15} aria-hidden="true"/>
                 </div>
@@ -497,12 +573,13 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
               </div>
               {error && <p className="muse-error" role="alert">{error}</p>}
               <div className="muse-order-total">
-                <div><span>合计</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : product === "gmail" || product === "mail" || product === "gpt" ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : "含成品账号与 10亿 Token"}</small></div>
+                <div><span>合计</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || product === "gpt" ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : "含成品账号与 10亿 Token"}</small></div>
                 <strong><span>¥</span>{formatMoney(amountCents * quantity + feeCents)}</strong>
               </div>
-              <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
+              <button className="muse-primary" type="submit" disabled={isGemini && quantity > geminiAvailable}>确认订单 <ArrowRight size={17}/></button>
+              </>}
             </form>
-          </> : step === "notice" ? <PurchaseNotice title={quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => setStep("details")} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </> : step === "notice" ? <PurchaseNotice title={isGemini ? geminiPro.title + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => setStep("details")} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
         </section>
       </main>
 

@@ -489,3 +489,100 @@
   font-weight: 600;
 }
 .muse-visit-source-reward strong { font-size: 16px; }
+.muse-switch {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  width: 728px;
+}
+.muse-switch-indicator { width: calc((100% - 10px) / 7); }
+.gemini-tab-short { display: none; }
+
+.is-gemini .muse-logo-composition,
+.is-antigravity .muse-logo-composition {
+  width: min(100%, 390px);
+  height: 230px;
+  margin: 0;
+  display: grid;
+  place-items: center;
+}
+.gemini-floating-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 3vw, 30px);
+  padding: 22px clamp(18px, 4vw, 36px);
+  border: 1px solid #e4e9f4;
+  border-radius: 32px;
+  background: linear-gradient(145deg, #fff, #f8faff);
+  box-shadow: 0 26px 66px #21479419, 0 6px 18px #2245940d;
+  animation: gemini-float 7.5s ease-in-out infinite;
+}
+.gemini-floating-logo span {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  color: #25314b;
+  font-size: 15px;
+  font-weight: 650;
+}
+.muse-logo-composition .gemini-floating-logo img {
+  width: 82px;
+  height: 82px;
+  object-fit: contain;
+  animation: none;
+}
+.gemini-floating-logo b { color: #8390aa; font-size: 23px; font-weight: 400; }
+@keyframes gemini-float {
+  0%, 100% { transform: translateY(4px) rotate(-2deg); }
+  50% { transform: translateY(-9px) rotate(1.5deg); }
+}
+.is-gemini [hidden], .is-antigravity [hidden] { display: none; }
+.gemini-offer {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 20px;
+  padding: 16px;
+  color: #26314c;
+  background: linear-gradient(140deg, #fff 30%, #f4f6ff);
+  border: 1px solid #dee5fa;
+  border-radius: 16px;
+}
+.gemini-offer-brand { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.gemini-scarce {
+  margin-left: auto;
+  padding: 5px 8px;
+  border-radius: 20px;
+  background: #fff0d9;
+  color: #8e430d;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.gemini-offer-price { display: flex; align-items: baseline; gap: 8px; color: #2d52ba; }
+.gemini-offer-price strong { font-size: 31px; line-height: 1.15; letter-spacing: -.04em; }
+.gemini-offer-price span, .gemini-stock, .gemini-offer p { font-size: 12px; }
+.gemini-offer-price span { font-weight: 650; }
+.gemini-offer p { margin: 0; color: #53617c; }
+.gemini-stock { color: #556584; }
+.muse-primary:disabled { opacity: .55; cursor: not-allowed; }
+
+.gemini-out-of-stock { align-self: center; }
+
+@media (max-width: 1090px) and (min-width: 651px) {
+  .muse-storefront { --storefront-header-height: 136px; }
+  .muse-header { align-items: flex-start; padding-top: 22px; }
+  .muse-switch { top: 69px; width: min(728px, 100%); }
+  .muse-switch [role=tab] img { display: none; }
+}
+@media (max-width: 650px) {
+  .muse-switch { width: min(100%, 440px); }
+  .muse-switch-indicator { width: calc((100% - 8px) / 7); }
+  .muse-switch [role=tab] { font-size: 10px; letter-spacing: -.2px; }
+  #tab-muse-token { white-space: normal; text-align: center; }
+  .gemini-tab-full { display: none; }
+  .gemini-tab-short { display: inline; }
+  .muse-product-stage.is-gemini, .muse-product-stage.is-antigravity,
+  .is-gemini .muse-logo-composition, .is-antigravity .muse-logo-composition { height: 148px; }
+  .gemini-floating-logo { padding-block: 12px; border-radius: 22px; }
+  .gemini-floating-logo span { font-size: 12px; gap: 2px; }
+  .muse-logo-composition .gemini-floating-logo img { width: 60px; height: 60px; }
+}

@@ -9,7 +9,7 @@ import { lookupStoreOrder, reportStorePayment } from "./store-api";
 export type StoreOrder = OrderDetails & {
   id: string; token: string; code: string; createdAt: number; quantity?: number;
   method: "alipay" | "wechat"; expiresAt: number; status: OrderStatus;
-  reportedAt?: number | null; qrImageUrl?: string;
+  reportedAt?: number | null; qrImageUrl?: string; planId?: string;
   stockIssue?: boolean;
   delivery?: { email: string; password: string; codeUrl: string } | { method: "email"; sentAt: number } | { method: "manual"; confirmedAt: number };
 };

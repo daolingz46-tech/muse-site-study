@@ -41,7 +41,7 @@ function stockState(item:StockItem): "missing" | "unknown" | "available" {
   if (typeof item.stock === "number") return item.stock < item.quoteQuantity ? "missing" : "available";
   return missingStockMessages.has(item.quoteMessage || "") ? "missing" : "unknown";
 }
-const catalogIcons: Record<string, string> = { GPT: "/sites/muse/openai-mark.svg", Muse: "/sites/muse/muse-logo.svg", "Muse Token": "/sites/muse/muse-logo.svg" };
+const catalogIcons: Record<string, string> = { Gemini: "/sites/muse/gemini.svg", GPT: "/sites/muse/openai-mark.svg", Muse: "/sites/muse/muse-logo.svg", "Muse Token": "/sites/muse/muse-logo.svg" };
 const labels: Record<string, string> = { pending: "待付款", reported: "待核实到账", processing: "待交付", complete: "已完成", expired: "已超时", cancelled:"已取消" };
 const visitSourceLabels: Record<string, string> = { direct: "直接或未识别来源", wechat: "微信", search: "搜索引擎", social: "社交平台", external: "其他网站" };
 const visitDeviceLabels: Record<string, string> = { mobile: "手机", tablet: "平板", desktop: "电脑" };
@@ -612,8 +612,9 @@ export function Workbench() {
                 const customItem = order.supplierPlan?.startsWith("custom:");
                 const supplierToken = order.product === "muse-token" && order.title === "Muse Token · 300亿 Token";
                 const supplierItem = order.product === "muse" || supplierToken || (order.product === "gpt" && !customItem);
+                const fromGeminiStock = order.supplierPlan === "geminiPro3m";
                 const fromLeadxus = order.supplierProvider === "leadxus";
-                const canBuyDirect = supplierItem && !fromLeadxus && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
+                const canBuyDirect = supplierItem && !fromLeadxus && !fromGeminiStock && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
                 const attention = outcomeUnknown || (order.status === "processing" && status === "attention");
                 return <tr key={order.id} className={attention ? "needs-review" : undefined}>
                   <td className="owner-item">
@@ -671,11 +672,11 @@ export function Workbench() {
                         type="button" className="wb-action wb-send" disabled={!!supplierBusy}
                         onClick={() => void supplierDeliver(order)}>
                         {supplierBusy === order.id ? "正在发货…" : canResumeDelivery ? "继续查询与发货" :
-                          fromLeadxus ? "询价并发货" : order.product === "muse" ? "优先库存并发货" : order.supplierPlan === "mailCom" ? "使用库存发货" : "采购并发邮件"}
+                          fromLeadxus ? "询价并发货" : order.product === "muse" ? "优先库存并发货" : (order.supplierPlan === "mailCom" || fromGeminiStock) ? "使用库存发货" : "采购并发邮件"}
                       </button>}
                       {canStartDelivery && canBuyDirect && <button type="button" className="wb-action wb-send"
                         disabled={!!supplierBusy} onClick={() => void supplierDeliver(order, true)}>一键采购并发货</button>}
-                      {order.product === "gpt" && canStartDelivery && <>
+                      {order.product === "gpt" && canStartDelivery && !fromGeminiStock && <>
                         <button type="button" className="wb-action wb-send" disabled={!!supplierBusy} onClick={() => openMail(order)}>
                           <Mail size={14}/>手动发货
                         </button>
@@ -726,10 +727,11 @@ export function Workbench() {
     {goodsOpened && <>
       <ProductManager api={api}/>
       <InventoryManager version={inventoryVersion} onChange={() => setInventoryVersion(v => v + 1)}/>
+      <GeminiInventoryImport onChange={() => setInventoryVersion(v => v + 1)}/>
     </>}
     <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>在售商品与货源</h2><p>首次打开时检查货源库存，跨天自动刷新。本店库存见上方。{stockCheckedAt ? ` 最近检查：${date(stockCheckedAt)}` : " 尚未完成检查。"}</p></div><button type="button" className="wb-action" disabled={stockBusy} onClick={()=>void refreshStock()}><RefreshCw size={15}/>{stockBusy ? "正在刷新货源…" : "刷新货源库存"}</button></div>{Array.from(new Set(catalog.map(item => item.category))).map(category => {
       const products=catalog.filter(item=>item.category===category), sources=products.flatMap(item=>stockResults[item.key] || []), missing=sources.filter(item=>stockState(item)==="missing").length, unknown=products.filter(item=>item.supplier && (!stockResults[item.key] || stockResults[item.key]?.some(source=>stockState(source)==="unknown"))).length;
-      return <div className="wb-catalog-group" key={category}><h3>{category} {missing > 0 && <span className="wb-stock-missing">⚠ {missing} 个货源缺货</span>} {unknown > 0 && <span className="wb-stock-unknown">{stockBusy ? "检查中" : "部分未确认"}</span>}</h3><div className="wb-catalog">{products.map(item => <article className="wb-catalog-card" key={item.key}>{catalogIcons[category] ? <Image className="wb-catalog-icon" src={catalogIcons[category]} alt="" width={42} height={42}/> : <span className="wb-catalog-icon wb-catalog-fallback" aria-hidden="true">{category.slice(0, 1)}</span>}<div className="wb-catalog-details"><strong>{item.title.replace(/^(GPT|Muse AI|Muse Token)\s*·\s*/, "")}</strong><span>{item.priceCents != null && `售价 ¥${formatMoney(item.priceCents)} · `}销量 {item.sales}</span>{!item.supplier ? <span>{item.key.startsWith("custom:") ? "手动交付" : "手工充值"}</span> : <><span>货源编号：{item.supplier}</span>{stockResults[item.key] ? stockResults[item.key]!.map(source=><span className={`wb-stock-${stockState(source)}`} key={source.goodsNo}>{stockState(source)==="missing" ? "⚠ " : ""}{source.priority} {source.goodsNo}：{stockState(source)==="missing" ? "缺货" : stockState(source)==="unknown" ? "未确认" : source.stock == null ? "有货" : `有货 ${source.stock} 件`}</span>) : <span className="wb-stock-unknown">{stockBusy ? "检查中…" : "库存未确认，请刷新"}</span>}<button type="button" className="wb-catalog-source" onClick={() => openCatalog(item)}>查看货源 ›</button></>}</div></article>)}</div></div>;
+      return <div className="wb-catalog-group" key={category}><h3>{category} {missing > 0 && <span className="wb-stock-missing">⚠ {missing} 个货源缺货</span>} {unknown > 0 && <span className="wb-stock-unknown">{stockBusy ? "检查中" : "部分未确认"}</span>}</h3><div className="wb-catalog">{products.map(item => <article className="wb-catalog-card" key={item.key}>{catalogIcons[category] ? <Image className="wb-catalog-icon" src={catalogIcons[category]} alt="" width={42} height={42}/> : <span className="wb-catalog-icon wb-catalog-fallback" aria-hidden="true">{category.slice(0, 1)}</span>}<div className="wb-catalog-details"><strong>{item.title.replace(/^(GPT|Muse AI|Muse Token)\s*·\s*/, "")}</strong><span>{item.priceCents != null && `售价 ¥${formatMoney(item.priceCents)} · `}销量 {item.sales}</span>{!item.supplier ? <span>{item.key === "geminiPro3m" ? "库存卡密 · 邮件交付" : item.key.startsWith("custom:") ? "手动交付" : "手工充值"}</span> : <><span>货源编号：{item.supplier}</span>{stockResults[item.key] ? stockResults[item.key]!.map(source=><span className={`wb-stock-${stockState(source)}`} key={source.goodsNo}>{stockState(source)==="missing" ? "⚠ " : ""}{source.priority} {source.goodsNo}：{stockState(source)==="missing" ? "缺货" : stockState(source)==="unknown" ? "未确认" : source.stock == null ? "有货" : `有货 ${source.stock} 件`}</span>) : <span className="wb-stock-unknown">{stockBusy ? "检查中…" : "库存未确认，请刷新"}</span>}<button type="button" className="wb-catalog-source" onClick={() => openCatalog(item)}>查看货源 ›</button></>}</div></article>)}</div></div>;
     })}</section>
     </div>
     <div hidden={section !== "stats"}>
@@ -880,7 +882,7 @@ function InventoryManager({ version, onChange }: { version: number; onChange: ()
   }, [detailsOpen, version]);
   useEffect(() => { void api("inventory").then((value: { available: number; basicAvailable: number; gpt: {product:string;available:number}[] }) => { setAvailable(value.available); setBasicAvailable(value.basicAvailable); setGptStock(value.gpt || []); }).catch(() => { setAvailable(null); setBasicAvailable(null); }); }, [version]);
   const grouped = (details || []).reduce<Record<string, Record<string, typeof details>>>((groups,item) => {
-    const series = !item.linked ? "待关联商品" : item.title.startsWith("Mail.com") ? "Mail.com 邮箱" : item.title.startsWith("Gmail") ? "Gmail 邮箱" : item.title.startsWith("Muse") ? "Muse" : item.title.startsWith("GPT") ? "GPT" : "其他商品";
+    const series = !item.linked ? "待关联商品" : item.title.startsWith("Mail.com") ? "Mail.com 邮箱" : item.title.startsWith("Gmail") ? "Gmail 邮箱" : item.title.startsWith("Muse") ? "Muse" : item.title.startsWith("GPT") ? "GPT" : item.title.startsWith("Gemini") ? "Gemini" : "其他商品";
     const title = item.title.replace(/ · 备用货源$/, "");
     groups[series] ||= {};
     (groups[series][title] ||= []).push(item);
@@ -909,4 +911,41 @@ function CustomerTimeline({order,onClose}:{order:AdminOrder;onClose:()=>void}) {
   async function send(e:FormEvent){e.preventDefault();if(!message.trim()||busy)return;setBusy(true);setError("");try{await api("customer-reply",{id:order.id,messageId:replyTo,message,requestId:crypto.randomUUID()});setMessage("");setReplyTo("");setNotice("回复已提交 Gmail；请刷新时间线确认。");await load();}catch(e){setError(e instanceof Error?e.message:"发送结果未确认，请核查发件箱");}finally{setBusy(false);}}
   const entries=[...(data?.orders||[]).map(item=>({kind:"order" as const,time:item.createdAt,item})),...(data?.messages||[]).map(item=>({kind:"mail" as const,time:item.date,item}))].sort((a,b)=>a.time-b.time);
   return <dialog ref={ref} className="wb-dialog wb-mail-dialog" onCancel={e=>{if(busy)e.preventDefault();else onClose();}}><button type="button" className="wb-close" aria-label="关闭" disabled={busy} onClick={onClose}><X size={18}/></button><h2>客户邮件与订单</h2><p>{data?.email || "正在读取…"}</p><p>按同一邮箱展示订单与邮件；未标注订单的邮件需人工确认归属。</p>{data?.mailError&&<p role="alert" className="wb-error">{data.mailError}</p>}{error&&<p role="alert" className="wb-error">{error}</p>}{notice&&<p role="status">{notice}</p>}<div style={{maxHeight:"48vh",overflow:"auto"}}>{entries.map(entry=>entry.kind==="order"?<article key={`o-${entry.item.id}`} style={{padding:"12px",margin:"8px 0",background:"#eef3fa",borderRadius:8}}><strong>订单 {entry.item.code} · {entry.item.title}</strong><p>{date(entry.time)} · {labels[entry.item.status]||entry.item.status}</p></article>:<article key={`m-${entry.item.id}`} style={{padding:"12px",margin:"8px 0",border:"1px solid #e2e8f0",borderRadius:8}}><strong>{entry.item.direction==="received"?"收到":"已发送（不代表送达）"} · {date(entry.time)}</strong><p>{entry.item.subject} · {entry.item.matchedOrder?`疑似订单 ${entry.item.matchedOrder}`:"同邮箱，订单待确认"}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontFamily:"inherit"}}>{entry.item.text}</pre>{entry.item.canReply&&<button type="button" className="wb-action" onClick={()=>{setReplyTo(entry.item.id);setMessage("");}}>回复此邮件</button>}</article>)}</div>{data&&!entries.length&&<p>暂无关联订单或邮件。</p>}{replyTo&&<form onSubmit={send}><label>回复内容<textarea rows={5} maxLength={3000} required value={message} onChange={e=>setMessage(e.target.value)}/></label><button className="wb-primary" disabled={busy||!message.trim()}>{busy?"发送中…":"发送回复"}</button><button type="button" onClick={()=>setReplyTo("")}>取消</button></form>}</dialog>;
+}
+
+function GeminiInventoryImport({ onChange }: { onChange: () => void }) {
+  const [cards, setCards] = useState("");
+  const [redeemUrl, setRedeemUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await api("gemini-inventory", { cards, redeemUrl });
+      setCards("");
+      setMessage("已入库 " + result.added + " 份，跳过 " + result.skipped + " 份。");
+      onChange();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "卡密导入失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="wb-visitors">
+    <div className="wb-visitor-heading"><h2>Gemini Pro 3 个月卡密</h2></div>
+    <details className="wb-inventory-details">
+      <summary>导入卡密库存</summary>
+      <form className="wb-gemini-stock-form" onSubmit={submit}>
+        <label>兑换地址<input type="url" placeholder="https://" maxLength={500} value={redeemUrl} onChange={event => setRedeemUrl(event.target.value)} required /></label>
+        <label>兑换码<textarea rows={4} maxLength={20000} placeholder="每行一张未使用的兑换码，最多 50 张" value={cards} onChange={event => setCards(event.target.value)} required /></label>
+        <button type="submit" className="wb-primary" disabled={busy}>{busy ? "正在入库…" : "导入卡密"}</button>
+        {message && <p role="status">{message}</p>}
+      </form>
+    </details>
+  </section>;
 }

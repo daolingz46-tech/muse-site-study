@@ -157,3 +157,6 @@
 .wb-procurement-order{display:grid;justify-items:start;gap:3px;margin:5px 0 8px}
 .wb-procurement-order .wb-copy-value{margin-top:0;white-space:normal;word-break:normal}
 .wb-cost-details>span{min-width:0;overflow-wrap:anywhere}
+.wb-gemini-stock-form { display: grid; gap: 10px; margin-top: 12px; max-width: 480px; }
+.wb-gemini-stock-form label { display: grid; gap: 5px; }
+.wb-gemini-stock-form button { justify-self: start; }
