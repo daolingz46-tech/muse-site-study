@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, ShoppingBag, Ticket, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
 import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
@@ -19,12 +19,42 @@ import { VisitSourceQuestion } from "./VisitSourceQuestion";
 type Product = keyof typeof productPaths;
 const productTabs = [
   { id: "muse", label: "Muse AI", logo: "muse-logo.svg" },
-  { id: "muse-token", label: "Muse Token", logo: "muse-logo.svg" },
   { id: "gpt", label: "GPT", logo: "openai-mark.svg" },
   { id: "mail", label: "Mail.com", logo: "mail-com.svg" },
   { id: "gmail", label: "Gmail", logo: "gmail-mark.png" },
   { id: "gemini", label: "Gemini", logo: "gemini.svg" },
 ] as const;
+
+type TopTabId = typeof productTabs[number]["id"];
+const museSubTabs = [
+  { id: "muse", title: "Muse AI", badge: "成品账号", ariaLabel: "Muse AI 成品账号" },
+  { id: "muse-token", title: "Muse Token", badge: "额度充值", ariaLabel: "Muse Token" },
+] as const;
+
+function topTabForProduct(product: Product): TopTabId {
+  return product === "muse-token" ? "muse" : product;
+}
+
+function topTabIndexForProduct(product: Product): number {
+  const topId = topTabForProduct(product);
+  return Math.max(0, productTabs.findIndex(tab => tab.id === topId));
+}
+
+function categoryLogo(category: string): string {
+  if (category === "Muse" || category === "Muse Token" || category === "Muse AI") return "muse-logo.svg";
+  return productTabs.find(tab => tab.label === category)?.logo ?? "store-logo.png";
+}
+
+function updateCardSpotlight(event: ReactPointerEvent<HTMLElement>) {
+  const bounds = event.currentTarget.getBoundingClientRect();
+  event.currentTarget.style.setProperty("--mx", `${Math.round(event.clientX - bounds.left)}px`);
+  event.currentTarget.style.setProperty("--my", `${Math.round(event.clientY - bounds.top)}px`);
+}
+
+function resetCardSpotlight(event: ReactPointerEvent<HTMLElement>) {
+  event.currentTarget.style.removeProperty("--mx");
+  event.currentTarget.style.removeProperty("--my");
+}
 
 type ProductOfferCardProps = {
   title: string;
@@ -35,11 +65,15 @@ type ProductOfferCardProps = {
   status?: string;
   sales?: string;
   scarce?: boolean;
+  selected?: boolean;
   option?: { name: string; value: string; checked: boolean; onChange: () => void };
 };
 
-function ProductOfferCard({ title, logo, amountCents, priceLabel, details, status, sales, scarce, option }: ProductOfferCardProps) {
+function ProductOfferCard({ title, logo, amountCents, priceLabel, details, status, sales, scarce, selected, option }: ProductOfferCardProps) {
+  const isSelected = option ? option.checked : Boolean(selected);
+  const className = `muse-offer${isSelected ? " is-selected" : ""}${option ? " is-selectable" : " is-single"}`;
   const content = <>
+    <span className="muse-offer-spotlight" aria-hidden="true" />
     <span className="muse-offer-brand">
       <Image src={assetBase + "/sites/muse/" + logo} width={logo === "mail-com.svg" ? 64 : 36} height={36} alt="" />
       <span>{title}</span>
@@ -50,15 +84,19 @@ function ProductOfferCard({ title, logo, amountCents, priceLabel, details, statu
       {priceLabel && <span>{priceLabel}</span>}
     </span>
     <span className="muse-offer-details">{details.map(detail => <span key={detail}>{detail}</span>)}</span>
-    {(status || sales || option?.checked) && <span className="muse-offer-meta">
+    {(status || sales || isSelected || option) && <span className="muse-offer-meta">
       {status && <span role="status">{status}</span>}
       {sales && <span className="muse-offer-sales">{sales}</span>}
-      {option?.checked && <Check size={16} className="muse-offer-selected" aria-hidden="true" />}
+      <span className={isSelected ? "muse-offer-select-pill is-checked" : "muse-offer-select-pill"} aria-hidden="true">
+        {isSelected ? <><Check size={12} strokeWidth={3} /><span>已选</span></> : <span className="muse-offer-ring" />}
+      </span>
     </span>}
   </>;
 
-  if (!option) return <div className="muse-offer">{content}</div>;
-  return <label className={option.checked ? "muse-offer is-selected" : "muse-offer"}>
+  if (!option) {
+    return <div className={className} onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}>{content}</div>;
+  }
+  return <label className={className} onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}>
     <input type="radio" {...option} aria-label={title} />
     {content}
   </label>;
@@ -88,7 +126,7 @@ const gptPlans = [
   { id: "philippinesTopup", label: "GPT Plus 代充", amountCents: 12800, type: "代充", details: ["账号须为 Free 状态", "订阅质保按货源规则处理"] },
 ] as const;
 
-let focusTabAfterNavigation: Product | null = null;
+let focusTabAfterNavigation: string | null = null;
 
 export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: Product }) {
   const pathname = usePathname();
@@ -96,18 +134,6 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
   const entry = (Object.keys(productPaths) as Product[]).find(id => productPaths[id] === path);
   const current = entry ?? (path === "/" ? "muse" : initialProduct);
   const pagePath = path === "/" ? "/" : productPaths[current];
-  const previousProduct = useRef(current);
-  useLayoutEffect(() => {
-    const previous = previousProduct.current;
-    previousProduct.current = current;
-    if (previous === current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const ids = Object.keys(productPaths);
-    const distance = (ids.indexOf(previous) - ids.indexOf(current)) * 100;
-    document.querySelector(".muse-switch-indicator")?.animate(
-      [{ translate: `${distance}% 0` }, { translate: "0% 0" }],
-      { duration: 220, easing: "cubic-bezier(.22,1,.36,1)" }
-    );
-  }, [current]);
   useEffect(() => {
     const { title, description } = publicPages[pagePath];
     document.title = title;
@@ -117,16 +143,42 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
       document.querySelector(`meta[property="og:${key}"]`)?.setAttribute("content", value);
     }
   }, [pagePath]);
-  return <ProductView key={pagePath} initialProduct={current} />;
+  return <ProductView routeProduct={current} />;
 }
 
-function ProductView({ initialProduct }: { initialProduct: Product }) {
-  const [product, setProduct] = useState<Product>(initialProduct);
+function ProductView({ routeProduct }: { routeProduct: Product }) {
+  const [orderOverride, setOrderOverride] = useState<Product | null>(null);
+  const product = orderOverride ?? routeProduct;
+  const [prevProduct, setPrevProduct] = useState<Product>(product);
+  const [navMotion, setNavMotion] = useState<{ seq: number; dir: "next" | "prev"; scope: "top" | "sub" }>({ seq: 0, dir: "next", scope: "top" });
   const [dialog, setDialog] = useState<Dialog>(null);
   const [step, setStep] = useState<Step>("details");
   const [email, setEmail] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [quantity, setQuantity] = useState(1);
+  const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const onPopState = () => {
+      if (/(?:order|token)=/.test(window.location.hash)) return;
+      setOrderOverride(null);
+      setStep("details");
+      setActiveOrder(null);
+      setError("");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+  if (prevProduct !== product) {
+    const prevTop = topTabIndexForProduct(prevProduct);
+    const nextTop = topTabIndexForProduct(product);
+    const scope = prevTop === nextTop ? "sub" : "top";
+    const dir = scope === "top"
+      ? (nextTop >= prevTop ? "next" : "prev")
+      : (product === "muse-token" ? "next" : "prev");
+    setPrevProduct(product);
+    setNavMotion(currentMotion => ({ seq: currentMotion.seq + 1, dir, scope }));
+  }
   const isGemini = product === "gemini";
   const [geminiOffer, setGeminiOffer] = useState<GeminiCatalogOffer | null>(null);
   const [geminiOfferError, setGeminiOfferError] = useState(false);
@@ -218,14 +270,12 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const feeCents = 0;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("alipay");
   const [accepted, setAccepted] = useState(false);
-  const [error, setError] = useState("");
   const [orderNumber, setOrderNumber] = useState("");
   const [orderSummary, setOrderSummary] = useState<OrderSummary | null>(null);
   const [savedOrders, setSavedOrders] = useState<SavedOrder[]>([]);
   const [orderError, setOrderError] = useState("");
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
-  const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
   const [notification, setNotification] = useState("");
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [queryingOrder, setQueryingOrder] = useState(false);
@@ -283,7 +333,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
       const params = new URLSearchParams(window.location.hash.slice(1));
       const saved = readSavedOrders();
       if (saved.length) params.set("receipts", JSON.stringify(saved));
-      window.location.replace(canonicalStore + productPaths[initialProduct].slice(1) + window.location.search + (params.size ? `#${params}` : ""));
+      window.location.replace(canonicalStore + productPaths[routeProduct].slice(1) + window.location.search + (params.size ? `#${params}` : ""));
       return;
     }
     const params = new URLSearchParams(window.location.hash.slice(1));
@@ -293,7 +343,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
       params.delete("receipts");
       window.history.replaceState(null, "", window.location.pathname + window.location.search + (params.size ? `#${params}` : ""));
     }
-  }, [initialProduct]);
+  }, [routeProduct]);
 
   useEffect(() => { trackProduct(product); }, [product]);
 
@@ -310,19 +360,18 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
 
   function selectProduct(next: Product) {
     const path = assetBase + productPaths[next];
+    setOrderOverride(null);
+    setStep("details");
+    setActiveOrder(null);
+    setError("");
     if (window.location.pathname !== path) window.history.pushState(null, "", path + window.location.search);
-    else {
-      setProduct(next);
-      setStep("details");
-      setActiveOrder(null);
-    }
   }
   useEffect(() => {
-    if (focusTabAfterNavigation === initialProduct) {
-      document.getElementById(`tab-${initialProduct}`)?.focus({ preventScroll: true });
+    if (focusTabAfterNavigation) {
+      document.getElementById(focusTabAfterNavigation)?.focus({ preventScroll: true });
+      focusTabAfterNavigation = null;
     }
-    focusTabAfterNavigation = null;
-  }, [initialProduct]);
+  }, [product]);
 
   function submitDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -366,6 +415,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
+        setOrderOverride(product);
         setActiveOrder(order);
         setSavedOrders(saveOrder(order));
         setStep("payment");
@@ -377,9 +427,11 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   }
 
   const openOrder = useCallback((order: StoreOrder) => {
+    const targetProduct: Product = order.planId === geminiPro.id ? "gemini" : order.product;
     setSavedOrders(saveOrder(order));
     setActiveOrder(order);
-    setProduct(order.planId === geminiPro.id ? "gemini" : order.product);
+    setPrevProduct(targetProduct);
+    setOrderOverride(targetProduct);
     setPaymentMethod(order.method);
     setQuantity(order.quantity ?? 1);
     if (order.product === "muse-token") {
@@ -433,6 +485,12 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
     }
   }
 
+  const activeTopTab = topTabForProduct(product);
+  const activeTopIndex = Math.max(0, productTabs.findIndex(tab => tab.id === activeTopTab));
+  const isMuseGroup = activeTopTab === "muse";
+  const stageCaptionLabel = product === "gmail" ? "Gmail" : product === "mail" ? "Mail.com" : product === "gpt" ? "GPT" : isToken ? "Muse Token" : "Muse AI";
+  const logoAlt = product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志";
+
   return (
     <div className="muse-storefront">
       <header className="muse-header">
@@ -441,33 +499,35 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
           <span>{storeName}</span>
         </Link>
         <div className="muse-switch" role="tablist" aria-label="商品">
-          <span className="muse-switch-indicator" style={{ transform: "translateX(" + productTabs.findIndex(tab => tab.id === product) * 100 + "%)" }} />
-          {productTabs.map(({ id, label, logo }) => (
-            <a key={id} id={`tab-${id}`} href={assetBase + productPaths[id]} role="tab"
-              aria-selected={product === id} aria-label={label} aria-controls="muse-product-panel"
-              tabIndex={product === id ? 0 : -1}
-              onKeyDown={event => {
-                if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+          <span className="muse-switch-indicator" style={{ transform: `translateX(${activeTopIndex * 100}%)` }} />
+          {productTabs.map(({ id, label, logo }) => {
+            const selectedTop = activeTopTab === id;
+            return (
+              <a key={id} id={`tab-${id}`} href={assetBase + productPaths[id]} role="tab"
+                aria-selected={selectedTop} aria-label={label} aria-controls="muse-product-panel"
+                tabIndex={selectedTop ? 0 : -1}
+                onKeyDown={event => {
+                  if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+                    event.preventDefault();
+                    const last = productTabs.length - 1;
+                    const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? last :
+                      (activeTopIndex + (event.key === "ArrowRight" ? 1 : last)) % productTabs.length;
+                    const next = productTabs[nextIndex].id;
+                    if (next === activeTopTab && product === next) return;
+                    focusTabAfterNavigation = `tab-${next}`;
+                    selectProduct(next);
+                  }
+                }}
+                onClick={event => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();
-                  const index = productTabs.findIndex(tab => tab.id === product);
-                  const last = productTabs.length - 1;
-                  const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? last :
-                    (index + (event.key === "ArrowRight" ? 1 : last)) % productTabs.length;
-                  const next = productTabs[nextIndex].id;
-                  if (next === product) return;
-                  focusTabAfterNavigation = next;
-                  selectProduct(next);
-                }
-              }}
-              onClick={event => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                if (id !== product || step !== "details") selectProduct(id);
-              }}>
-              <Image src={assetBase + "/sites/muse/" + logo} width={20} height={20} alt="" draggable={false} />
-              {label}
-            </a>
-          ))}
+                  if (id !== product || step !== "details") selectProduct(id);
+                }}>
+                <Image src={assetBase + "/sites/muse/" + logo} width={20} height={20} alt="" draggable={false} />
+                <span>{label}</span>
+              </a>
+            );
+          })}
         </div>
         <button className="muse-orders-link" type="button" onClick={() => { setOrderError(""); setDialog("orders"); }}>
           <ShoppingBag size={16} /> <span>我的订单</span>
@@ -475,25 +535,61 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
       </header>
       <VisitSourceQuestion />
 
-      <main className="muse-product-layout" id="muse-product-panel" role="tabpanel" aria-labelledby={`tab-${product}`}>
-        <section className={`muse-product-stage is-${product}`} aria-label={productTabs.find(tab => tab.id === product)?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
+      <main className="muse-product-layout" id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
+        <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
-          <div className="muse-logo-composition">
-            {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><Image key={product} src={assetBase + (product === "gmail" ? "/sites/muse/gmail-mark.png" : product === "mail" ? "/sites/muse/mail-com.svg" : product === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg")} width={product === "mail" ? 300 : product === "gpt" ? 151 : product === "gmail" ? 96 : 100} height={product === "mail" ? 80 : product === "gpt" ? 150 : product === "gmail" ? 96 : 100} sizes="(max-width: 650px) 158px, 354px" alt={product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志"} loading="eager" draggable={false} /></span>}
+          <div key={`logo-${activeTopTab}`} className={`muse-logo-composition is-dir-${navMotion.dir}`}>
+            {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><Image src={assetBase + (product === "gmail" ? "/sites/muse/gmail-mark.png" : product === "mail" ? "/sites/muse/mail-com.svg" : product === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg")} width={product === "mail" ? 300 : product === "gpt" ? 151 : product === "gmail" ? 96 : 100} height={product === "mail" ? 80 : product === "gpt" ? 150 : product === "gmail" ? 96 : 100} sizes="(max-width: 650px) 158px, 354px" alt={logoAlt} loading="eager" draggable={false} /></span>}
           </div>
-          <div className="muse-stage-caption" key={product} hidden={isGemini}>
-            <strong>{product === "gmail" ? "Gmail" : product === "mail" ? "Mail.com" : product === "gpt" ? "GPT" : product === "muse" ? "Muse AI" : "Muse Token"}</strong>
+          <div className={`muse-stage-caption is-dir-${navMotion.dir}`} key={`caption-${product}`} hidden={isGemini}>
+            <strong>{stageCaptionLabel}</strong>
           </div>
-          <div className="muse-pagination" aria-hidden="true" hidden={isGemini}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
+          <div className="muse-pagination" aria-hidden="true" hidden={isGemini || !isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
         </section>
 
         <section className="muse-checkout-card" aria-label="下单信息">
-          {step === "details" ? <>
+          {step === "details" ? <div key={activeTopTab} className={`muse-panel-motion is-dir-${navMotion.dir}`}>
+            {isMuseGroup && <div className="muse-subtabs" role="tablist" aria-label="Muse AI 栏目">
+              <span className="muse-subtabs-indicator" style={{ transform: `translateX(${isToken ? 100 : 0}%)` }} />
+              {museSubTabs.map((sub, subIndex) => {
+                const subSelected = product === sub.id;
+                return (
+                  <a
+                    key={sub.id}
+                    id={`subtab-${sub.id}`}
+                    href={assetBase + productPaths[sub.id]}
+                    role="tab"
+                    aria-selected={subSelected}
+                    aria-label={sub.ariaLabel}
+                    aria-controls="muse-checkout-form"
+                    tabIndex={subSelected ? 0 : -1}
+                    onKeyDown={event => {
+                      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+                        event.preventDefault();
+                        const nextSub = event.key === "Home" ? museSubTabs[0] : event.key === "End" ? museSubTabs[1] : museSubTabs[(subIndex + 1) % museSubTabs.length];
+                        if (nextSub.id === product) return;
+                        focusTabAfterNavigation = `subtab-${nextSub.id}`;
+                        selectProduct(nextSub.id);
+                      }
+                    }}
+                    onClick={event => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                      event.preventDefault();
+                      if (sub.id !== product || step !== "details") selectProduct(sub.id);
+                    }}
+                  >
+                    <span className="muse-subtab-title">{sub.title}</span>
+                    <span className="muse-subtab-tag" aria-hidden="true">{sub.badge}</span>
+                  </a>
+                );
+              })}
+            </div>}
+            <div key={isMuseGroup ? product : "single"} className={`muse-subpanel-motion ${isMuseGroup && navMotion.scope === "sub" ? `is-dir-${navMotion.dir}` : ""}`}>
             <header className="muse-checkout-heading">
               <h1 id="muse-checkout-title">{isGemini ? "Gemini Pro 3 个月" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
               <p className="muse-subtitle">{isGemini ? "兑换码（CDK） · 无需绑定付款卡" : product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 + 10亿 Token"}</p>
             </header>
-            <form className="muse-checkout-viewport" aria-labelledby="muse-checkout-title" tabIndex={0} onSubmit={submitDetails} noValidate>
+            <form id="muse-checkout-form" className="muse-checkout-viewport" aria-labelledby="muse-checkout-title" tabIndex={0} onSubmit={submitDetails} noValidate>
               {isGemini ? <>
                 <ProductOfferCard
                   title="Gemini Pro"
@@ -510,6 +606,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                   ]}
                   status={geminiStatus}
                   scarce
+                  selected
                 />
                 <details className="muse-product-summary">
                   <summary>查看兑换、账号条件与售后</summary>
@@ -529,6 +626,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                   details={product === "gmail" ? ["请用手机 Gmail App 登录并检查收件", "桌面端登录以实际账号为准"] : ["交付邮箱和密码"]}
                   status={stock[product === "gmail" ? "gmailAccount" : "mailCom"] === false ? "核款后由店主安排发货" : "核款后邮件交付"}
                   sales={product === "gmail" ? salesLabel("gpt:gmailAccount", "gmail") : salesLabel("gpt:mailCom", "mail")}
+                  selected
                 />
                 <div className="muse-email-field">
                   <label htmlFor="muse-email">收件邮箱</label>
@@ -562,7 +660,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                       return <ProductOfferCard
                         key={id}
                         title={item.title}
-                        logo={productTabs.find(tab => tab.label === category)?.logo ?? "store-logo.png"}
+                        logo={categoryLogo(category)}
                         amountCents={item.priceCents}
                         details={[item.description]}
                         sales={salesLabel("gpt:" + id, "current")}
@@ -603,6 +701,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                 amountCents={amountCents}
                 details={["含 10 亿 Token · 7 天封号质保", "请在 8 小时内首次登录验证"]}
                 status={stock.museAccount === false ? "核款后由店主安排发货" : "核款后邮件交付"}
+                selected
               />
               <div className="muse-email-field">
                 <label htmlFor="muse-email">收件邮箱</label>
@@ -615,22 +714,71 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
               </div></>}
               <div className="muse-payment-row">
                 <label htmlFor="muse-quantity">购买数量</label>
-                <div className="muse-payment-select">
-                  <select id="muse-quantity" value={quantity} onChange={event => setQuantity(Number(event.target.value))}>
-                    {Array.from({ length: maxOrderQuantity }, (_, index) => index + 1).map(count => <option key={count} value={count}>{count} 份</option>)}
-                  </select>
-                  <ChevronDown size={15} aria-hidden="true"/>
+                <div className="muse-qty-stepper">
+                  <button
+                    type="button"
+                    className="muse-qty-btn"
+                    aria-label="减少数量"
+                    disabled={quantity <= 1}
+                    onClick={() => setQuantity(current => Math.max(1, current - 1))}
+                  >
+                    <Minus size={14} strokeWidth={2.4} />
+                  </button>
+                  <div className="muse-payment-select is-qty">
+                    <select id="muse-quantity" value={quantity} onChange={event => setQuantity(Number(event.target.value))}>
+                      {Array.from({ length: maxOrderQuantity }, (_, index) => index + 1).map(count => <option key={count} value={count}>{count} 份</option>)}
+                    </select>
+                    <ChevronDown size={14} aria-hidden="true"/>
+                  </div>
+                  <button
+                    type="button"
+                    className="muse-qty-btn"
+                    aria-label="增加数量"
+                    disabled={quantity >= maxOrderQuantity}
+                    onClick={() => setQuantity(current => Math.min(maxOrderQuantity, current + 1))}
+                  >
+                    <Plus size={14} strokeWidth={2.4} />
+                  </button>
                 </div>
               </div>
               <div className="muse-payment-row">
-                <label htmlFor="muse-payment-method">支付方式</label>
-                <div className="muse-payment-select">
-                  {paymentMethod === "alipay" ? <span className="muse-alipay" aria-hidden="true">支</span> : <span className="muse-wechat" aria-hidden="true"><MessageCircle size={14}/></span>}
-                  <select id="muse-payment-method" value={paymentMethod} onChange={event => setPaymentMethod(event.target.value as PaymentMethod)}>
+                <label id="muse-payment-label" htmlFor="muse-payment-method">支付方式</label>
+                <div className="muse-payment-method-wrap">
+                  <select
+                    id="muse-payment-method"
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    className="muse-payment-native"
+                    value={paymentMethod}
+                    onChange={event => setPaymentMethod(event.target.value as PaymentMethod)}
+                  >
                     <option value="alipay">支付宝</option>
                     <option value="wechat">微信支付</option>
                   </select>
-                  <ChevronDown size={15} aria-hidden="true"/>
+                  <div className="muse-method-pills" role="radiogroup" aria-labelledby="muse-payment-label">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={paymentMethod === "alipay"}
+                      className={`muse-method-pill is-alipay${paymentMethod === "alipay" ? " is-active" : ""}`}
+                      onClick={() => setPaymentMethod("alipay")}
+                    >
+                      <span className="muse-alipay" aria-hidden="true">支</span>
+                      <span>支付宝</span>
+                      {paymentMethod === "alipay" && <Check size={13} strokeWidth={2.8} className="muse-method-check" aria-hidden="true" />}
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={paymentMethod === "wechat"}
+                      className={`muse-method-pill is-wechat${paymentMethod === "wechat" ? " is-active" : ""}`}
+                      onClick={() => setPaymentMethod("wechat")}
+                    >
+                      <span className="muse-wechat" aria-hidden="true"><MessageCircle size={13}/></span>
+                      <span>微信支付</span>
+                      {paymentMethod === "wechat" && <Check size={13} strokeWidth={2.8} className="muse-method-check" aria-hidden="true" />}
+                    </button>
+                  </div>
                 </div>
               </div>
               <div className="muse-agreement">
@@ -645,7 +793,8 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-          </> : step === "notice" ? <PurchaseNotice title={isGemini ? geminiPro.title + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => setStep("details")} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+            </div>
+          </div> : step === "notice" ? <PurchaseNotice title={isGemini ? geminiPro.title + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => selectProduct(product)} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
         </section>
       </main>
 
