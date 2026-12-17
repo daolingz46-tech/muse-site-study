@@ -1,7 +1,7 @@
 import { secureResponse } from "./security-headers";
 import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
-import { geminiInventory, geminiOfferQuery, getGeminiOffer } from "./gemini-offer";
+import { geminiInventory, geminiOfferQuery, getGeminiOffer, getGeminiSupplierStock } from "./gemini-offer";
 import { geminiPro, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { deliveryEmail } from "./delivery-email";
@@ -1631,8 +1631,12 @@ const worker = {
         return withCors(json({ ok: true, service: "muse-store", checkedAt: Date.now() }));
       }
       if (path === "/api/catalog/gemini" && request.method === "GET") {
-        const offer = await getGeminiOffer(env.DB, Date.now());
-        return withCors(json({ ...offer, available: hasEmailConfig(env) ? offer.available : 0 }));
+        const now = Date.now();
+        const [offer, supplierStock] = await Promise.all([
+          getGeminiOffer(env.DB, now),
+          getGeminiSupplierStock(env.LEADXUS_RESELLER_API_KEY, now),
+        ]);
+        return withCors(json({ ...offer, available: hasEmailConfig(env) ? offer.available : 0, supplierStock }));
       }
       if (path === "/api/catalog/sales" && request.method === "GET") {
         const rows=await env.DB.prepare("SELECT product,supplierPlan,title,SUM(quantity) AS n FROM orders WHERE paidAt>=? AND status IN ('processing','complete') GROUP BY product,supplierPlan,title").bind(1793898022000).all<{product:string;supplierPlan:string|null;title:string;n:number}>();

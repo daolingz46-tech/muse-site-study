@@ -20,6 +20,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   const leadxusOrders = new Map();
   const fixtureKey = "rsk_live_" + "local-test-only";
   let leadxusTimeout = false, leadxusStatus = "completed", leadxusAvailable = true;
+  let geminiStockReads = 0;
   let supplierTimeout = false;
   let supplierNoInstructions = false;
   let deliveryFailure = false;
@@ -35,6 +36,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(request.headers.get("authorization"), "Bearer " + fixtureKey);
       const id = url.pathname.split("/").at(-1);
       const priceByProduct = new Map([[leadxusProducts.museWarranty.id,"600000"], [leadxusProducts.vietnamPlus30.id,"7420000"], [leadxusProducts.gmailAccount.id,"750000"]]);
+      if (id === "d800571c-94b6-4aa1-9a02-900f8e46b7f1") {
+        assert.equal(request.method, "GET");
+        geminiStockReads++;
+        return Response.json({success:true,data:{id,type:"instant",available:true,variants:[{id:"one",available:true,price:{micros:"2210000"}}],parameters:[]}});
+      }
       if (url.pathname.includes("/products/")) {
         const micros = priceByProduct.get(id);
         assert.ok(micros);
@@ -1391,7 +1397,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     };
     const buy = (overrides = {}) => call("/api/orders", { ...payload, requestId: randomUUID(), ...overrides });
     const offer = async () => (await call("/api/catalog/gemini")).data;
-    assert.deepEqual(await offer(), { unitPriceCents: 4900, available: 0, sold: 0, earlyBird: true, earlyBirdHeld: false });
+    assert.deepEqual(await offer(), { unitPriceCents: 4900, available: 0, sold: 0, earlyBird: true, earlyBirdHeld: false, supplierStock: "in_stock" });
     assert.equal((await buy()).status, 409);
 
     const stock = { cards: "TEST-GEMINI-A\nTEST-GEMINI-B\nTEST-GEMINI-C", redeemUrl: "https://example.com/redeem-gemini" };
@@ -1399,6 +1405,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.deepEqual((await call("/api/admin/gemini-inventory", stock, session)).data, { added: 3, skipped: 0 });
     assert.deepEqual((await call("/api/admin/gemini-inventory", stock, session)).data, { added: 0, skipped: 3 });
     assert.equal((await offer()).available, 3);
+    assert.equal(geminiStockReads, 1);
 
     // Seed 99 confirmed units in the local database without sending notices.
     const historical = await buy();

@@ -11,7 +11,7 @@ import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type O
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
 import "./muse.css";
-import { geminiPro, gptPlusPriceCents, maxOrderQuantity, type GeminiOffer } from "@/lib/products";
+import { geminiPro, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
 import {trackProduct} from "./traffic-client";
 import { VisitSourceQuestion } from "./VisitSourceQuestion";
@@ -90,7 +90,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const [inviteCode, setInviteCode] = useState("");
   const [quantity, setQuantity] = useState(1);
   const isGemini = product === "gemini";
-  const [geminiOffer, setGeminiOffer] = useState<GeminiOffer | null>(null);
+  const [geminiOffer, setGeminiOffer] = useState<GeminiCatalogOffer | null>(null);
   const [geminiOfferError, setGeminiOfferError] = useState(false);
   const [geminiQuote, setGeminiQuote] = useState<number>(geminiPro.earlyPriceCents);
   useEffect(() => {
@@ -100,7 +100,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
       try {
         const response = await fetch(storeApiUrl("/api/catalog/gemini"), { cache: "no-store", signal: signal.signal });
         if (!response.ok) throw new Error("Offer unavailable");
-        const offer: GeminiOffer = await response.json();
+        const offer: GeminiCatalogOffer = await response.json();
         if (!signal.signal.aborted) { setGeminiOffer(offer); setGeminiOfferError(false); }
       } catch {
         if (!signal.signal.aborted) setGeminiOfferError(true);
@@ -112,8 +112,13 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
     return () => { signal.abort(); window.clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, [isGemini]);
   const geminiAvailable = geminiOfferError ? 0 : geminiOffer?.available ?? 0;
-  const geminiStatus = geminiOfferError ? "暂时无法核对库存" : !geminiOffer ? "正在核对库存" :
-    geminiOffer.earlyBirdHeld ? "早鸟名额正在核款" : geminiAvailable === 0 ? "待补货" : "有货";
+  const geminiSupplierInStock = !geminiOfferError && geminiOffer?.supplierStock === "in_stock";
+  const geminiStatus = geminiSupplierInStock ? "余量充足" :
+    geminiOfferError ? "暂时无法核对库存" :
+    !geminiOffer ? "正在核对库存" :
+    geminiAvailable > 0 ? "有货" :
+    geminiOffer.earlyBirdHeld ? "早鸟名额正在核款" :
+    geminiOffer.supplierStock === "unknown" ? "暂时无法核对库存" : "待补货";
   const [tokenPlanId, setTokenPlanId] = useState<string>(tokenPlans[0].id);
   const [salesCounts,setSalesCounts]=useState<Record<string,number>>({});
   useEffect(()=>{let active=true;const refresh=()=>void fetch(storeApiUrl("/api/catalog/sales"),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(data=>{if(active && data?.counts && typeof data.counts === "object")setSalesCounts(data.counts);}).catch(()=>{});refresh();const timer=window.setInterval(refresh,30000);return()=>{active=false;window.clearInterval(timer);};},[]);
@@ -475,7 +480,12 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                     <span>{geminiOffer?.earlyBird === false ? "正式价" : "早鸟价"}</span>
                   </div>
                   <p>{geminiOffer?.earlyBird === false ? "前 100 份早鸟已售完" : "前 100 份 ¥49，售满后 ¥120"}</p>
-                  <span className="gemini-stock" role="status">{geminiStatus}</span>
+                  <span className="gemini-stock" role="status">
+                    {geminiStatus}
+                    {geminiSupplierInStock && geminiAvailable === 0 && (
+                      <span> · {geminiOffer?.earlyBirdHeld ? "早鸟名额正在核款" : "暂未开放下单"}</span>
+                    )}
+                  </span>
                 </div>
                 {geminiAvailable > 0 && <div className="muse-email-field">
                   <label htmlFor="muse-email">收件邮箱</label>

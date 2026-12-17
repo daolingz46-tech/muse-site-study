@@ -1,7 +1,24 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { geminiPro, maxOrderQuantity, type GeminiOffer } from "../src/lib/products";
+import { geminiPro, maxOrderQuantity, type GeminiOffer, type GeminiSupplierStock } from "../src/lib/products";
+import { LeadxusError, leadxusConfigured, leadxusQuote } from "./leadxus";
 
 export const geminiInventory = "gemini:pro-3m";
+const geminiSupplierId = "d800571c-94b6-4aa1-9a02-900f8e46b7f1";
+const supplierStockTtlMs = 30_000;
+let supplierStock: { expiresAt: number; result: Promise<GeminiSupplierStock> } | undefined;
+
+export async function getGeminiSupplierStock(key: string | undefined, now: number): Promise<GeminiSupplierStock> {
+  if (!leadxusConfigured(key)) return "unknown";
+  if (!supplierStock || supplierStock.expiresAt <= now) {
+    const result = leadxusQuote(key, geminiSupplierId).then(
+      (): GeminiSupplierStock => "in_stock",
+      (error: unknown): GeminiSupplierStock =>
+        error instanceof LeadxusError && error.code === "PRODUCT_UNAVAILABLE" ? "out_of_stock" : "unknown",
+    );
+    supplierStock = { expiresAt: now + supplierStockTtlMs, result };
+  }
+  return supplierStock.result;
+}
 
 // Active orders hold stock and early-bird places until they expire or are cancelled.
 // Late payment reports remain visible, but only reserve stock when confirmed.

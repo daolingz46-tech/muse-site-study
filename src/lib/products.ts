@@ -16,6 +16,9 @@ export type GeminiOffer = {
   earlyBirdHeld: boolean;
 };
 
+export type GeminiSupplierStock = "in_stock" | "out_of_stock" | "unknown";
+export type GeminiCatalogOffer = GeminiOffer & { supplierStock: GeminiSupplierStock };
+
 export const tokenPlans = [
   { id: "300", label: "300亿 Token", amountCents: 3990 },
   { id: "10", label: "10亿 Token", amountCents: 150 },
