@@ -22,9 +22,47 @@ const productTabs = [
   { id: "muse-token", label: "Muse Token", logo: "muse-logo.svg" },
   { id: "gpt", label: "GPT", logo: "openai-mark.svg" },
   { id: "mail", label: "Mail.com", logo: "mail-com.svg" },
-  { id: "gmail", label: "Gmail", logo: "google-g.png" },
+  { id: "gmail", label: "Gmail", logo: "gmail-mark.png" },
   { id: "gemini", label: "Gemini", logo: "gemini.svg" },
 ] as const;
+
+type ProductOfferCardProps = {
+  title: string;
+  logo: string;
+  amountCents: number;
+  priceLabel?: string;
+  details: readonly string[];
+  status?: string;
+  sales?: string;
+  scarce?: boolean;
+  option?: { name: string; value: string; checked: boolean; onChange: () => void };
+};
+
+function ProductOfferCard({ title, logo, amountCents, priceLabel, details, status, sales, scarce, option }: ProductOfferCardProps) {
+  const content = <>
+    <span className="muse-offer-brand">
+      <Image src={assetBase + "/sites/muse/" + logo} width={logo === "mail-com.svg" ? 64 : 36} height={36} alt="" />
+      <span>{title}</span>
+      <span className={scarce ? "muse-offer-badge is-scarce" : "muse-offer-badge"}>{scarce ? "市场稀缺" : "余量充足"}</span>
+    </span>
+    <span className="muse-offer-price">
+      <strong>¥{formatMoney(amountCents).replace(/\.00$/, "")}</strong>
+      {priceLabel && <span>{priceLabel}</span>}
+    </span>
+    <span className="muse-offer-details">{details.map(detail => <span key={detail}>{detail}</span>)}</span>
+    {(status || sales || option?.checked) && <span className="muse-offer-meta">
+      {status && <span role="status">{status}</span>}
+      {sales && <span className="muse-offer-sales">{sales}</span>}
+      {option?.checked && <Check size={16} className="muse-offer-selected" aria-hidden="true" />}
+    </span>}
+  </>;
+
+  if (!option) return <div className="muse-offer">{content}</div>;
+  return <label className={option.checked ? "muse-offer is-selected" : "muse-offer"}>
+    <input type="radio" {...option} aria-label={title} />
+    {content}
+  </label>;
+}
 
 function GeminiFloatingLogo() {
   return <div className="gemini-floating-logo" role="img" aria-label="Gemini × Antigravity">
@@ -46,8 +84,8 @@ const terms = [
 const assetBase = process.env.NEXT_PUBLIC_BASE_PATH || "";
 const canonicalStore = "https://musetoken.store/";
 const gptPlans = [
-  { id: "vietnamPlus30", label: "GPT Plus 独享成品号 · 35 天质保", amountCents: gptPlusPriceCents, type: "成品", details: ["个人独享 · 已开通 1 个月 Plus", "无需绑定付款卡", "封号或订阅掉落请联系店主"] },
-  { id: "philippinesTopup", label: "GPT Plus 代充", amountCents: 12800, type: "代充", details: ["正规代充", "订阅质保按货源规则处理", "账号须为 Free 状态"] },
+  { id: "vietnamPlus30", label: "GPT Plus 独享成品号 · 35 天质保", amountCents: gptPlusPriceCents, type: "成品", details: ["个人独享 · 已开通 1 个月 Plus", "无需绑卡"] },
+  { id: "philippinesTopup", label: "GPT Plus 代充", amountCents: 12800, type: "代充", details: ["账号须为 Free 状态", "订阅质保按货源规则处理"] },
 ] as const;
 
 let focusTabAfterNavigation: Product | null = null;
@@ -134,14 +172,13 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const proProducts = customProducts.filter(item => item.category === "GPT" && item.title === "GPT Pro 100 美元档 · 30 天直充");
   const otherProducts = customProducts.filter(item => !proProducts.includes(item));
   const displayedGptPlans = [
-    ...gptPlans.map(plan => ({ ...plan, tier: "PLUS" })),
+    ...gptPlans,
     ...proProducts.map(item => ({
       id: `custom:${item.id}`,
       label: item.title,
       amountCents: item.priceCents,
-      tier: "PRO",
       type: "直充",
-      details: ["充值到自己的账号", "核款后手动发卡 · 自助充值", "订阅质保 30 天，不保封号"],
+      details: ["自有账号直充 · 核款后发卡", "订阅质保 30 天，不保封号"],
     })),
   ];
   const customProduct = customProducts.find(item => `custom:${item.id}` === gptPlanId);
@@ -233,7 +270,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
     referralCheck.current = verify();
   }, []);
   useEffect(() => {
-    if (product === "muse-token") return;
+    if (product === "muse-token" || product === "gemini") return;
     let active = true;
     const refresh = () => void fetch(storeApiUrl("/api/availability"), { cache: "no-store" }).then(r => r.ok ? r.json() : Promise.reject()).then(data => { if (active) setStock(data.stock || {}); }).catch(() => { if (active) setStock({}); });
     refresh(); const timer = window.setInterval(refresh, 60000);
@@ -445,7 +482,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
         <section className={`muse-product-stage is-${product}`} aria-label={productTabs.find(tab => tab.id === product)?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
           <div className="muse-logo-composition">
-            {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><Image key={product} src={assetBase + (product === "gmail" ? "/sites/muse/google-g.png" : product === "mail" ? "/sites/muse/mail-com.svg" : product === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg")} width={product === "mail" ? 300 : product === "gpt" ? 151 : product === "gmail" ? 512 : 100} height={product === "mail" ? 80 : product === "gpt" ? 150 : product === "gmail" ? 512 : 100} sizes="(max-width: 650px) 158px, 354px" alt={product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志"} loading="eager" draggable={false} /></span>}
+            {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><Image key={product} src={assetBase + (product === "gmail" ? "/sites/muse/gmail-mark.png" : product === "mail" ? "/sites/muse/mail-com.svg" : product === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg")} width={product === "mail" ? 300 : product === "gpt" ? 151 : product === "gmail" ? 96 : 100} height={product === "mail" ? 80 : product === "gpt" ? 150 : product === "gmail" ? 96 : 100} sizes="(max-width: 650px) 158px, 354px" alt={product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志"} loading="eager" draggable={false} /></span>}
           </div>
           <div className="muse-stage-caption" key={product} hidden={isGemini}>
             <strong>{product === "gmail" ? "Gmail" : product === "mail" ? "Mail.com" : product === "gpt" ? "GPT" : product === "muse" ? "Muse AI" : "Muse Token"}</strong>
@@ -461,68 +498,92 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
             </header>
             <form className="muse-checkout-viewport" aria-labelledby="muse-checkout-title" tabIndex={0} onSubmit={submitDetails} noValidate>
               {isGemini ? <>
-                <div className="gemini-offer">
-                  <div className="gemini-offer-brand">
-                    <Image src={assetBase + "/sites/muse/gemini.svg"} width={36} height={36} alt="Gemini" />
-                    <span>Gemini Pro</span>
-                    <span className="gemini-scarce">市场稀缺</span>
-                  </div>
-                  <div className="gemini-offer-price">
-                    <strong>¥{amountCents / 100}</strong>
-                    <span>{geminiEarlyPrice ? "早鸟价" : "正式价"}</span>
-                  </div>
-                  <p>{geminiOffer?.earlyBirdHeld ? "早鸟名额正在核款，可按正式价下单" :
+                <ProductOfferCard
+                  title="Gemini Pro"
+                  logo="gemini.svg"
+                  amountCents={amountCents}
+                  priceLabel={geminiEarlyPrice ? "早鸟价" : "正式价"}
+                  details={[geminiOffer?.earlyBirdHeld ? "早鸟名额正在核款，可按正式价下单" :
                     geminiEarlyRemaining === 0 ? "前 100 份早鸟已售完" :
                     !geminiEarlyPrice ? "当前剩余 " + geminiEarlyRemaining + " 份早鸟名额，本单按正式价" :
-                    "前 100 份 ¥49，售满后 ¥120"}</p>
-                  <span className="gemini-stock" role="status">{geminiStatus}</span>
-                </div>
+                    "前 100 份 ¥49，售满后 ¥120"]}
+                  status={geminiStatus}
+                  scarce
+                />
                 <div className="muse-email-field">
                   <label htmlFor="muse-email">收件邮箱</label>
                   <div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" maxLength={254} placeholder="you@example.com" value={email} onChange={event => { setEmail(event.target.value); setError(""); }} /></div>
                   <p className="muse-field-hint">兑换码和兑换地址将发送至此邮箱</p>
                 </div>
-              </> : product === "gmail" ? <><div className="muse-token-plan-name">Gmail 邮箱成品号 · ¥15.80 <span className="muse-sales">{salesLabel("gpt:gmailAccount","gmail")}</span></div><p className="muse-field-hint">请用手机 Gmail App 登录并检查收件。</p><p className="muse-field-hint">收到后请尽快检查，桌面端登录以实际账号为准。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "mail" ? <><div className="muse-token-plan-name">Mail.com 邮箱账号 · ¥5.00 <span className="muse-sales">{salesLabel("gpt:mailCom","mail")}</span></div><p className="muse-field-hint">交付邮箱和密码。库存暂不足时，店主将联系你安排人工发货。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "gpt" ? <>
-                <fieldset className="muse-token-plans gpt-plan-grid" style={{ gridAutoRows: "1fr" }}>
+              </> : product === "gmail" || product === "mail" ? <>
+                <ProductOfferCard
+                  title={product === "gmail" ? "Gmail 邮箱成品号" : "Mail.com 邮箱账号"}
+                  logo={product === "gmail" ? "gmail-mark.png" : "mail-com.svg"}
+                  amountCents={amountCents}
+                  details={product === "gmail" ? ["请用手机 Gmail App 登录并检查收件", "桌面端登录以实际账号为准"] : ["交付邮箱和密码"]}
+                  status={stock[product === "gmail" ? "gmailAccount" : "mailCom"] === false ? "核款后由店主安排发货" : "核款后邮件交付"}
+                  sales={product === "gmail" ? salesLabel("gpt:gmailAccount", "gmail") : salesLabel("gpt:mailCom", "mail")}
+                />
+                <div className="muse-email-field">
+                  <label htmlFor="muse-email">收件邮箱</label>
+                  <div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div>
+                  <p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p>
+                </div>
+              </> : product === "gpt" ? <>
+                <fieldset className="muse-token-plans gpt-plan-grid">
                   <legend className="sr-only">选择 GPT 商品</legend>
-                  {displayedGptPlans.map(plan => (
-                    <label key={plan.id} className={gptPlanId === plan.id ? "is-selected" : ""}>
-                      <input type="radio" name="gpt-plan" checked={gptPlanId === plan.id} onChange={() => setGptPlanId(plan.id)}/>
-                      <span className="gpt-plan-brand">
-                        <Image src={assetBase + "/sites/muse/openai-mark.svg"} width={20} height={20} alt=""/>
-                        <span>GPT <b>{plan.tier}</b></span>
-                        <em className={plan.id === "vietnamPlus30" ? "gpt-recommended" : undefined}>
-                          {plan.id === "vietnamPlus30" ? "推荐" : plan.type}
-                        </em>
-                      </span>
-                      <span className="gpt-plan-title">{plan.label}</span>
-                      <span className="muse-sales">{stock[plan.id] === false ? "可下单 · 人工处理" : "可下单"}</span>
-                      <span className="gpt-plan-details">{plan.details.map(detail => <span key={detail}>{detail}</span>)}</span>
-                      <span className="gpt-plan-bottom">
-                        <strong><span>¥</span>{plan.amountCents / 100}</strong>
-                        <small>{salesLabel(`gpt:${plan.id}`, plan.id.startsWith("custom:") ? "current" : "minimum")}</small>
-                      </span>
-                    </label>
-                  ))}
+                  {displayedGptPlans.map(plan => <ProductOfferCard
+                    key={plan.id}
+                    title={plan.label}
+                    logo="openai-mark.svg"
+                    amountCents={plan.amountCents}
+                    priceLabel={plan.id === "vietnamPlus30" ? "推荐成品" : plan.type}
+                    details={plan.details}
+                    status={stock[plan.id] === false ? "核款后由店主安排发货" : undefined}
+                    sales={salesLabel("gpt:" + plan.id, plan.id.startsWith("custom:") ? "current" : "minimum")}
+                    option={{ name: "gpt-plan", value: plan.id, checked: gptPlanId === plan.id, onChange: () => setGptPlanId(plan.id) }}
+                  />)}
                 </fieldset>
-                {Object.entries(otherProducts.reduce<Record<string,typeof customProducts>>((groups,item)=>{(groups[item.category] ||= []).push(item);return groups;},{})).map(([category,items])=><div key={category}><h2 className="custom-category-title">{category}</h2><fieldset className="muse-token-plans gpt-plan-grid"><legend className="sr-only">{category}</legend>{items.map(item=><label key={item.id} className={gptPlanId === `custom:${item.id}` ? "is-selected" : ""}><input type="radio" name="gpt-plan" checked={gptPlanId === `custom:${item.id}`} onChange={()=>setGptPlanId(`custom:${item.id}`)}/><span className="gpt-plan-brand">{item.category}</span><span className="gpt-plan-title">{item.title}</span><span className="muse-sales">可下单</span><span className="gpt-plan-details"><span>{item.description}</span></span><span className="gpt-plan-bottom"><strong><span>¥</span>{formatMoney(item.priceCents)}</strong><small>{salesLabel(`gpt:custom:${item.id}`,"current")}</small></span></label>)}</fieldset></div>)}
-                {stock[gptPlanId] === false && <div className="muse-token-notice" role="status">当前货源暂缺，下单后店主将联系你安排处理。</div>}
-                <div className="gpt-plan-summary"><h2>商品说明</h2>{purchaseTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}</div>
+                {Object.entries(otherProducts.reduce<Record<string, typeof customProducts>>((groups, item) => {
+                  (groups[item.category] ||= []).push(item);
+                  return groups;
+                }, {})).map(([category, items]) => <div key={category}>
+                  <h2 className="custom-category-title">{category}</h2>
+                  <fieldset className="muse-token-plans gpt-plan-grid">
+                    <legend className="sr-only">{category}</legend>
+                    {items.map(item => {
+                      const id = "custom:" + item.id;
+                      return <ProductOfferCard
+                        key={id}
+                        title={item.title}
+                        logo={productTabs.find(tab => tab.label === category)?.logo ?? "store-logo.png"}
+                        amountCents={item.priceCents}
+                        details={[item.description]}
+                        sales={salesLabel("gpt:" + id, "current")}
+                        option={{ name: "gpt-plan", value: id, checked: gptPlanId === id, onChange: () => setGptPlanId(id) }}
+                      />;
+                    })}
+                  </fieldset>
+                </div>)}
+                <details className="gpt-plan-summary">
+                  <summary>所选商品详情</summary>
+                  {purchaseTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
+                </details>
                 <div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">卡密和使用说明将发送到此邮箱</p></div>
               </> : isToken ? <>
                 <fieldset className="muse-token-plans">
                   <legend className="sr-only">充值档次</legend>
-                  {tokenPlans.map(plan => <label key={plan.id} className={tokenPlanId === plan.id ? "is-selected" : ""}>
-                    <input type="radio" name="token-plan" value={plan.id} checked={tokenPlanId === plan.id} onChange={() => { setTokenPlanId(plan.id); setError(""); }}/>
-                    <span className="muse-token-plan-name">{plan.label}{plan.id === "10" && <small> · 最稳手搓</small>}</span><span className="muse-sales">{salesLabel(`token:${plan.id}`,plan.id === "300" ? "exact" : "minimum")}</span>
-                    <strong><span>¥</span>{formatMoney(plan.amountCents)}</strong>
-                    <span className="muse-token-plan-check" aria-hidden="true">{tokenPlanId === plan.id && <Check size={11}/>}</span>
-                  </label>)}
+                  {tokenPlans.map(plan => <ProductOfferCard
+                    key={plan.id}
+                    title={"Muse Token · " + plan.label}
+                    logo="muse-logo.svg"
+                    amountCents={plan.amountCents}
+                    priceLabel={plan.id === "10" ? "手动充值" : "兑换码"}
+                    details={plan.id === "10" ? ["按购买份数充值到同一个 Muse 账号"] : ["每份发送一张 300 亿兑换码，可用于不同账号", "充值前请核对账号剩余额度"]}
+                    sales={salesLabel("token:" + plan.id, plan.id === "300" ? "exact" : "minimum")}
+                    option={{ name: "token-plan", value: plan.id, checked: tokenPlanId === plan.id, onChange: () => { setTokenPlanId(plan.id); setError(""); } }}
+                  />)}
                 </fieldset>
-                <div className="muse-token-notice">
-                  <strong>{tokenPlanId === "10" ? "最稳手搓" : "需已有 Muse 账号"}</strong>
-                  <p>{tokenPlanId === "10" ? "店主按订单数量把额度手动充到你填写邀请码的同一个账号。" : "每份 300 亿发一张兑换码。请确认账号剩余额度，多张兑换码可用于不同账号。"}</p>
-                </div>
                 <div className="muse-email-field muse-invite-field">
                   <label htmlFor="muse-invite-code">账号邀请码 <span className="muse-required-badge">* 必填</span></label>
                   <div className={`muse-input-wrap ${error.includes("邀请码") ? "has-error" : ""}`}><Ticket size={17}/><input id="muse-invite-code" placeholder="必填：请输入需要充值的账号邀请码" required aria-invalid={error.includes("邀请码")} aria-describedby="muse-invite-hint" autoComplete="off" maxLength={128} spellCheck={false} value={inviteCode} onChange={event => { setInviteCode(event.target.value); setError(""); }}/></div>
@@ -530,11 +591,14 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                 </div>
                 <div className="muse-email-field"><label htmlFor="muse-email">联系邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">用于接收卡密、兑换链接和使用说明，请仔细核对</p></div>
               </> : <>
-              <div className="muse-token-notice">
-                <strong>7 天封号质保 · ¥{formatMoney(accountPriceCents)}</strong>
-                <p>7 天内封号免费换号，请在 8 小时内首次登录验证。</p>
-              </div>
-              {stock.museAccount === false && <div className="muse-token-notice" role="status">当前货源暂缺，下单后店主将联系你安排处理。</div>}
+              <ProductOfferCard
+                title="Muse AI 成品账号"
+                logo="muse-logo.svg"
+                amountCents={amountCents}
+                details={["含 10 亿 Token · 7 天封号质保", "请在 8 小时内首次登录验证"]}
+                status={stock.museAccount === false ? "核款后由店主安排发货" : "核款后邮件交付"}
+                sales={salesLabel("muse:warranty")}
+              />
               <div className="muse-email-field">
                 <label htmlFor="muse-email">收件邮箱</label>
                 <div className={`muse-input-wrap ${error.includes("邮箱") ? "has-error" : ""}`}>
