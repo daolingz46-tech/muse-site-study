@@ -490,14 +490,12 @@
 }
 .muse-visit-source-reward strong { font-size: 16px; }
 .muse-switch {
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  width: 728px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  width: 624px;
 }
-.muse-switch-indicator { width: calc((100% - 10px) / 7); }
-.gemini-tab-short { display: none; }
+.muse-switch-indicator { width: calc((100% - 10px) / 6); }
 
-.is-gemini .muse-logo-composition,
-.is-antigravity .muse-logo-composition {
+.is-gemini .muse-logo-composition {
   width: min(100%, 390px);
   height: 230px;
   margin: 0;
@@ -535,7 +533,7 @@
   0%, 100% { transform: translateY(4px) rotate(-2deg); }
   50% { transform: translateY(-9px) rotate(1.5deg); }
 }
-.is-gemini [hidden], .is-antigravity [hidden] { display: none; }
+.is-gemini [hidden] { display: none; }
 .gemini-offer {
   position: relative;
   display: grid;
@@ -570,18 +568,16 @@
 @media (max-width: 1090px) and (min-width: 651px) {
   .muse-storefront { --storefront-header-height: 136px; }
   .muse-header { align-items: flex-start; padding-top: 22px; }
-  .muse-switch { top: 69px; width: min(728px, 100%); }
+  .muse-switch { top: 69px; width: min(624px, 100%); }
   .muse-switch [role=tab] img { display: none; }
 }
 @media (max-width: 650px) {
   .muse-switch { width: min(100%, 440px); }
-  .muse-switch-indicator { width: calc((100% - 8px) / 7); }
+  .muse-switch-indicator { width: calc((100% - 8px) / 6); }
   .muse-switch [role=tab] { font-size: 10px; letter-spacing: -.2px; }
   #tab-muse-token { white-space: normal; text-align: center; }
-  .gemini-tab-full { display: none; }
-  .gemini-tab-short { display: inline; }
-  .muse-product-stage.is-gemini, .muse-product-stage.is-antigravity,
-  .is-gemini .muse-logo-composition, .is-antigravity .muse-logo-composition { height: 148px; }
+  .muse-product-stage.is-gemini,
+  .is-gemini .muse-logo-composition { height: 148px; }
   .gemini-floating-logo { padding-block: 12px; border-radius: 22px; }
   .gemini-floating-logo span { font-size: 12px; gap: 2px; }
   .muse-logo-composition .gemini-floating-logo img { width: 60px; height: 60px; }

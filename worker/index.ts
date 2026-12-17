@@ -1602,13 +1602,15 @@ const worker = {
         return response;
       }
       if (!path.startsWith("/api/")) {
-        if (["api.musetoken.store"].includes(url.hostname) || url.hostname.endsWith(".workers.dev")) {
+        const legacyGeminiPath = path === "/gemini-antigravity";
+        if (legacyGeminiPath || url.hostname === "api.musetoken.store" || url.hostname.endsWith(".workers.dev")) {
+          if (legacyGeminiPath) url.pathname = "/gemini/";
           url.hostname = "musetoken.store"; url.protocol = "https:"; url.port = "";
           return Response.redirect(url.toString(), 308);
         }
         const asset = await env.ASSETS.fetch(request);
         const headers = new Headers(asset.headers);
-        const publicPaths = new Set(["", "/account", "/token", "/gpt", "/mail", "/gmail", "/gemini", "/gemini-antigravity", "/guides/muse-account", "/guides/muse-token"]);
+        const publicPaths = new Set(["", "/account", "/token", "/gpt", "/mail", "/gmail", "/gemini", "/guides/muse-account", "/guides/muse-token"]);
         const sensitiveQuery = [...url.searchParams.keys()].some(key => /^(order|orderId|token|receipt|receipts|payment|session|code)$/i.test(key));
         if ((!publicPaths.has(path) && !path.startsWith("/_next/")) || sensitiveQuery || asset.status >= 400) {
           headers.set("X-Robots-Tag", "noindex, nofollow, nosnippet");

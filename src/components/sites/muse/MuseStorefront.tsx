@@ -24,7 +24,6 @@ const productTabs = [
   { id: "mail", label: "Mail.com", logo: "mail-com.svg" },
   { id: "gmail", label: "Gmail", logo: "google-g.png" },
   { id: "gemini", label: "Gemini", logo: "gemini.svg" },
-  { id: "antigravity", label: "Gemini × Antigravity", logo: "antigravity.svg" },
 ] as const;
 
 function GeminiFloatingLogo() {
@@ -90,7 +89,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const [email, setEmail] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [quantity, setQuantity] = useState(1);
-  const isGemini = product === "gemini" || product === "antigravity";
+  const isGemini = product === "gemini";
   const [geminiOffer, setGeminiOffer] = useState<GeminiOffer | null>(null);
   const [geminiOfferError, setGeminiOfferError] = useState(false);
   const [geminiQuote, setGeminiQuote] = useState<number>(geminiPro.earlyPriceCents);
@@ -331,7 +330,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
         if (!referralVerified) throw new Error("推广链接暂时无法验证，请检查网络后重试。");
         let referralCode = temporaryReferral.current;
         if (!referralCode) { try { referralCode = storedReferralCode(sessionStorage); } catch { /* Storage may be disabled. */ } }
-        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || product === "antigravity" ? "gpt" : product, referralCode, planId: isGemini ? geminiPro.id : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : product === "gpt" ? gptPlanId : "warranty",
+        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" ? "gpt" : product, referralCode, planId: isGemini ? geminiPro.id : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : product === "gpt" ? gptPlanId : "warranty",
           expectedUnitPriceCents: isGemini ? geminiQuote : undefined,
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
@@ -349,7 +348,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const openOrder = useCallback((order: StoreOrder) => {
     setSavedOrders(saveOrder(order));
     setActiveOrder(order);
-    setProduct(order.planId === geminiPro.id ? (initialProduct === "antigravity" ? "antigravity" : "gemini") : order.product);
+    setProduct(order.planId === geminiPro.id ? "gemini" : order.product);
     setPaymentMethod(order.method);
     setQuantity(order.quantity ?? 1);
     if (order.product === "muse-token") {
@@ -362,7 +361,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
     setDialog(null);
     setOrderError("");
     window.history.replaceState(null, "", orderLink(order));
-  }, [initialProduct, setOrderError]);
+  }, [setOrderError]);
 
   useEffect(() => {
     let disposed = false;
@@ -435,7 +434,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                 if (id !== product || step !== "details") selectProduct(id);
               }}>
               <Image src={assetBase + "/sites/muse/" + logo} width={20} height={20} alt="" draggable={false} />
-              {id === "antigravity" ? <><span className="gemini-tab-full">Gemini × 反重力</span><span className="gemini-tab-short">反重力</span></> : label}
+              {label}
             </a>
           ))}
         </div>
