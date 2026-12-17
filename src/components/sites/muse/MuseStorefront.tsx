@@ -111,14 +111,10 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
     window.addEventListener("focus", refresh);
     return () => { signal.abort(); window.clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, [isGemini]);
-  const geminiAvailable = geminiOfferError ? 0 : geminiOffer?.available ?? 0;
-  const geminiSupplierInStock = !geminiOfferError && geminiOffer?.supplierStock === "in_stock";
-  const geminiStatus = geminiSupplierInStock ? "余量充足" :
-    geminiOfferError ? "暂时无法核对库存" :
-    !geminiOffer ? "正在核对库存" :
-    geminiAvailable > 0 ? "有货" :
-    geminiOffer.earlyBirdHeld ? "早鸟名额正在核款" :
-    geminiOffer.supplierStock === "unknown" ? "暂时无法核对库存" : "待补货";
+  const geminiEarlyRemaining = geminiOffer?.earlyRemaining ?? geminiPro.earlyLimit;
+  const geminiEarlyPrice = quantity <= geminiEarlyRemaining;
+  const geminiStatus = !geminiOfferError && geminiOffer?.supplierStock === "in_stock"
+    ? "余量充足" : "可下单 · 核款后邮件交付";
   const [tokenPlanId, setTokenPlanId] = useState<string>(tokenPlans[0].id);
   const [salesCounts,setSalesCounts]=useState<Record<string,number>>({});
   useEffect(()=>{let active=true;const refresh=()=>void fetch(storeApiUrl("/api/catalog/sales"),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(data=>{if(active && data?.counts && typeof data.counts === "object")setSalesCounts(data.counts);}).catch(()=>{});refresh();const timer=window.setInterval(refresh,30000);return()=>{active=false;window.clearInterval(timer);};},[]);
@@ -184,7 +180,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
       { title: "交付与售后", body: "核实收款后发送卡密及对应说明。订阅异常可按货源售后规则处理，账号封禁或风控不在售后范围。" },
     ];
   }
-  const amountCents = isGemini ? (geminiOffer?.unitPriceCents ?? geminiPro.earlyPriceCents) : product === "gmail" ? 1580 : product === "mail" ? 500 : product === "gpt" ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
+  const amountCents = isGemini ? (geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents) : product === "gmail" ? 1580 : product === "mail" ? 500 : product === "gpt" ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
   const feeCents = 0;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("alipay");
   const [accepted, setAccepted] = useState(false);
@@ -296,10 +292,6 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
 
   function submitDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isGemini && geminiAvailable < quantity) {
-      setError("当前可购份数不足");
-      return;
-    }
     if (product === "gpt" && gptPlanId.startsWith("custom:") && !customProduct) { setError("该商品已下架，请重新选择商品。"); return; }
     if (isToken && !inviteCode.trim()) {
       setError("请填写需要充值的账号邀请码");
@@ -461,7 +453,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
           <div className="muse-pagination" aria-hidden="true" hidden={isGemini}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
         </section>
 
-        <section className={isGemini && step === "details" && geminiAvailable === 0 ? "muse-checkout-card gemini-out-of-stock" : "muse-checkout-card"} aria-label="下单信息">
+        <section className="muse-checkout-card" aria-label="下单信息">
           {step === "details" ? <>
             <header className="muse-checkout-heading">
               <h1 id="muse-checkout-title">{isGemini ? "Gemini Pro 3 个月" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
@@ -477,21 +469,19 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                   </div>
                   <div className="gemini-offer-price">
                     <strong>¥{amountCents / 100}</strong>
-                    <span>{geminiOffer?.earlyBird === false ? "正式价" : "早鸟价"}</span>
+                    <span>{geminiEarlyPrice ? "早鸟价" : "正式价"}</span>
                   </div>
-                  <p>{geminiOffer?.earlyBird === false ? "前 100 份早鸟已售完" : "前 100 份 ¥49，售满后 ¥120"}</p>
-                  <span className="gemini-stock" role="status">
-                    {geminiStatus}
-                    {geminiSupplierInStock && geminiAvailable === 0 && (
-                      <span> · {geminiOffer?.earlyBirdHeld ? "早鸟名额正在核款" : "暂未开放下单"}</span>
-                    )}
-                  </span>
+                  <p>{geminiOffer?.earlyBirdHeld ? "早鸟名额正在核款，可按正式价下单" :
+                    geminiEarlyRemaining === 0 ? "前 100 份早鸟已售完" :
+                    !geminiEarlyPrice ? "当前剩余 " + geminiEarlyRemaining + " 份早鸟名额，本单按正式价" :
+                    "前 100 份 ¥49，售满后 ¥120"}</p>
+                  <span className="gemini-stock" role="status">{geminiStatus}</span>
                 </div>
-                {geminiAvailable > 0 && <div className="muse-email-field">
+                <div className="muse-email-field">
                   <label htmlFor="muse-email">收件邮箱</label>
                   <div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" maxLength={254} placeholder="you@example.com" value={email} onChange={event => { setEmail(event.target.value); setError(""); }} /></div>
                   <p className="muse-field-hint">兑换码和兑换地址将发送至此邮箱</p>
-                </div>}
+                </div>
               </> : product === "gmail" ? <><div className="muse-token-plan-name">Gmail 邮箱成品号 · ¥15.80 <span className="muse-sales">{salesLabel("gpt:gmailAccount","gmail")}</span></div><p className="muse-field-hint">请用手机 Gmail App 登录并检查收件。</p><p className="muse-field-hint">收到后请尽快检查，桌面端登录以实际账号为准。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "mail" ? <><div className="muse-token-plan-name">Mail.com 邮箱账号 · ¥5.00 <span className="muse-sales">{salesLabel("gpt:mailCom","mail")}</span></div><p className="muse-field-hint">交付邮箱和密码。库存暂不足时，店主将联系你安排人工发货。</p><div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p></div></> : product === "gpt" ? <>
                 <fieldset className="muse-token-plans gpt-plan-grid" style={{ gridAutoRows: "1fr" }}>
                   <legend className="sr-only">选择 GPT 商品</legend>
@@ -554,12 +544,11 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                 </div>
                   <p className="muse-field-hint">卡密和使用教程将发到此邮箱，请仔细核对</p>
               </div></>}
-              {(!isGemini || geminiAvailable > 0) && <>
               <div className="muse-payment-row">
                 <label htmlFor="muse-quantity">购买数量</label>
                 <div className="muse-payment-select">
                   <select id="muse-quantity" value={quantity} onChange={event => setQuantity(Number(event.target.value))}>
-                    {Array.from({ length: isGemini ? Math.max(quantity, geminiAvailable) : maxOrderQuantity }, (_, index) => index + 1).map(count => <option key={count} value={count} disabled={isGemini && count > geminiAvailable}>{count} 份</option>)}
+                    {Array.from({ length: maxOrderQuantity }, (_, index) => index + 1).map(count => <option key={count} value={count}>{count} 份</option>)}
                   </select>
                   <ChevronDown size={15} aria-hidden="true"/>
                 </div>
@@ -585,8 +574,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                 <div><span>合计</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || product === "gpt" ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : "含成品账号与 10亿 Token"}</small></div>
                 <strong><span>¥</span>{formatMoney(amountCents * quantity + feeCents)}</strong>
               </div>
-              <button className="muse-primary" type="submit" disabled={isGemini && quantity > geminiAvailable}>确认订单 <ArrowRight size={17}/></button>
-              </>}
+              <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
           </> : step === "notice" ? <PurchaseNotice title={isGemini ? geminiPro.title + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => setStep("details")} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
         </section>

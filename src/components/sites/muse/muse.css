@@ -563,8 +563,6 @@
 .gemini-stock { color: #556584; }
 .muse-primary:disabled { opacity: .55; cursor: not-allowed; }
 
-.gemini-out-of-stock { align-self: center; }
-
 @media (max-width: 1090px) and (min-width: 651px) {
   .muse-storefront { --storefront-header-height: 136px; }
   .muse-header { align-items: flex-start; padding-top: 22px; }

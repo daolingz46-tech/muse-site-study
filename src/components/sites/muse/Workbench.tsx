@@ -676,10 +676,10 @@ export function Workbench() {
                       </button>}
                       {canStartDelivery && canBuyDirect && <button type="button" className="wb-action wb-send"
                         disabled={!!supplierBusy} onClick={() => void supplierDeliver(order, true)}>一键采购并发货</button>}
-                      {order.product === "gpt" && canStartDelivery && !fromGeminiStock && <>
-                        <button type="button" className="wb-action wb-send" disabled={!!supplierBusy} onClick={() => openMail(order)}>
+                      {order.product === "gpt" && canStartDelivery && <>
+                        {!fromGeminiStock && <button type="button" className="wb-action wb-send" disabled={!!supplierBusy} onClick={() => openMail(order)}>
                           <Mail size={14}/>手动发货
-                        </button>
+                        </button>}
                         <button type="button" className="wb-action" disabled={!!supplierBusy} onClick={() => {
                           setExternalNote(""); setExternalChecked(false); setExternalError(""); setExternalOrder(order);
                         }}>确认已交付</button>

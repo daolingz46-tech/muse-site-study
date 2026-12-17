@@ -1389,7 +1389,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   });
 
 
-  await t.test("Gemini 共享库存、限量早鸟价、核款后涨价并用库存发邮件", async () => {
+  await t.test("Gemini 零库存可付款，早鸟名额按份核款，卡密备齐后安全发货", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     const payload = {
       product: "gpt", planId: "geminiPro3m", email: "gemini-buyer@example.com",
@@ -1397,20 +1397,24 @@ test("订单、收款核实和交付的数据库流程", async t => {
     };
     const buy = (overrides = {}) => call("/api/orders", { ...payload, requestId: randomUUID(), ...overrides });
     const offer = async () => (await call("/api/catalog/gemini")).data;
-    assert.deepEqual(await offer(), { unitPriceCents: 4900, available: 0, sold: 0, earlyBird: true, earlyBirdHeld: false, supplierStock: "in_stock" });
-    assert.equal((await buy()).status, 409);
+    assert.deepEqual(await offer(), { unitPriceCents: 4900, available: 10, sold: 0, earlyBird: true, earlyBirdHeld: false, earlyRemaining: 100, supplierStock: "in_stock" });
+
+    const historical = await buy();
+    assert.equal(historical.status, 201);
+    assert.equal(historical.data.amountCents, 4900);
+    assert.equal(historical.data.status, "pending");
+    assert.equal(historical.data.qrImageUrl, "/api/payment-qr/alipay");
+    const external = { id: historical.data.id, checked:true, note:"核对买家已经收到兑换码" };
+    assert.equal((await call("/api/admin/confirm-external-delivery", external, session)).status, 409);
+    assert.equal((await call("/api/admin/update", { id: historical.data.id, action: "confirm" }, session)).status, 200);
+    assert.equal((await call("/api/admin/supplier-preview", { id: historical.data.id }, session)).status, 409);
+    assert.equal((await call("/api/admin/confirm-external-delivery", external, session)).status, 200);
+    assert.equal((await call("/api/admin/confirm-external-delivery", external, session)).status, 409);
 
     const stock = { cards: "TEST-GEMINI-A\nTEST-GEMINI-B\nTEST-GEMINI-C", redeemUrl: "https://example.com/redeem-gemini" };
     assert.equal((await call("/api/admin/gemini-inventory", stock)).status, 401);
-    assert.deepEqual((await call("/api/admin/gemini-inventory", stock, session)).data, { added: 3, skipped: 0 });
-    assert.deepEqual((await call("/api/admin/gemini-inventory", stock, session)).data, { added: 0, skipped: 3 });
-    assert.equal((await offer()).available, 3);
-    assert.equal(geminiStockReads, 1);
 
-    // Seed 99 confirmed units in the local database without sending notices.
-    const historical = await buy();
-    assert.equal(historical.status, 201);
-    await db.prepare("UPDATE orders SET status='complete', paidAt=? WHERE id=?").bind(Date.now(), historical.data.id).run();
+    // Seed enough confirmed units to put the next early-bird order at the price boundary.
     const usedCodes = new Set((await db.prepare("SELECT code FROM orders").all()).results.map(row => row.code));
     const freeCodes = Array.from({ length: 10000 }, (_, i) => String(i).padStart(4, "0")).filter(code => !usedCodes.has(code));
     for (let i = 0; i < 10; i++) {
@@ -1431,20 +1435,22 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(early.amountCents, 4900);
     assert.equal((await offer()).earlyBirdHeld, true);
     assert.equal((await call("/api/orders/report", { id: early.id, token: early.token, remarkConfirmed: true })).data.status, "reported");
-    assert.equal((await offer()).unitPriceCents, 4900);
-    assert.equal((await call("/api/admin/update", { id: early.id, action: "confirm" }, session)).status, 200);
-    assert.equal((await call("/api/admin/update", { id: early.id, action: "confirm" }, session)).status, 409);
     assert.equal((await offer()).unitPriceCents, 12000);
-    assert.equal((await offer()).sold, 100);
-    assert.equal((await buy()).status, 409);
-    assert.equal((await buy({ requestId: attempts[winner] })).data.amountCents, 4900);
-
     const regular = await buy({ expectedUnitPriceCents: 12000, quantity: 2 });
     assert.equal(regular.status, 201);
     assert.equal(regular.data.amountCents, 24000);
-    assert.equal((await offer()).available, 0);
+    assert.equal((await offer()).available, 10);
     assert.equal((await call("/api/admin/update", { id: regular.data.id, action: "confirm" }, session)).status, 200);
+    assert.equal((await call("/api/admin/update", { id: early.id, action: "confirm" }, session)).status, 200);
+    assert.equal((await call("/api/admin/update", { id: early.id, action: "confirm" }, session)).status, 409);
+    assert.equal((await offer()).earlyBirdHeld, false);
+    assert.equal((await offer()).sold, 102);
+    assert.equal((await buy()).status, 409);
+    assert.equal((await buy({ requestId: attempts[winner] })).data.amountCents, 4900);
+    assert.equal(geminiStockReads, 1);
 
+    assert.deepEqual((await call("/api/admin/gemini-inventory", stock, session)).data, { added: 3, skipped: 0 });
+    assert.deepEqual((await call("/api/admin/gemini-inventory", stock, session)).data, { added: 0, skipped: 3 });
     const purchaseCount = supplierPurchases;
     const preview = await call("/api/admin/supplier-preview", { id: regular.data.id }, session);
     assert.equal(preview.data.inventory, true);

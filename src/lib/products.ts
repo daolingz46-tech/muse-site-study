@@ -14,6 +14,7 @@ export type GeminiOffer = {
   sold: number;
   earlyBird: boolean;
   earlyBirdHeld: boolean;
+  earlyRemaining: number;
 };
 
 export type GeminiSupplierStock = "in_stock" | "out_of_stock" | "unknown";
