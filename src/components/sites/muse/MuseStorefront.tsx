@@ -597,7 +597,6 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                 amountCents={amountCents}
                 details={["含 10 亿 Token · 7 天封号质保", "请在 8 小时内首次登录验证"]}
                 status={stock.museAccount === false ? "核款后由店主安排发货" : "核款后邮件交付"}
-                sales={salesLabel("muse:warranty")}
               />
               <div className="muse-email-field">
                 <label htmlFor="muse-email">收件邮箱</label>
