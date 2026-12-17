@@ -288,11 +288,12 @@
 .muse-token-card dt { color: #747883; }
 .muse-token-card dd { margin: 0; color: #424955; font-weight: 500; }
 .muse-token-plans { display: grid; gap: 10px; min-width: 0; margin: 14px 0 20px; padding: 0; border: 0; }
-.gpt-plan-summary { margin: 4px 0 22px; padding: 12px 15px; border: 1px solid #e4eaf4; border-radius: 12px; background: #fafcff; }
-.gpt-plan-summary summary { color: #303d51; cursor: pointer; font-size: 13px; font-weight: 650; }
-.gpt-plan-summary div { margin-top: 10px; }
-.gpt-plan-summary strong { display: block; color: #46566e; font-size: 12px; }
-.gpt-plan-summary p { margin: 3px 0 0; color: #68778e; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.muse-product-summary { margin: 4px 0 22px; padding: 12px 15px; border: 1px solid #e4eaf4; border-radius: 12px; background: #fafcff; }
+.muse-product-summary summary { color: #303d51; cursor: pointer; font-size: 13px; font-weight: 650; }
+.muse-product-summary div { margin-top: 10px; }
+.muse-product-summary strong { display: block; color: #46566e; font-size: 12px; }
+.muse-product-summary p { margin: 3px 0 0; color: #68778e; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.muse-product-summary a { color: #2d52ba; font-size: 12px; text-decoration: underline; }
 .muse-back { display: flex; align-items: center; gap: 6px; margin: 0 0 20px; padding: 3px 0; border: 0; background: none; color: #7a8290; font-size: 12px; }
 .muse-review h1 { font-size: 28px; letter-spacing: -.9px; }
 .muse-review .muse-subtitle { font-size: 13px; }

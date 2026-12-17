@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, ShoppingBag, Ticket, X } from "lucide-react";
 import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
-import { accountPriceCents, accountTitle, formatMoney, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
+import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
@@ -186,12 +186,9 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
   const selectedTokenPlan = tokenPlans.find(plan => plan.id === tokenPlanId) || tokenPlans[0];
   const isToken = product === "muse-token";
   const productTitle = isGemini ? geminiPro.title : product === "gmail" ? "Gmail · 谷歌邮箱成品号" : product === "mail" ? "Mail.com · 邮箱账号" : product === "gpt" ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
-  let purchaseTerms = terms;
+  let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = terms;
   if (isGemini) {
-    purchaseTerms = [
-      { title: "商品内容", body: "Gemini Pro 3 个月兑换码，使用自己的 Google 账号兑换，无需绑定付款卡。" },
-      { title: "交付方式", body: "店主核实收款后，通过你填写的邮箱发送兑换码和兑换地址。" },
-    ];
+    purchaseTerms = geminiTerms;
   } else if (isToken) {
     purchaseTerms = tokenTerms;
   } else if (product === "gmail") {
@@ -503,13 +500,22 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                   logo="gemini.svg"
                   amountCents={amountCents}
                   priceLabel={geminiEarlyPrice ? "早鸟价" : "正式价"}
-                  details={[geminiOffer?.earlyBirdHeld ? "早鸟名额正在核款，可按正式价下单" :
-                    geminiEarlyRemaining === 0 ? "前 100 份早鸟已售完" :
-                    !geminiEarlyPrice ? "当前剩余 " + geminiEarlyRemaining + " 份早鸟名额，本单按正式价" :
-                    "前 100 份 ¥49，售满后 ¥120"]}
+                  details={[
+                    "3 个月 Gemini Pro · 支持反重力（Antigravity）",
+                    "兑换可能排队或暂停接单 · 收码后 24 小时质保",
+                    geminiOffer?.earlyBirdHeld ? "早鸟名额正在核款，可按正式价下单" :
+                      geminiEarlyRemaining === 0 ? "前 100 份早鸟已售完" :
+                      !geminiEarlyPrice ? "当前剩余 " + geminiEarlyRemaining + " 份早鸟名额，本单按正式价" :
+                      "前 100 份 ¥49，售满后 ¥120",
+                  ]}
                   status={geminiStatus}
                   scarce
                 />
+                <details className="muse-product-summary">
+                  <summary>查看兑换、账号条件与售后</summary>
+                  {geminiTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
+                  <div><a href="https://antigravity.google/docs/plans/">Google Antigravity 官方权益说明</a></div>
+                </details>
                 <div className="muse-email-field">
                   <label htmlFor="muse-email">收件邮箱</label>
                   <div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" maxLength={254} placeholder="you@example.com" value={email} onChange={event => { setEmail(event.target.value); setError(""); }} /></div>
@@ -565,7 +571,7 @@ function ProductView({ initialProduct }: { initialProduct: Product }) {
                     })}
                   </fieldset>
                 </div>)}
-                <details className="gpt-plan-summary">
+                <details className="muse-product-summary">
                   <summary>所选商品详情</summary>
                   {purchaseTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
                 </details>
