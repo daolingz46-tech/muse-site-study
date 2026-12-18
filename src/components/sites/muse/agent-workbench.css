@@ -199,3 +199,35 @@
   .agent-filters:has([aria-label="推广来源"]) .agent-search { flex-basis:100%; }
   .agent-filters select { flex:1; min-width:0; }
 }
+
+.agent-page .agent-shell .agent-nav a { border:1px solid #dae4f3; background:#f7faff; color:#234d92; cursor:pointer; }
+.agent-page .agent-shell .agent-nav a:hover { background:#e7efff; }
+.agent-page .agent-shell .agent-nav a[aria-current] { background:#214fc2; color:white; border-color:#214fc2; }
+.agent-page .agent-shell .agent-nav a[aria-current] svg { color:inherit; }
+.team-item,.team-summary { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.team-item h2 { margin:0; }
+.team-account summary { cursor:pointer; color:#224ca2; font-weight:600; font-size:14px; padding:6px 0; }
+.team-panel form.team-bulk { background:#eff5ff; border:1px solid #ccdfff; padding:14px; border-radius:14px; margin-bottom:24px; }
+.team-bulk label { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:14px; font-weight:600; }
+.team-panel form.team-bulk input { flex:0 0 86px; font-size:16px; }
+.team-bulk small { flex-basis:100%; color:#85420d; }
+.team-summary { padding:16px 0; border-top:1px solid var(--line); font-size:14px; }
+.team-summary p { margin:4px 0 0; color:#526886; font-size:13px; }
+.team-summary > div:nth-child(2) { margin-left:auto; min-width:max-content; text-align:right; }
+.team-summary > div:nth-child(2) strong { display:block; margin-top:4px; color:#006447; }
+.team-summary > span { color:#244ea9; }
+.team-panel .agent-secondary { flex-shrink:0; border-color:#b5c9ee; color:#194da8; cursor:pointer; }
+@media(max-width:720px) {
+  .team-summary { gap:6px; font-size:13px; }
+  .team-summary p { font-size:12px; }
+  .team-choice select { flex-basis:100%; }
+  .team-bulk label { width:100%; }
+  .team-panel form.team-bulk input { flex:1 0 80%; }
+  .team-bulk .agent-primary { flex:1; }
+}
+@media(max-width:720px) {
+  .team-member strong { flex-basis:100%; }
+  .team-member select { flex:1 1 0; }
+  .team-panel form.team-bulk input { flex:1 0 64px; padding:8px; }
+  .team-bulk label { font-size:13px; }
+}

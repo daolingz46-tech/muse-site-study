@@ -209,10 +209,11 @@ function EarningsRow({pool,share}:{pool:number;share:number}) {
   </div>;
 }
 
-function TeamRuleEditor({product:p,rule,estimate,status,busy,submit}:{
-  product:TeamData["products"][number];rule?:TeamRule;estimate?:EarningsEstimate;
+function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview}:{
+  preview:number|null;product:TeamData["products"][number];rule?:TeamRule;estimate?:EarningsEstimate;
   status:string;busy:boolean;submit:(mode:ShareMode,value:number)=>void;
 }) {
+  const [editing,setEditing]=useState(false);
   const [mode,setMode]=useState<ShareMode>(rule?.mode ?? "fixed");
   const [input,setInput]=useState(rule?String(rule.value/100):"");
   const [trial,setTrial]=useState("");
@@ -223,11 +224,23 @@ function TeamRuleEditor({product:p,rule,estimate,status,busy,submit}:{
   const pool=estimate?.cents ?? (/^\d{1,7}(\.\d{1,2})?$/.test(trial)?Math.round(Number(trial)*100):null);
   const share=pool==null || (!valid && (input || changed))?null:memberShare(pool,mode,value);
   const saved=pool!=null && rule?memberShare(pool,rule.mode,rule.value):0;
+  const item=<div><strong>{p.name}</strong><p>售价 {money(p.priceCents)} · {rule?"已设 "+(rule.mode==="fixed"?money(rule.value)+"/件":rule.value/100+"%"):"未设置"}</p></div>;
+  if (!editing || preview!==null) {
+    const amount=estimate?.cents;
+    const give=amount==null?null:preview===null?saved:memberShare(amount,"percent",preview);
+    return <div className="team-summary">
+      {item}
+      <div>{amount!=null && give!=null ? <>给二级 {money(give)}<strong>自己留 {money(amount-give)}</strong></> : "暂无预估"}</div>
+      {preview===null ? <button className="agent-secondary" disabled={busy} onClick={()=>setEditing(true)}>{rule?"修改":"设置"}</button> : <span>试算 {preview/100}%</span>}
+    </div>;
+  }
   return <form className="team-rule" onSubmit={e=>{
     e.preventDefault();
     if(valid) submit(mode,value);
   }}>
-    <div><strong>{p.name}</strong><p>统一售价 {money(p.priceCents)}　{rule?"已设 "+(rule.mode==="fixed"?money(rule.value)+"/件":rule.value/100+"%"):"未设置"}</p></div>
+    <div className="team-item">{item}<button type="button" className="agent-secondary" disabled={busy} onClick={()=>{
+      setMode(rule?.mode ?? "fixed");setInput(rule?String(rule.value/100):"");setTrial("");setEditing(false);
+    }}>取消</button></div>
     <select aria-label={p.name+"分配方式"} name="mode" value={mode} onChange={e=>{
       setMode(e.target.value as ShareMode);setInput("");
     }}>
@@ -235,7 +248,7 @@ function TeamRuleEditor({product:p,rule,estimate,status,busy,submit}:{
     </select>
     <input name="value" type="number" min="0" step="0.01" max={limit/100} inputMode="decimal" aria-label={p.name+"分配数值"}
       required value={input} onChange={e=>setInput(e.target.value)}/>
-    <button className="agent-secondary" disabled={busy || !valid}>保存</button>
+    <button className="agent-secondary" disabled={busy || !valid || !changed}>保存</button>
     <div className="agent-trial" aria-live="polite">
       <small>{estimate?estimateLabels[estimate.source]:status}　{changed?"未保存试算":"按 1 件预估"}
         {changed && pool!=null && "　原规则自己留 "+money(pool-saved)}</small>
@@ -253,6 +266,10 @@ function TeamManager({agentId}:{agentId:string}) {
   const estimates=useEstimates(agentId,true);
   const [data,setData]=useState<TeamData|null>(null);
   const [selected,setSelected]=useState("");
+  const [creating,setCreating]=useState(false);
+  const [bulk,setBulk]=useState("");
+  const [revision,setRevision]=useState(0);
+  const preview=/^\d+(\.\d{1,2})?$/.test(bulk) && Number(bulk)<=100 ? Math.round(Number(bulk)*100) : null;
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
@@ -272,16 +289,19 @@ function TeamManager({agentId}:{agentId:string}) {
     setBusy(true); setError(""); setNotice("");
     try {
       const result=await agentRequest("/api/agent/team",{...input,expectedAgentId:agentId}) as {id?:string};
-      if (result.id) {setSelected(result.id);form?.reset();}
+      if (result.id) {setSelected(result.id);setCreating(false);form?.reset();}
       setData(await read());
+      if (form) {setBulk("");setRevision(n=>n+1);}
       setNotice(result.id?"账号已创建，请设置各商品佣金后再分享链接。":"已保存，历史订单不变。");
     } catch(e) {setError(errorMessage(e)+" 如提交结果不明，请先刷新核实。");}
     finally {setBusy(false);}
   }
   return <section id="agent-team" className="agent-card team-panel">
-    <h2>我的二级代理 <small>{data?.members.length ?? 0} 人</small></h2>
-    <p className="agent-hint">店铺将整笔推广佣金结给你。请按订单明细自行支付二级佣金。比例按你的佣金计算，固定金额按件计算，最多分出本单佣金。</p>
-    {data && <form onSubmit={e=>{
+    <div className="team-item">
+      <h2>二级代理 <small>{data?.members.length ?? 0} 人</small></h2>
+      {member && <button className="agent-secondary" disabled={busy} aria-expanded={creating} onClick={()=>setCreating(!creating)}>{creating?"取消创建":"＋ 新建代理"}</button>}
+    </div>
+    {data && (!member || creating) && <form onSubmit={e=>{
       e.preventDefault();
       const fields=new FormData(e.currentTarget);
       void save({action:"create",name:fields.get("name"),password:fields.get("password")},e.currentTarget);
@@ -293,28 +313,45 @@ function TeamManager({agentId}:{agentId:string}) {
     {error && <p role="alert" className="agent-error">{error}</p>}
     {notice && <p role="status" className="agent-notice">{notice}</p>}
     {data && member && <>
-      <div className="team-choice">
-        <select aria-label="选择二级代理" disabled={busy} value={member.id} onChange={e=>{setSelected(e.target.value);setNotice("");setError("");}}>
+      <div className="team-choice team-member">
+        <strong>当前代理</strong>
+        <select aria-label="选择二级代理" disabled={busy} value={member.id} onChange={e=>{setSelected(e.target.value);setBulk("");setNotice("");setError("");}}>
           {data.members.map(m=><option key={m.id} value={m.id}>{m.name}（{m.status==="active"?"正常":"停用"}）</option>)}
         </select>
+        <button className="agent-secondary" disabled={member.status!=="active"} onClick={async()=>{
+          const url="https://musetoken.store/?ref="+member.referralCode;
+          try {await navigator.clipboard.writeText(url);setNotice("已复制二级推广链接");}
+          catch {window.prompt("请手动复制推广链接",url);}
+        }}>复制推广链接</button>
+      </div>
+      <details key={member.id} className="team-account">
+        <summary>登录账号与启停管理</summary>
+        <div className="team-choice">
+        <code>{member.referralCode}</code>
         <button className="agent-secondary" disabled={busy} onClick={()=>{
           if (member.status==="active" && !confirm("停用后该代理无法登录，推广链接也将失效。确定停用？")) return;
           void save({action:"status",memberId:member.id,status:member.status==="active"?"disabled":"active"});
         }}>{member.status==="active"?"停用":"启用"}</button>
       </div>
-      <p>登录账号 <code>{member.referralCode}</code></p>
-      <div className="team-choice">
-        <input aria-label="二级推广链接" readOnly value={"https://musetoken.store/?ref="+member.referralCode} onFocus={e=>e.target.select()}/>
-        <button className="agent-secondary" disabled={member.status!=="active"} onClick={async()=>{
-          try {await navigator.clipboard.writeText("https://musetoken.store/?ref="+member.referralCode);setNotice("已复制二级推广链接");}
-          catch {setError("请手动复制上方链接");}
-        }}>复制链接</button>
-      </div>
-      <p className="agent-hint">每行按一件试算，实际以订单结算为准。未设置时全部归你。切换账号前请先保存。</p>
+      </details>
+      <form className="team-bulk" onSubmit={e=>{
+        e.preventDefault();
+        if (preview===null || !confirm("确认把「"+member.name+"」当前全部 "+data.products.length+" 款商品改为分给二级 "+preview/100+"% 的佣金？将覆盖原有固定金额和比例，仅影响新订单。")) return;
+        void save({action:"rule",memberId:member.id,productKeys:data.products.map(p=>p.productKey),mode:"percent",value:preview},e.currentTarget);
+      }}>
+        <label>全部商品 · 从我的佣金中分给二级
+          <input aria-label="全部商品分佣比例" inputMode="decimal" placeholder="0–100" disabled={busy} value={bulk} onChange={e=>{setBulk(e.target.value);setNotice("");}}/> %
+        </label>
+        <button className="agent-primary" disabled={busy || preview===null || !data.products.length}>应用到全部 {data.products.length} 款</button>
+        {bulk && <button type="button" disabled={busy} className="agent-secondary" onClick={()=>setBulk("")}>取消</button>}
+        {bulk && <small role="status">{preview===null?"请输入 0 到 100，最多两位小数。":"下方为试算。应用后覆盖现有规则，后续新品需另设。"}</small>}
+      </form>
+      <h3>单件收益预估</h3>
+      <p className="agent-hint">未设置时佣金全归你。二级佣金由你支付。</p>
       {data.products.map(p=>{
         const rule=data.rules.find(r=>r.memberId===member.id && r.productKey===p.productKey);
-        return <TeamRuleEditor key={[member.id,p.productKey,rule?.mode,rule?.value].join(":")}
-          product={p} rule={rule} busy={busy} status={estimates.status}
+        return <TeamRuleEditor key={[revision,member.id,p.productKey,rule?.mode,rule?.value].join(":")}
+          product={p} rule={rule} preview={preview} busy={busy} status={estimates.status}
           estimate={estimates.items.find(i=>i.productKey===p.productKey && i.priceCents===p.priceCents)}
           submit={(mode,value)=>void save({action:"rule",memberId:member.id,productKey:p.productKey,mode,value})}/>;
       })}
