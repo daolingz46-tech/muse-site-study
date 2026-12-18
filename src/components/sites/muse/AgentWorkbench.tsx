@@ -10,11 +10,12 @@ import {
   FileImage, HandCoins, Link2, LogOut, MessageCircle, ReceiptText, RefreshCw, Search,
   ShieldCheck, Smartphone, Store, Tags, Users, UploadCloud, Wallet,
 } from "lucide-react";
+import { memberShare, type EarningsEstimate, type ShareMode } from "@/lib/agent-earnings";
 import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
 
 type Agent = { role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
-type AgentOrder = { memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
+type AgentOrder = { memberId?:string;amountCents?:number; memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 type Withdrawal = { id: string; amountCents: number; status: string; requestedAt: number; dueAt: number | null };
 type PendingWithdrawal = { requestId: string; amountCents: number; uncertain: boolean; payoutCodeId: string };
@@ -173,7 +174,83 @@ type TeamData = {
   products:Pick<AgentPrice,"name"|"priceCents"|"productKey">[];
 };
 
+const estimateLabels = {quote:"当前报价",stock:"库存均价",history:"历史采购价",fixed:"固定佣金",missing:"成本或佣金待确认"};
+
+function useEstimates(agentId:string, enabled:boolean) {
+  const [items,setItems]=useState<EarningsEstimate[]>([]);
+  const [status,setStatus]=useState("正在估算…");
+  useEffect(()=>{
+    if (!enabled) return;
+    let active=true, running=false;
+    const load=async()=>{
+      if (document.hidden || running) return;
+      running=true;
+      try {
+        const result=await agentRequest("/api/agent/estimates") as {agentId:string;items:EarningsEstimate[]};
+        if (result.agentId!==agentId || !Array.isArray(result.items)) throw new Error();
+        if (active) {setItems(result.items);setStatus("暂无法估算");}
+      } catch {
+        if (active) {setItems([]);setStatus("估算暂不可用");}
+      } finally {running=false;}
+    };
+    void load();
+    const timer=setInterval(load,60000);
+    document.addEventListener("visibilitychange",load);
+    return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
+  },[agentId,enabled]);
+  return {items,status};
+}
+
+function EarningsRow({pool,share}:{pool:number;share:number}) {
+  return <div className="agent-earnings">
+    <span>分配前<strong>{money(pool)}</strong></span>
+    <span>给二级<strong>{money(share)}</strong></span>
+    <span>自己留<strong>{money(pool-share)}</strong></span>
+  </div>;
+}
+
+function TeamRuleEditor({product:p,rule,estimate,status,busy,submit}:{
+  product:TeamData["products"][number];rule?:TeamRule;estimate?:EarningsEstimate;
+  status:string;busy:boolean;submit:(mode:ShareMode,value:number)=>void;
+}) {
+  const [mode,setMode]=useState<ShareMode>(rule?.mode ?? "fixed");
+  const [input,setInput]=useState(rule?String(rule.value/100):"");
+  const [trial,setTrial]=useState("");
+  const value=Math.round(Number(input)*100);
+  const changed=mode!==(rule?.mode ?? "fixed") || input!== (rule?String(rule.value/100):"");
+  const limit=mode==="percent"?10000:p.priceCents;
+  const valid=/^\d+(\.\d{1,2})?$/.test(input) && value<=limit;
+  const pool=estimate?.cents ?? (/^\d{1,7}(\.\d{1,2})?$/.test(trial)?Math.round(Number(trial)*100):null);
+  const share=pool==null || (!valid && (input || changed))?null:memberShare(pool,mode,value);
+  const saved=pool!=null && rule?memberShare(pool,rule.mode,rule.value):0;
+  return <form className="team-rule" onSubmit={e=>{
+    e.preventDefault();
+    if(valid) submit(mode,value);
+  }}>
+    <div><strong>{p.name}</strong><p>统一售价 {money(p.priceCents)}　{rule?"已设 "+(rule.mode==="fixed"?money(rule.value)+"/件":rule.value/100+"%"):"未设置"}</p></div>
+    <select aria-label={p.name+"分配方式"} name="mode" value={mode} onChange={e=>{
+      setMode(e.target.value as ShareMode);setInput("");
+    }}>
+      <option value="fixed">固定（元/件）</option><option value="percent">佣金比例（%）</option>
+    </select>
+    <input name="value" type="number" min="0" step="0.01" max={limit/100} inputMode="decimal" aria-label={p.name+"分配数值"}
+      required value={input} onChange={e=>setInput(e.target.value)}/>
+    <button className="agent-secondary" disabled={busy || !valid}>保存</button>
+    <div className="agent-trial" aria-live="polite">
+      <small>{estimate?estimateLabels[estimate.source]:status}　{changed?"未保存试算":"按 1 件预估"}
+        {changed && pool!=null && "　原规则自己留 "+money(pool-saved)}</small>
+      {estimate?.cents==null && <label>假设分配前能赚（仅试算）
+        <input type="number" min="0" step="0.01" inputMode="decimal" placeholder="输入金额" value={trial} onChange={e=>setTrial(e.target.value)}/>
+      </label>}
+      {pool!=null && share!=null && <EarningsRow pool={pool} share={share}/>}
+      {pool!=null && share!=null && mode==="fixed" && value>pool && <p className="agent-warning">固定佣金超过预估收益，按本单收益封顶，你将不留利润。</p>}
+      {input && !valid && <p className="agent-warning">请输入 0 至 {limit/100} 的数值，最多两位小数。</p>}
+    </div>
+  </form>;
+}
+
 function TeamManager({agentId}:{agentId:string}) {
+  const estimates=useEstimates(agentId,true);
   const [data,setData]=useState<TeamData|null>(null);
   const [selected,setSelected]=useState("");
   const [busy,setBusy]=useState(false);
@@ -233,24 +310,13 @@ function TeamManager({agentId}:{agentId:string}) {
           catch {setError("请手动复制上方链接");}
         }}>复制链接</button>
       </div>
-      <p className="agent-hint">每行独立保存。未设置的商品不计二级佣金。切换账号前请先保存。</p>
+      <p className="agent-hint">每行按一件试算，实际以订单结算为准。未设置时全部归你。切换账号前请先保存。</p>
       {data.products.map(p=>{
         const rule=data.rules.find(r=>r.memberId===member.id && r.productKey===p.productKey);
-        return <form className="team-rule" key={[member.id,p.productKey,rule?.mode,rule?.value].join(":")} onSubmit={e=>{
-          e.preventDefault();
-          const fields=new FormData(e.currentTarget);
-          void save({action:"rule",memberId:member.id,productKey:p.productKey,mode:fields.get("mode"),value:Math.round(Number(fields.get("value"))*100)});
-        }}>
-          <div><strong>{p.name}</strong><p>统一售价 {money(p.priceCents)}　{rule ? rule.mode==="fixed"?money(rule.value)+"/件":rule.value/100+"%" : "未设置"}</p></div>
-          <select aria-label={p.name+"分配方式"} name="mode" defaultValue={rule?.mode ?? "fixed"} onChange={e=>{
-            const input=e.currentTarget.form?.querySelector("input");
-            if(input) input.value="";
-          }}>
-            <option value="fixed">固定（元/件）</option><option value="percent">佣金比例（%）</option>
-          </select>
-          <input name="value" type="number" min="0" step="0.01" inputMode="decimal" aria-label={p.name+"分配数值"} required defaultValue={rule?rule.value/100:""}/>
-          <button className="agent-secondary" disabled={busy}>保存</button>
-        </form>;
+        return <TeamRuleEditor key={[member.id,p.productKey,rule?.mode,rule?.value].join(":")}
+          product={p} rule={rule} busy={busy} status={estimates.status}
+          estimate={estimates.items.find(i=>i.productKey===p.productKey && i.priceCents===p.priceCents)}
+          submit={(mode,value)=>void save({action:"rule",memberId:member.id,productKey:p.productKey,mode,value})}/>;
       })}
     </>}
   </section>;
@@ -268,7 +334,9 @@ async function loadAgentDashboard() {
     nextWithdrawals:member?[]:readWithdrawals(withdrawals,current.id)};
 }
 
-function AgentCatalog({member}:{member:boolean}) {
+function AgentCatalog({agent}:{agent:Agent}) {
+  const member=agent.role==="member";
+  const estimates=useEstimates(agent.id,member || agent.role==="partner");
   const [prices, setPrices] = useState<AgentPrice[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -305,11 +373,17 @@ function AgentCatalog({member}:{member:boolean}) {
     {prices && !matching.length && <div className="agent-empty">{prices.length ? "没有匹配的商品" : "暂无推广商品"}</div>}
     {[...groups].map(([category, items]) => <div className="agent-category" key={category}>
       <h3>{category}</h3>
-      <div className="agent-price-grid">{items.map(item => <article key={item.productKey}>
+      <div className="agent-price-grid">{items.map(item => {
+        const estimate=estimates.items.find(i=>i.productKey===item.productKey && i.priceCents===item.priceCents);
+        return <article key={item.productKey}>
         <strong>{item.name}</strong>
         <span>售价 {money(item.priceCents)}</span>
         <span>{member ? <b>{item.splitBps != null ? "一级佣金的 "+item.splitBps/100+"%" : item.commissionCents==null?"未设置佣金":money(item.commissionCents)+" / 件"}</b> : item.rateBps != null ? <>毛利分佣 <b>{item.rateBps / 100}%</b></> : <>每单佣金 <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></>}</span>
-      </article>)}</div>
+        {(member || agent.role==="partner") && <strong className="agent-estimate">
+          {estimate?.cents!=null ? <>预计{member?"我能赚":"直推收益"} {money(estimate.cents)} / 件 <small>按{estimateLabels[estimate.source]}</small></>
+            : estimate?"暂无收益预估":estimates.status}
+        </strong>}
+      </article>;})}</div>
     </div>)}
   </section>;
 }
@@ -325,19 +399,28 @@ function commissionLabel(order: AgentOrder, member:boolean) {
   return stage + " · 佣金 " + money(order.commissionCents);
 }
 
-function OrderHistory({ orders,member }: { orders: AgentOrder[];member:boolean }) {
+function OrderHistory({ orders,member,partner }: { orders: AgentOrder[];member:boolean;partner:boolean }) {
+  const [channel,setChannel]=useState("");
+  const members=new Map(orders.flatMap(o=>o.memberId && o.memberName ? [[o.memberId,o.memberName] as const] : []));
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [limit, setLimit] = useState(8);
   const matches = orders.filter(item =>
-    (!status || item.status === status) && (item.code + " " + item.title).toLowerCase().includes(query.trim().toLowerCase())
+    (!channel || (item.memberId ?? "direct")===channel) && (!status || item.status === status) && (item.code + " " + item.title).toLowerCase().includes(query.trim().toLowerCase())
   );
+  const settled=matches.filter(o=>o.commissionCents!=null && ["pending","matured"].includes(o.commissionState));
+  const pool=settled.reduce((n,o)=>n+(o.commissionCents ?? 0),0);
+  const share=settled.reduce((n,o)=>n+(o.memberCents ?? 0),0);
   return <section className="agent-card" id="agent-orders">
     <div className="agent-card-heading">
       <h2><ReceiptText/>最近订单 <small>{matches.length} 笔</small></h2>
       <div className="agent-filters">
         <label className="agent-search"><Search/><input type="search" aria-label="搜索推广订单" placeholder="订单码或商品名称"
           value={query} onChange={event => { setQuery(event.target.value); setLimit(8); }}/></label>
+        {partner && <select aria-label="推广来源" value={channel} onChange={e=>{setChannel(e.target.value);setLimit(8);}}>
+          <option value="">全部来源</option><option value="direct">本人直推</option>
+          {Array.from(members,([id,name])=><option key={id} value={id}>{name}</option>)}
+        </select>}
         <select aria-label="订单状态" value={status} onChange={event => { setStatus(event.target.value); setLimit(8); }}>
           <option value="">全部状态</option>
           {Object.entries(statusNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -345,17 +428,25 @@ function OrderHistory({ orders,member }: { orders: AgentOrder[];member:boolean }
       </div>
     </div>
     <p className="agent-hint">最多显示最近 100 笔订单。{member?"由一级合伙人付款，明细不代表已到账。":"佣金以结算概览中的到账情况为准。"}</p>
+    {partner && settled.length>0 && <div className="agent-total">
+      <strong>筛选结果中已计佣的 {settled.length} 笔</strong>
+      <EarningsRow pool={pool} share={share}/>
+      <small>含待结算佣金，已排除冻结、冲正和成本待核实订单。二级由你自行支付。</small>
+    </div>}
     {!matches.length ? <div className="agent-empty">{orders.length ? "没有匹配的订单，请调整筛选条件" : "暂无推广订单"}</div> :
       <div className="agent-orders">{matches.slice(0, limit).map((order, index) => <article className="agent-order" key={order.code + "-" + order.createdAt + "-" + index}>
-        <div><strong>{order.title}</strong><p>订单码 {order.code} · {displayDate(order.createdAt)}</p></div>
+        <div><strong>{order.title}</strong><p>订单码 {order.code} · {displayDate(order.createdAt)}</p>
+          {order.amountCents!=null && <p>{order.quantity} 件　订单金额 {money(order.amountCents)}</p>}
+        </div>
         <div className="agent-order-end">
           <span className="agent-status" data-status={order.status}>{statusNames[order.status] || "状态待确认"}</span>
           <span>{commissionLabel(order,member)}</span>
           {order.memberName && <span>二级代理 {order.memberName}</span>}
           {order.splitMode && <span>{order.splitMode==="fixed"?money(order.splitValue ?? 0)+" × "+order.quantity+" 件":"按一级佣金的 "+(order.splitValue ?? 0)/100+"%"}</span>}
           {order.memberName && !order.splitMode && <span>未设置二级佣金</span>}
-          {order.memberName && order.splitMode && order.memberCents!=null && order.commissionCents!=null &&
-            ["pending","matured"].includes(order.commissionState) && <span>应付二级 {money(order.memberCents)}　本人保留 {money(order.commissionCents-order.memberCents)}</span>}
+          {partner && !order.memberName && <span>本人直推</span>}
+          {partner && order.commissionCents!=null && ["pending","matured"].includes(order.commissionState) &&
+            <EarningsRow pool={order.commissionCents} share={order.memberCents ?? 0}/>}
         </div>
       </article>)}</div>}
     {limit < matches.length && <button className="agent-secondary agent-more" type="button" onClick={() => setLimit(limit + 12)}>显示更多订单<ChevronDown/></button>}
@@ -566,10 +657,10 @@ export function AgentWorkbench() {
         <TeamManager key={agent.id} agentId={agent.id}/>
       </WorkspaceView>}
       <WorkspaceView active={view==="agent-orders"}>
-        <OrderHistory orders={orders} member={agent.role==="member"}/>
+        <OrderHistory orders={orders} member={agent.role==="member"} partner={agent.role==="partner"}/>
       </WorkspaceView>
       <WorkspaceView active={view==="agent-catalog"}>
-        <AgentCatalog key={agent.id} member={agent.role==="member"}/>
+        <AgentCatalog key={agent.id} agent={agent}/>
       </WorkspaceView>
       <WorkspaceView active={view==="agent-settlement"}>
       {balance && <BalanceOverview balance={balance}/>}

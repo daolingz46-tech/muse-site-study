@@ -1063,7 +1063,18 @@ test("订单、收款核实和交付的数据库流程", async t => {
       };
       const fixed=await place("fixed",120,800);
       const percent=await place("percent",5000,800);
+      const preview=async cookie=>{
+        const response=await call("/api/agent/estimates",undefined,cookie);
+        assert.equal(response.status,200);
+        assert.doesNotMatch(JSON.stringify(response.data),/costCents|supplier|rateBps|memberCents/);
+        return response.data.items.find(item=>item.productKey==="museAccount");
+      };
+      const gross=await preview(login.cookie);
+      assert.equal(gross.source,"quote");
+      assert.equal(gross.cents,319);
+      assert.equal((await preview(child.cookie)).cents,160);
       const capped=await place("fixed",500,2200);
+      assert.equal((await preview(child.cookie)).cents,319);
       assert.equal((await fixed()).memberCents,240);
       assert.equal((await percent()).memberCents,320);
       assert.equal((await capped()).memberCents,80);
