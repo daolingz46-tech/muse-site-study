@@ -35,7 +35,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     if (url.hostname === "tal.leadxus.org") {
       assert.equal(request.headers.get("authorization"), "Bearer " + fixtureKey);
       const id = url.pathname.split("/").at(-1);
-      const priceByProduct = new Map([[leadxusProducts.museWarranty.id,"600000"], [leadxusProducts.vietnamPlus30.id,"7420000"], [leadxusProducts.gmailAccount.id,"750000"]]);
+      const priceByProduct = new Map([[leadxusProducts.museWarranty.id,"600000"], [leadxusProducts.vietnamPlus30.id,"7423000"], [leadxusProducts.gmailAccount.id,"750000"], [leadxusProducts.geminiPro3m.id,"2210000"]]);
       if (id === "d800571c-94b6-4aa1-9a02-900f8e46b7f1") {
         assert.equal(request.method, "GET");
         geminiStockReads++;
@@ -60,7 +60,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       }
       const order = [...leadxusOrders.values()].find(o=>o.order_id===id);
       assert.ok(order);
-      const credentials = order.product.id === leadxusProducts.museWarranty.id ? "muse-fixture@example.com----fixture-pass----https://inbox.example.com/otp" : "account-fixture@example.com|fixture-password|fixture-2fa";
+      const credentials = order.product.id === leadxusProducts.geminiPro3m.id ? "CDK-fixture-code" : order.product.id === leadxusProducts.museWarranty.id ? "muse-fixture@example.com----fixture-pass----https://inbox.example.com/otp" : "account-fixture@example.com|fixture-password|fixture-2fa";
       return Response.json({success:true,data:{...order,status:leadxusStatus,delivery:leadxusStatus==="completed"?{items:Array.from({length:order.quantity},(_,index)=>({credentials:index?credentials.replace("fixture","fixture-"+index):credentials,instructions:"<script>upstream-brand</script>"}))}:null}});
     }
     if (url.hostname === "www.16688.com.cn") {
@@ -441,13 +441,13 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call(detailPath)).status,401);
     assert.equal((await call("/api/admin/leadxus-catalog?id=invalid",undefined,session)).status,400);
     const detail = await call(detailPath,undefined,session);
-    assert.equal(detail.data.products[0].variants[0].micros,"7420000");
+    assert.equal(detail.data.products[0].variants[0].micros,"7423000");
     const commissionCatalog = (await call("/api/admin/agents", undefined, session)).data.products;
     assert.equal(commissionCatalog.find(item => item.productKey === "museAccount").priceCents, 1200);
     assert.equal(commissionCatalog.find(item => item.productKey === "gpt:vietnamPlus30").priceCents, 9000);
     assert.ok(!commissionCatalog.some(item => ["museAccountBasic", "gpt:halfPriceTopup", "gpt:halfPriceAccountOneMonth"].includes(item.productKey)));
     const purchaseBefore = supplierPurchases;
-    for (const [product, planId, amount, cost] of [["muse","warranty",1200,402],["gpt","vietnamPlus30",9000,4976],["gpt","gmailAccount",1580,503]]) {
+    for (const [product, planId, amount, cost] of [["muse","warranty",1200,402],["gpt","vietnamPlus30",9000,4978],["gpt","gmailAccount",1580,503]]) {
       const email = planId+"-leadxus@example.com";
       const created = await call("/api/orders",{product,planId,email,method:"wechat",acceptedTerms:true,requestId:randomUUID()});
       assert.equal(created.status,201);
@@ -463,7 +463,12 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal((await call("/api/admin/supplier-deliver",{...purchase,expectedMicros:"1"},session)).status,409);
       assert.equal(leadxusOrders.has(id),false);
       if (planId==="vietnamPlus30") {
+        assert.equal(created.data.title,"GPT Plus 成品号 · 1 个月全程质保");
+        assert.equal(quote.data.usd,"7.423");
         leadxusAvailable=false;
+        const unavailable = (await call("/api/admin/catalog-suppliers",{key:planId},session)).data.items[0];
+        assert.equal(unavailable.available,false);
+        assert.equal(unavailable.usd,"7.423");
         assert.equal((await call("/api/admin/supplier-preview",{id},session)).status,409);
         leadxusAvailable=true;
         assert.equal(leadxusOrders.has(id),false);
@@ -511,7 +516,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const gpt = await create("gpt","vietnamPlus30","bulk-plus@example.com");
     assert.equal(gpt.amountCents,18000);
     let quote = (await call("/api/admin/supplier-preview",{id:gpt.id},session)).data;
-    assert.equal(quote.micros,"14840000");
+    assert.equal(quote.micros,"14846000");
     assert.equal((await call("/api/admin/supplier-deliver",{id:gpt.id,expectedGoodsNo:quote.goodsNo,expectedMicros:quote.micros,expectedVariantId:quote.variantId},session)).status,200);
     assert.equal(leadxusOrders.get(gpt.id).quantity,2);
     assert.match(sentMessages.findLast(m=>m.to==="bulk-plus@example.com").text,/fixture-1/);
@@ -1447,6 +1452,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const external = { id: historical.data.id, checked:true, note:"核对买家已经收到兑换码" };
     assert.equal((await call("/api/admin/confirm-external-delivery", external, session)).status, 409);
     assert.equal((await call("/api/admin/update", { id: historical.data.id, action: "confirm" }, session)).status, 200);
+    await db.prepare("UPDATE orders SET supplierProvider=NULL WHERE id=?").bind(historical.data.id).run();
     assert.equal((await call("/api/admin/supplier-preview", { id: historical.data.id }, session)).status, 409);
     assert.equal((await call("/api/admin/confirm-external-delivery", external, session)).status, 200);
     assert.equal((await call("/api/admin/confirm-external-delivery", external, session)).status, 409);
@@ -1503,5 +1509,30 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(mail.length, 2);
     assert.ok(mail.every(entry => entry.text.includes(stock.redeemUrl)));
     for (const card of stock.cards.split("\n")) assert.equal(mail.filter(entry => entry.text.includes(card)).length, 1);
+
+    const apiOrder = await buy({ expectedUnitPriceCents:12000, quantity:2 });
+    const id = apiOrder.data.id;
+    const previewApi = () => call("/api/admin/supplier-preview",{id},session);
+    assert.equal((await previewApi()).status,409);
+    assert.equal((await call("/api/admin/update",{id,action:"confirm"},session)).status,200);
+    const quote = (await previewApi()).data;
+    assert.equal(quote.goodsNo,leadxusProducts.geminiPro3m.id);
+    assert.equal(quote.usd,"4.42");
+    const purchase = {id,expectedGoodsNo:quote.goodsNo,expectedMicros:quote.micros,expectedVariantId:quote.variantId};
+    const send = data => call("/api/admin/supplier-deliver",data,session);
+    assert.equal((await send({...purchase,expectedMicros:"1"})).status,409);
+    assert.equal(leadxusOrders.has(id),false);
+    const before = leadxusOrders.size;
+    leadxusTimeout=true;
+    assert.equal((await send(purchase)).status,502);
+    leadxusTimeout=false;
+    assert.equal((await send({id})).status,200);
+    assert.equal((await send({id})).status,409);
+    assert.equal(leadxusOrders.size,before+1);
+    const message = sentMessages.filter(entry=>entry.to===payload.email && entry.purpose==="buyer_delivery").at(-1);
+    assert.ok(message.text.includes("CDK-fixture-code") && message.text.includes("CDK-fixture-1-code"));
+    assert.ok(message.html.includes("https://bullshit.services/g3m"));
+    assert.doesNotMatch(message.html,/upstream-brand|tal\.leadxus/);
+    assert.equal((await db.prepare("SELECT costCents FROM order_procurement_cost WHERE orderId=?").bind(id).first()).costCents,2964);
   });
 });

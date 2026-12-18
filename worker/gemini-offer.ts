@@ -1,9 +1,9 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { geminiPro, maxOrderQuantity, type GeminiOffer, type GeminiSupplierStock } from "../src/lib/products";
-import { LeadxusError, leadxusConfigured, leadxusQuote } from "./leadxus";
+import { LeadxusError, leadxusProducts, leadxusConfigured, leadxusQuote } from "./leadxus";
 
 export const geminiInventory = "gemini:pro-3m";
-const geminiSupplierId = "d800571c-94b6-4aa1-9a02-900f8e46b7f1";
+const geminiSupplierId = leadxusProducts.geminiPro3m.id;
 const supplierStockTtlMs = 30_000;
 let supplierStock: { expiresAt: number; result: Promise<GeminiSupplierStock> } | undefined;
 
