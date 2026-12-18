@@ -15,6 +15,7 @@ import { geminiPro, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
 import {trackProduct} from "./traffic-client";
 import { VisitSourceQuestion } from "./VisitSourceQuestion";
+import { AnnouncementBar } from "./AnnouncementBar";
 
 type Product = keyof typeof productPaths;
 const productTabs = [
@@ -158,6 +159,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [quantity, setQuantity] = useState(1);
   const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
   const [error, setError] = useState("");
+  const [hasAnnouncement, setHasAnnouncement] = useState(false);
   useEffect(() => {
     const onPopState = () => {
       if (/(?:order|token)=/.test(window.location.hash)) return;
@@ -492,7 +494,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const logoAlt = product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志";
 
   return (
-    <div className="muse-storefront">
+    <div className={`muse-storefront${hasAnnouncement ? " has-announcement" : ""}`}>
+      <AnnouncementBar onSelectProduct={selectProduct} onVisibilityChange={setHasAnnouncement} />
       <header className="muse-header">
         <Link className="muse-wordmark" href="/" aria-label={`${storeName}首页`} draggable={false} onDragStart={event => event.preventDefault()}>
           <Image src={assetBase + "/sites/muse/store-logo.png"} width={34} height={34} alt="" draggable={false} />

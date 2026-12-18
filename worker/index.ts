@@ -3,6 +3,7 @@ import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
 import { geminiInventory, geminiOfferQuery, getGeminiOffer, getGeminiSupplierStock } from "./gemini-offer";
 import { geminiPro, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
+import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { deliveryEmail } from "./delivery-email";
 import { LeadxusError, leadxusConfigured, leadxusCostCents, leadxusProduct, leadxusQuote, placeLeadxusOrder, readLeadxusOrder } from "./leadxus";
@@ -35,6 +36,32 @@ const maxFileBytes = 15_000_000, maxMailBytes = 20_000_000, chunkBytes = 1_000_0
 const fileTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/quicktime", "video/webm"]);
 const tutorialImagePattern = /^https:\/\/musetoken\.store\/api\/tutorial-images\/[a-f0-9-]{36}$/;
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+async function readSiteAnnouncement(db: Env["DB"]): Promise<SiteAnnouncement> {
+  try {
+    const row = await db.prepare("SELECT enabled,badge,message,ctaLabel,ctaHref,theme,dismissible,updatedAt FROM site_announcement WHERE id='primary'")
+      .first<Record<string, unknown>>();
+    return normalizeAnnouncement(row) ?? defaultAnnouncement;
+  } catch {
+    return defaultAnnouncement;
+  }
+}
+async function saveSiteAnnouncement(db: Env["DB"], input: Record<string, unknown>): Promise<SiteAnnouncement> {
+  const enabled = Boolean(input.enabled);
+  const badge = str(input.badge, 24);
+  const message = str(input.message, 180);
+  const ctaLabel = str(input.ctaLabel, 24);
+  const ctaHref = str(input.ctaHref, 300);
+  const theme = isAnnouncementTheme(input.theme) ? input.theme : "muse-blue";
+  const dismissible = input.dismissible === undefined ? true : Boolean(input.dismissible);
+  if (enabled && !message) throw new HttpError(400, "开启公告栏时必须填写公告文案");
+  if (!isSafeAnnouncementHref(ctaHref)) throw new HttpError(400, "跳转链接仅支持站内路径（如 /gemini/）或 https:// 网址");
+  if (ctaLabel && !ctaHref) throw new HttpError(400, "填写按钮文字后，请同时填写跳转链接");
+  const now = Date.now();
+  await db.prepare("CREATE TABLE IF NOT EXISTS site_announcement (id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, badge TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '', ctaLabel TEXT NOT NULL DEFAULT '', ctaHref TEXT NOT NULL DEFAULT '', theme TEXT NOT NULL DEFAULT 'muse-blue', dismissible INTEGER NOT NULL DEFAULT 1, updatedAt INTEGER NOT NULL)").run();
+  await db.prepare("INSERT INTO site_announcement(id,enabled,badge,message,ctaLabel,ctaHref,theme,dismissible,updatedAt) VALUES('primary',?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,badge=excluded.badge,message=excluded.message,ctaLabel=excluded.ctaLabel,ctaHref=excluded.ctaHref,theme=excluded.theme,dismissible=excluded.dismissible,updatedAt=excluded.updatedAt")
+    .bind(enabled ? 1 : 0, badge, message, ctaLabel, ctaHref, theme, dismissible ? 1 : 0, now).run();
+  return { enabled, badge, message, ctaLabel, ctaHref, theme, dismissible, updatedAt: now };
+}
 function validateTutorial(value: unknown): TutorialBlock[] {
   if (!Array.isArray(value) || value.length > 30) throw new HttpError(400, "教程内容最多 30 段");
   return value.map(item => {
@@ -1198,6 +1225,13 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const recent = await env.DB.prepare("SELECT id,page,source,device,createdAt FROM visits ORDER BY createdAt DESC LIMIT 50").all();
     return json({ summary, recent: recent.results });
   }
+  if (path === "/api/admin/announcement" && request.method === "GET") {
+    return json({ announcement: await readSiteAnnouncement(env.DB) });
+  }
+  if (path === "/api/admin/announcement" && request.method === "POST") {
+    const saved = await saveSiteAnnouncement(env.DB, await body(request));
+    return json({ ok: true, announcement: saved });
+  }
   if (path === "/api/admin/tutorial" && request.method === "GET") {
     const row = await env.DB.prepare("SELECT title,blocks,updatedAt FROM tutorials WHERE id='muse-account'").first<{ title: string; blocks: string; updatedAt: number }>();
     return json(row ? { title: row.title, blocks: JSON.parse(row.blocks), updatedAt: row.updatedAt } : { title: "Muse 成品账号使用教程", blocks: [], updatedAt: null });
@@ -1628,6 +1662,9 @@ const worker = {
       if (path === "/api/health" && request.method === "GET") {
         await env.DB.prepare("SELECT id FROM orders LIMIT 1").all();
         return withCors(json({ ok: true, service: "muse-store", checkedAt: Date.now() }));
+      }
+      if (path === "/api/announcement" && request.method === "GET") {
+        return withCors(json({ announcement: await readSiteAnnouncement(env.DB) }, 200, { "Cache-Control": "no-store" }));
       }
       if (path === "/api/catalog/gemini" && request.method === "GET") {
         const now = Date.now();

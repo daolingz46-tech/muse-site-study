@@ -9,6 +9,8 @@ import "./workbench.css";
 import {TrafficPanel,OrderTraffic} from "./TrafficPanel";
 import dynamic from "next/dynamic";
 import { OrderOverview, OwnerHeader, type OwnerSection, type OrderSummary } from "./OwnerNavigation";
+import { AnnouncementEditor } from "./AnnouncementEditor";
+import { defaultAnnouncement, normalizeAnnouncement, type SiteAnnouncement } from "@/lib/announcement";
 import "./owner-workbench.css";
 
 const ProductManager = dynamic(() => import("./ProductManager").then(mod => mod.ProductManager), {
@@ -112,6 +114,7 @@ export function Workbench() {
   const [attachmentReady, setAttachmentReady] = useState<boolean | null>(null);
   const [emailTestBusy, setEmailTestBusy] = useState(false);
   const [tutorial, setTutorial] = useState<Tutorial | null>(null);
+  const [announcement, setAnnouncement] = useState<SiteAnnouncement | null>(null);
   const [mailOrder, setMailOrder] = useState<AdminOrder | null>(null), [card, setCard] = useState(""), [includeTutorial, setIncludeTutorial] = useState(true);
   const [mailSources, setMailSources] = useState<{goodsNo: string; instructions: string}[]>([]);
   const [mailGoodsNo, setMailGoodsNo] = useState(""), [mailInstructions, setMailInstructions] = useState("");
@@ -316,6 +319,7 @@ export function Workbench() {
     if (auth !== "ready") return;
     let active = true;
     void api("tutorial").then((data: Tutorial) => { if (active) setTutorial(data); }).catch(() => { if (active) setTutorial({ title: "Muse 成品账号使用教程", blocks: [], updatedAt: null }); });
+    void api("announcement").then((data: { announcement?: SiteAnnouncement }) => { if (active) setAnnouncement(normalizeAnnouncement(data?.announcement) ?? defaultAnnouncement); }).catch(() => { if (active) setAnnouncement(defaultAnnouncement); });
     return () => { active = false; };
   }, [auth]);
   useEffect(() => {
@@ -745,6 +749,7 @@ export function Workbench() {
     <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2><p>匿名统计访问次数，不记录访客姓名、联系方式或完整来源网址。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map(visit => <div className="wb-visit-row" key={visit.id}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{visitSourceLabels[visit.source] || "其他网站"}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
     </div>
     <div hidden={section !== "settings"}>
+      {announcement && <AnnouncementEditor announcement={announcement} onSaved={setAnnouncement} />}
       <section className="wb-visitors">
         <h2>订单提醒</h2>
         <p>新订单和买家反馈付款时提醒你。iPhone 请在 Safari 中将工作台添加到主屏幕，再从主屏幕打开并开启推送。</p>
