@@ -437,6 +437,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(item.supplier, stockId);
     }
     assert.ok(!catalog.some(item => ["museBasic", "halfPriceTopup", "halfPriceAccountOneMonth"].includes(item.key)));
+    const detailPath = "/api/admin/leadxus-catalog?id=" + leadxusProducts.vietnamPlus30.id;
+    assert.equal((await call(detailPath)).status,401);
+    assert.equal((await call("/api/admin/leadxus-catalog?id=invalid",undefined,session)).status,400);
+    const detail = await call(detailPath,undefined,session);
+    assert.equal(detail.data.products[0].variants[0].micros,"7420000");
     const commissionCatalog = (await call("/api/admin/agents", undefined, session)).data.products;
     assert.equal(commissionCatalog.find(item => item.productKey === "museAccount").priceCents, 1200);
     assert.equal(commissionCatalog.find(item => item.productKey === "gpt:vietnamPlus30").priceCents, 9000);

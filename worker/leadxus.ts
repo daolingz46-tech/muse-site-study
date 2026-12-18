@@ -86,6 +86,29 @@ export function leadxusCostCents(value: string) {
   return Number((micros(value) * BigInt(67_057) + denominator / BigInt(2)) / denominator);
 }
 
+type CatalogEntry = Product & { name?: string; title?: string; description?: string };
+
+function summarizeProduct(product: CatalogEntry) {
+  const description = typeof product.description === "string" ? product.description : "";
+  return {
+    id: product.id, name: product.name || product.title, type: product.type,
+    available: product.available, requiresInput: product.parameters?.some(p => p.required),
+    mentionsAntigravity: /antigravity|反重力/i.test(description),
+    mentionsGoogleAIPro: /google ai pro/i.test(description),
+    variants: product.variants?.map(v => ({
+      id: v.id, available: v.available, usd: v.price?.usd, micros: v.price?.micros,
+    })),
+  };
+}
+
+export async function leadxusCatalog(key: string, id: string, page: number) {
+  if (id) return [summarizeProduct(await request<CatalogEntry>(key, "/products/" + encodeURIComponent(id)))];
+  const result = await request<CatalogEntry[] | {items?: CatalogEntry[]; products?: CatalogEntry[]}>(key, "/products?page=" + page + "&limit=100");
+  const items = Array.isArray(result) ? result : result.items ?? result.products;
+  if (!Array.isArray(items)) throw new LeadxusError("INVALID_CATALOG");
+  return items.map(summarizeProduct);
+}
+
 export async function leadxusQuote(key: string, productId: string, quantity = 1) {
   const product = await request<Product>(key, `/products/${encodeURIComponent(productId)}`);
   if (product.id !== productId || product.type !== "instant" || product.variants?.length !== 1 ||

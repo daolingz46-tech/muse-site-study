@@ -6,7 +6,7 @@ import { geminiPro, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPric
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { deliveryEmail } from "./delivery-email";
-import { LeadxusError, leadxusConfigured, leadxusCostCents, leadxusProduct, leadxusQuote, placeLeadxusOrder, readLeadxusOrder } from "./leadxus";
+import { leadxusCatalog, LeadxusError, leadxusConfigured, leadxusCostCents, leadxusProduct, leadxusQuote, placeLeadxusOrder, readLeadxusOrder } from "./leadxus";
 import { deriveAgentPassword, payoutDueAt } from "./agent-ledger";
 import { agentBalance, commissionReconciliation, withdrawalReservation } from "./agent-finance";
 
@@ -1120,6 +1120,18 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,'order_cost_manual',?)").bind(id,Date.now()),
     ]);
     return json({ok:true});
+  }
+  if (path === "/api/admin/leadxus-catalog" && request.method === "GET") {
+    const params = new URL(request.url).searchParams;
+    const id = params.get("id") || "", page = Number(params.get("page") || 1);
+    if ((id && !/^[a-f0-9-]{36}$/i.test(id)) || !Number.isInteger(page) || page < 1 || page > 100) throw new HttpError(400, "商品编号或页码无效");
+    if (!leadxusConfigured(env.LEADXUS_RESELLER_API_KEY)) throw new HttpError(503, "未配置货源");
+    try {
+      const products = await leadxusCatalog(env.LEADXUS_RESELLER_API_KEY, id, page);
+      return json({products}, 200, {"Cache-Control":"no-store"});
+    } catch (error) {
+      throw new HttpError(502, error instanceof LeadxusError ? error.code : "货源目录读取失败");
+    }
   }
   if (path === "/api/admin/catalog" && request.method === "GET") {
     const sales = await env.DB.prepare("SELECT product,title,supplierPlan,SUM(quantity) AS sales FROM orders WHERE paidAt IS NOT NULL GROUP BY product,title,supplierPlan").all<{product:string;title:string;supplierPlan:string|null;sales:number}>();
