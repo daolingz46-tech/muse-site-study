@@ -6,7 +6,7 @@ const browser = await chromium.launch({ channel: "chrome", headless: true });
 const referralCode = "a".repeat(32);
 let agentLoggedIn = false;
 let ordersAgentId = "test";
-let ownerLoggedIn = false;
+
 let withdrawalRequest;
 const pending = {id:"f".repeat(64),agentId:"test",agentName:"测试代理",amountCents:100,status:"pending",requestedAt:Date.now(),approvedAt:null,dueAt:null,paidAt:null};
 const agents = [];
@@ -27,8 +27,7 @@ try {
     if (url.pathname === "/api/agent/withdrawals") return agentLoggedIn ? respond({agentId:"test",withdrawals:[]}) : respond({message:"请登录"},401);
     if (url.pathname === "/api/admin/orders") return respond({ orders: [], count: { total: 0 }, page: 0, summary: { total: 0, awaiting: 0, processing: 0, completed: 0, revenueCents: 0, todayCents: 0 } });
     if (url.pathname === "/api/admin/agents") return respond({ agents, rules, products });
-    if (url.pathname === "/api/admin/owner-login") { ownerLoggedIn = true; return respond({ok:true}); }
-    if (url.pathname === "/api/admin/owner-withdrawals") return ownerLoggedIn ? respond({withdrawals:[pending],page:0,hasMore:false}) : respond({message:"请先验证店主审批密码"},401);
+    if (url.pathname === "/api/admin/owner-withdrawals") return respond({withdrawals:[pending],page:0,hasMore:false});
     if (url.pathname === "/api/admin/owner-withdrawal-action") { const input=route.request().postDataJSON(); if (input.action === "approve") { pending.status="approved";pending.approvedAt=Date.now();pending.dueAt=Date.now()+86400000; } return respond({ok:true}); }
     if (url.pathname === "/api/admin/agent-create") { agents.push({ id: "test", name: "测试代理", referralCode, status: "active", orderCount: 0, completedOrderCount: 0 }); return respond({ name: "测试代理", referralCode }); }
     if (url.pathname === "/api/admin/agent-rule") { const input = route.request().postDataJSON(); rules.splice(0, rules.length, { ...input, updatedAt: Date.now() }); return respond({ ok: true }); }
@@ -48,8 +47,7 @@ try {
   await expect(admin).toHaveURL(/\/admin\/agents\/$/);
   const section = admin.locator("#agent-management");
   await expect(section.getByRole("heading", { name: "代理概览" })).toBeVisible();
-  await section.getByLabel("店主审核密码").fill("test-owner-password");
-  await section.getByRole("button", { name: "认证店主身份" }).click();
+  await expect(section.getByLabel("店主审核密码")).toHaveCount(0);
   await expect(section.getByRole("button", { name: "批准提现" })).toBeVisible();
   await section.getByRole("button", { name: "批准提现" }).click();
   await expect(section.getByRole("button", { name: "锁定并开始人工打款" })).toBeDisabled();

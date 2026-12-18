@@ -16,7 +16,7 @@ type Withdrawal = { id: string; agentId: string; agentName: string; amountCents:
 type Commission = { orderId: string; code: string; agentName: string; amountCents: number | null; payoutInFlight: boolean; state: "active" | "held" | "refunded" | "unconfigured" };
 type AgentOrderDetail = { code:string; title:string; status:string; amountCents:number; target:string; contactEmail:string|null; createdAt:number; paidAt:number|null; completedAt:number|null; commissionCents:number|null; settlement:string; availableAt:number|null };
 function agentActionError(cause: unknown, fallback: string) {
-  return cause instanceof Error && "status" in cause && cause.status === 401 ? "请先完成下方店主认证，再操作代理或佣金设置。" : fallback;
+  return cause instanceof Error && "status" in cause && cause.status === 401 ? "工作台登录已过期，请重新登录。" : fallback;
 }
 
 class OwnerApiError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -93,31 +93,23 @@ function CommissionControls() {
 }
 
 function WithdrawalManagement() {
-  const [auth, setAuth] = useState<"loading" | "login" | "ready">("loading");
-  const [password, setPassword] = useState(""), [busy, setBusy] = useState(false);
+  const [loadState, setLoadState] = useState<"loading" | "error" | "ready">("loading");
+  const [busy, setBusy] = useState(false);
   const [clock, setClock] = useState(0);
   const [references, setReferences] = useState<Record<string, string>>({});
   const [verificationNotes, setVerificationNotes] = useState<Record<string, string>>({});
   const [rows, setRows] = useState<Withdrawal[]>([]), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [page, setPage] = useState(0), [hasMore, setHasMore] = useState(false);
   const load = useCallback(async (requestedPage: number) => {
-    try { const value = await ownerApi(`withdrawals?page=${requestedPage}`) as { withdrawals: Withdrawal[]; page: number; hasMore: boolean }; setRows(value.withdrawals); setPage(value.page); setHasMore(value.hasMore); setAuth("ready"); setError(""); }
-    catch (cause) { if (cause instanceof OwnerApiError && cause.status === 401) { setAuth("login"); setRows([]); } else { setError(cause instanceof Error ? cause.message : "读取失败"); setAuth("login"); } }
+    try { const value = await ownerApi(`withdrawals?page=${requestedPage}`) as { withdrawals: Withdrawal[]; page: number; hasMore: boolean }; setRows(value.withdrawals); setPage(value.page); setHasMore(value.hasMore); setLoadState("ready"); setError(""); }
+    catch (cause) {
+      setRows([]);
+      setLoadState("error");
+      setError(agentActionError(cause, "读取提现列表失败，请刷新重试。"));
+    }
   }, []);
   useEffect(() => { const timer = window.setTimeout(() => void load(0), 0); return () => window.clearTimeout(timer); }, [load]);
   useEffect(() => { const first = window.setTimeout(() => setClock(Date.now()), 0); const timer = window.setInterval(() => setClock(Date.now()), 30000); return () => { window.clearTimeout(first); window.clearInterval(timer); }; }, []);
-  async function login(event: FormEvent) {
-    event.preventDefault(); if (busy || !password) return; setBusy(true); setError(""); setNotice("");
-    try { await ownerApi("login", { password }); setPassword(""); await load(0); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "认证失败"); }
-    finally { setPassword(""); setBusy(false); }
-  }
-  async function logout() {
-    if (busy) return; setBusy(true); setNotice(""); setError("");
-    try { await ownerApi("logout", {}); setRows([]); setAuth("login"); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "退出失败，请重试"); }
-    finally { setBusy(false); }
-  }
   async function action(row: Withdrawal, operation: "approve" | "reject" | "begin_payout" | "mark_paid" | "mark_unknown" | "release_unpaid") {
     if (busy) return;
     const paymentReference = (references[row.id] || "").trim();
@@ -132,13 +124,12 @@ function WithdrawalManagement() {
     finally { setBusy(false); }
   }
   async function changePage(next: number) { if (busy || next < 0) return; setBusy(true); setNotice(""); try { await load(next); } finally { setBusy(false); } }
-  return <div id="payout-review" className="wb-withdrawals"><div className="wb-agent-section-title"><h3>代理提现审核</h3>{auth === "ready" && <div className="wb-withdrawal-actions"><button className="wb-action" type="button" disabled={busy} onClick={() => void changePage(page)}>刷新</button><button className="wb-action" type="button" disabled={busy} onClick={() => void logout()}>退出店主认证</button></div>}</div>
+  return <div id="payout-review" className="wb-withdrawals"><div className="wb-agent-section-title"><h3>代理提现审核</h3><button className="wb-action" type="button" disabled={busy} onClick={() => void changePage(page)}>刷新</button></div>
     <p className="wb-agent-help">批准后的北京时间次日，先锁定提现，再线下人工转账；确认成功后填写真实转账流水号。系统不会自动转账。</p>
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-agent-success" role="status">{notice}</p>}
-    {auth === "loading" && <p>正在检查店主认证…</p>}
-    {auth === "login" && <form id="commission-review" className="wb-owner-login" onSubmit={login}><label>店主审核密码<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required/></label><button className="wb-primary" disabled={busy}>{busy ? "认证中…" : "认证店主身份"}</button><p>提现审核和佣金风险管理需使用单独的店主密码。</p></form>}
-    {auth === "ready" && <CommissionControls/>}
-    {auth === "ready" && (rows.length ? <div className="wb-withdrawal-list">{rows.map(row => <article className="wb-withdrawal-card" key={row.id}>
+    {loadState === "loading" && <p>正在读取提现申请…</p>}
+    <CommissionControls/>
+    {loadState === "ready" && (rows.length ? <div className="wb-withdrawal-list">{rows.map(row => <article className="wb-withdrawal-card" key={row.id}>
       <div className="wb-agent-card-heading"><strong>{row.agentName}</strong><strong>¥{formatMoney(row.amountCents)}</strong></div>
       <p>收款方式：{row.payoutMethod === "alipay" ? "支付宝" : row.payoutMethod === "wechat" ? "微信" : "旧申请未提供，请联系代理"}</p>{row.payoutCodeId && <details><summary>查看收款码</summary><Image unoptimized width={240} height={240} src={storeApiUrl(`/api/admin/owner-payout-code?withdrawalId=${encodeURIComponent(row.id)}`)} alt={`${row.agentName}的收款码`} className="wb-payout-preview"/></details>}<p>状态：{withdrawalStatus[row.status] || row.status}</p><p>申请：{ownerDate(row.requestedAt)} · 批准：{ownerDate(row.approvedAt)} · 可安排打款：{ownerDate(row.dueAt)}（北京时间）</p>{row.paidAt && <p>打款记录：{ownerDate(row.paidAt)}</p>}
       {row.status === "unknown" && <p className="wb-error">打款结果待核查。请先查明转账状态，切勿重复打款；确认成功后填写真实流水号。</p>}
@@ -151,7 +142,7 @@ function WithdrawalManagement() {
       {(row.status === "paying" || row.status === "unknown") && <form className="wb-payment-reference" onSubmit={event => { event.preventDefault(); void action(row, "mark_paid"); }}><label>实际转账流水号<input value={references[row.id] || ""} onChange={event => setReferences(current => ({ ...current, [row.id]: event.target.value }))} minLength={6} maxLength={100} autoComplete="off" required/></label><button className="wb-primary" disabled={busy}>确认已人工打款</button></form>}
       {row.status === "unknown" && <form className="wb-payment-reference" onSubmit={event => { event.preventDefault(); void action(row, "release_unpaid"); }}><label>确认没有转账的核查说明（10 至 500 字）<textarea value={verificationNotes[row.id] || ""} onChange={event => setVerificationNotes(current => ({ ...current, [row.id]: event.target.value }))} minLength={10} maxLength={500} required/></label><p>只在核对后确认没有转账时使用，提交前将再次要求确认。</p><button className="wb-action" disabled={busy}>确认未转账并释放</button></form>}
     </article>)}</div> : <p className="wb-agent-help">当前页暂无提现申请。</p>)}
-    {auth === "ready" && <div className="wb-withdrawal-pagination"><p className="wb-agent-help">待处理申请优先，每页最多 50 条。处理后列表顺序可能变化，请返回第一页复查。</p><div className="wb-withdrawal-actions"><button className="wb-action" type="button" disabled={busy || page === 0} onClick={() => void changePage(page - 1)}>上一页</button><span>第 {page + 1} 页</span><button className="wb-action" type="button" disabled={busy || !hasMore} onClick={() => void changePage(page + 1)}>下一页</button></div></div>}
+    {loadState === "ready" && <div className="wb-withdrawal-pagination"><p className="wb-agent-help">待处理申请优先，每页最多 50 条。处理后列表顺序可能变化，请返回第一页复查。</p><div className="wb-withdrawal-actions"><button className="wb-action" type="button" disabled={busy || page === 0} onClick={() => void changePage(page - 1)}>上一页</button><span>第 {page + 1} 页</span><button className="wb-action" type="button" disabled={busy || !hasMore} onClick={() => void changePage(page + 1)}>下一页</button></div></div>}
   </div>;
 }
 
@@ -281,7 +272,7 @@ export function AgentManagement({ api }: { api: Api }) {
   const visibleAgents = agents.filter(agent => agent.name.toLowerCase().includes(search.trim().toLowerCase()));
   return <section className="wb-visitors wb-agents" id="agent-management" aria-labelledby="agent-heading">
     <div className="wb-visitor-heading"><div><h2 id="agent-heading">代理概览</h2><p>管理代理、推广链接与每个商品的佣金规则。</p></div><button className="wb-action" type="button" onClick={() => void load()} disabled={busy}>刷新</button></div>
-    <div className="wb-agent-explainer">创建或停用代理、修改佣金和审核提现，都需要<a href="#payout-review">店主认证</a>。</div>
+
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-agent-success" role="status">{notice}</p>}
     {!data && !error && <p>正在加载代理信息…</p>}
     {data && <>
