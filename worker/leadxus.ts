@@ -32,6 +32,7 @@ type Product = {
   id: string;
   type: "instant" | "manual";
   available: boolean;
+  stock_status?: string;
   min_quantity?: number;
   max_quantity?: number;
   variants: { id: string; available: boolean; price: Money }[];
@@ -136,13 +137,14 @@ export async function leadxusListing(key: string, productId: string, quantity = 
   if (product.id !== productId || product.type !== "instant" || product.variants?.length !== 1 ||
       product.parameters?.some(parameter => parameter.required)) throw new LeadxusError("PRODUCT_CHANGED");
   const variant = product.variants[0];
-  const available = product.available === true && variant.available === true;
+  const outOfStock = product.stock_status === "out_of_stock";
+  const available = !outOfStock && product.available === true && variant.available === true;
   if (typeof variant.id !== "string" || !variant.id || variant.id.length > 64) throw new LeadxusError("PRODUCT_CHANGED");
   if (available && ((product.min_quantity ?? 1) > quantity || (product.max_quantity ?? 50) < quantity)) throw new LeadxusError("INVALID_QUANTITY");
   const unitMicros = micros(variant.price?.micros);
   const expectedMicros = unitMicros * BigInt(quantity);
   return {
-    available, productAvailable: product.available, variantAvailable: variant.available,
+    available, outOfStock, productAvailable: product.available, variantAvailable: variant.available,
     goodsNo: productId, supplierName: "Leadxus", variantId: variant.id,
     usd: (Number(expectedMicros) / 1_000_000).toFixed(6).replace(/(\.\d{2}\d*?)0+$/, "$1"), micros: expectedMicros.toString(),
     total: leadxusCostCents(expectedMicros.toString()) / 100, quantity,

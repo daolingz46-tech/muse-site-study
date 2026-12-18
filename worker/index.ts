@@ -1155,7 +1155,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       if (!leadxusConfigured(credential)) return json({ quantity: 1, items: [{ ...entry, quoteMessage: "货源凭证尚未配置" }] });
       try {
         const quote = await leadxusListing(credential, resellerProduct.id);
-        return json({ quantity: 1, items: [{ ...entry, variantId: quote.variantId, productAvailable: quote.productAvailable, variantAvailable: quote.variantAvailable, priority: quote.available ? "首选" : "暂不可采购", available: quote.available, unitPrice: quote.total, total: quote.total, usd: quote.usd, quoteMessage: quote.available ? "有货，供应商未提供库存数量" : "API 暂不可采购，价格仅供参考" }] });
+        return json({ quantity: 1, items: [{ ...entry, stock: quote.outOfStock ? 0 : null, variantId: quote.variantId, productAvailable: quote.productAvailable, variantAvailable: quote.variantAvailable, priority: quote.available ? "首选" : quote.outOfStock ? "上游缺货" : "暂不可采购", available: quote.available, unitPrice: quote.total, total: quote.total, usd: quote.usd, quoteMessage: quote.available ? "有货，供应商未提供库存数量" : quote.outOfStock ? "Leadxus 返回缺货，补货后可重新询价" : "API 暂不可采购，价格仅供参考" }] });
       } catch (error) {
         const unavailable = error instanceof LeadxusError && error.code === "PRODUCT_UNAVAILABLE";
         return json({ quantity: 1, items: [{ ...entry, priority: unavailable ? "缺货" : entry.priority, stock: unavailable ? 0 : null, quoteMessage: unavailable ? "缺货" : "暂未取得报价，请重试" }] });

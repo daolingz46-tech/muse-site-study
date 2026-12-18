@@ -44,7 +44,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       if (url.pathname.includes("/products/")) {
         const micros = priceByProduct.get(id);
         assert.ok(micros);
-        return Response.json({success:true,data:{id,type:"instant",available:leadxusAvailable,variants:[{id:"one",available:leadxusAvailable,price:{micros}}],parameters:[]}});
+        return Response.json({success:true,data:{id,type:"instant",available:leadxusAvailable,stock_status:leadxusAvailable?"in_stock":"out_of_stock",variants:[{id:"one",available:leadxusAvailable,price:{micros}}],parameters:[]}});
       }
       if (request.method === "POST") {
         const input = await request.json();
@@ -442,7 +442,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/leadxus-catalog?id=invalid",undefined,session)).status,400);
     const detail = await call(detailPath,undefined,session);
     assert.equal(detail.data.products[0].variants[0].micros,"7423000");
-    assert.deepEqual(detail.data.products[0].availability,{available:true});
+    assert.deepEqual(detail.data.products[0].availability,{available:true,stock_status:"in_stock"});
     const commissionCatalog = (await call("/api/admin/agents", undefined, session)).data.products;
     assert.equal(commissionCatalog.find(item => item.productKey === "museAccount").priceCents, 1200);
     assert.equal(commissionCatalog.find(item => item.productKey === "gpt:vietnamPlus30").priceCents, 9000);
@@ -471,9 +471,12 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.equal(unavailable.available,false);
         assert.equal(unavailable.productAvailable,false);
         assert.equal(unavailable.variantAvailable,false);
+        assert.equal(unavailable.stock,0);
+        assert.equal(unavailable.priority,"上游缺货");
         assert.equal(unavailable.usd,"7.423");
         assert.equal((await call("/api/admin/supplier-preview",{id},session)).status,409);
         leadxusAvailable=true;
+        assert.equal((await call("/api/admin/supplier-preview",{id},session)).data.usd,"7.423");
         assert.equal(leadxusOrders.has(id),false);
         leadxusTimeout=true;
         assert.equal((await call("/api/admin/supplier-deliver",purchase,session)).status,502);
