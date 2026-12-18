@@ -436,6 +436,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const item = catalog.find(item => item.key === key);
       assert.equal(item.priceCents, price);
       assert.equal(item.supplier, stockId);
+      assert.equal(item.fulfillment, key === "mailCom" ? "inventory" : key.startsWith("token:") ? "recharge"
+        : key === "philippinesTopup" ? "manual" : "leadxus");
     }
     assert.ok(!catalog.some(item => ["museBasic", "halfPriceTopup", "halfPriceAccountOneMonth"].includes(item.key)));
     const detailPath = "/api/admin/leadxus-catalog?id=" + leadxusProducts.vietnamPlus30.id;

@@ -1155,7 +1155,34 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       ...tokenPlans.map(p => ({ key:`token:${p.label}`, category: "Muse Token", title: `Muse Token · ${p.label}`, priceCents: p.amountCents, supplier: p.id === "300" ? museToken300Supplier.goodsNo : null, sales: sales.results.filter(x => x.product === "muse-token" && x.title === `Muse Token · ${p.label}`).reduce((n,x) => n + x.sales,0) })),
       ...activeGptProducts().map(([key,p]) => ({ key, category: key === "mailCom" ? "Mail.com" : key === "gmailAccount" ? "Gmail" : "GPT", title: p.title, priceCents: p.priceCents, supplier: leadxusProduct(key)?.id || p.goodsNo, sales: sales.results.filter(x => x.product === "gpt" && x.supplierPlan === key).reduce((n,x) => n + x.sales,0) })),
     ];
-    return json({ products });
+    const [inventory, history] = await env.DB.batch<Record<string, string | number | null>>([
+      env.DB.prepare(`SELECT product, COUNT(*) AS available, COUNT(costCents) AS priced,
+        MIN(costCents) AS low, MAX(costCents) AS high FROM inventory_cards
+        WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product`),
+      env.DB.prepare(`WITH costs AS (
+        SELECT CASE WHEN o.product='muse-token' THEN 'token:' || substr(o.title,length('Muse Token · ')+1)
+                    ELSE o.supplierPlan END AS plan,
+               ROUND(c.costCents*1.0/o.quantity) AS cents, o.completedAt AS recordedAt, o.id
+        FROM order_procurement_cost c JOIN orders o ON o.id=c.orderId
+        WHERE o.status='complete' AND c.costCents>=0 AND o.quantity>0
+      ), ranked AS (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY plan ORDER BY recordedAt DESC,id DESC) AS rn FROM costs
+      ) SELECT plan,cents,recordedAt FROM ranked WHERE rn=1`),
+    ]);
+    const stocks = new Map(inventory.results.map(row => [row.product, row]));
+    const lastCosts = new Map(history.results.map(row => [row.plan, row]));
+    return json({ products: products.map(product => {
+      // Legacy goods numbers alone do not indicate a connected supplier.
+      const connected = !!leadxusProduct(product.key);
+      const stockKey = product.key === geminiPro.id ? geminiInventory
+        : product.key === "mailCom" ? "gpt:" + product.supplier : null;
+      return {
+        ...product,
+        fulfillment: connected ? "leadxus" : stockKey ? "inventory" : product.key.startsWith("token:") ? "recharge" : "manual",
+        inventory: stockKey ? stocks.get(stockKey) ?? null : null,
+        lastCost: connected ? null : lastCosts.get(product.key) ?? null,
+      };
+    }) });
   }
   if (path === "/api/admin/catalog-suppliers" && request.method === "POST") {
     const key = str((await body(request)).key, 80);
