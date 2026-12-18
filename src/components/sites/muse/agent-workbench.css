@@ -174,3 +174,28 @@
   .team-panel .team-rule :is(input,select,button) { padding:9px 6px; font-size:13px; }
   .team-panel form:not(.team-rule) input { flex-basis:100%; }
 }
+
+.agent-trial,.agent-total { grid-column:1/-1; background:#f5f8fe; padding:12px; border-radius:12px; }
+.agent-trial small,.agent-total small,.agent-estimate small { color:#53637c; font-weight:400; font-size:12px; }
+.agent-trial label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px; font-size:13px; }
+.agent-trial label input { flex:0 1 132px; }
+.agent-earnings { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; margin-block:7px; text-align:left; font-variant-numeric:tabular-nums; }
+.agent-earnings > span,.agent-order-end .agent-earnings > span { display:grid; gap:4px; background:#edf2fb; padding:9px; border-radius:8px; color:#445574; font-size:12px; font-weight:500; overflow-wrap:anywhere; }
+.agent-earnings span strong { font-size:17px; color:#152e52; }
+.agent-earnings > span:last-child,.agent-order-end .agent-earnings > span:last-child { background:#dbf5eb; color:#006447; }
+.agent-earnings > span:last-child strong,.agent-price-grid article .agent-estimate { color:#006447; }
+.agent-estimate small { display:block; margin-top:4px; }
+.team-rule .agent-warning { color:#9f3c08; font-weight:600; }
+.agent-order-end .agent-earnings { width:min(100%,420px); min-width:300px; }
+.agent-order-end { flex-wrap:wrap; }
+@media(max-width:720px) {
+  .agent-order-end .agent-earnings { width:100%; min-width:0; }
+  .agent-earnings span strong { font-size:14px; }
+  .agent-earnings > span,.agent-order-end .agent-earnings > span { padding:7px 5px; }
+  .agent-trial,.agent-total { padding:8px; }
+  .agent-filters { flex-wrap:wrap; }
+}
+@media(max-width:720px) {
+  .agent-filters:has([aria-label="推广来源"]) .agent-search { flex-basis:100%; }
+  .agent-filters select { flex:1; min-width:0; }
+}

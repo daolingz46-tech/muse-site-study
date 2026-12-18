@@ -1,3 +1,4 @@
+import { memberShare, type EarningsEstimate, type ShareMode } from "../src/lib/agent-earnings";
 import { secureResponse } from "./security-headers";
 import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
@@ -466,6 +467,61 @@ async function agentProducts(db: Env["DB"]) {
     ...custom.results.map(p => ({ productKey: "gpt:custom:" + p.id, name: p.title, priceCents: p.priceCents, category: p.category || "其他商品" })),
   ];
 }
+async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}) {
+  const products = await agentProducts(env.DB);
+  const payee = agent.partnerId ?? agent.id;
+  const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?")
+    .bind(payee).all<{productKey:string;rateBps:number}>();
+  const defaults = await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules")
+    .all<{productKey:string;amountCents:number}>();
+  const splits = await env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")
+    .bind(agent.id).all<{productKey:string;mode:ShareMode;value:number}>();
+  const history = await env.DB.prepare(`WITH recent AS (
+    SELECT CASE WHEN o.product='muse-token' THEN o.title ELSE o.supplierPlan END AS plan,
+      ROUND(c.costCents*1.0/o.quantity) AS cents,
+      ROW_NUMBER() OVER (PARTITION BY o.product,CASE WHEN o.product='muse-token' THEN o.title ELSE o.supplierPlan END
+        ORDER BY o.completedAt DESC,o.id DESC) AS rn
+    FROM order_procurement_cost c JOIN orders o ON o.id=c.orderId
+    WHERE o.status='complete' AND c.costCents>=0 AND o.quantity>0
+  ) SELECT plan,cents FROM recent WHERE rn=1`).all<{plan:string;cents:number}>();
+  const stock = await env.DB.prepare(`SELECT product, ROUND(AVG(costCents)) AS cents FROM inventory_cards
+    WHERE orderId IS NULL AND batchOrderId IS NULL AND product IN (?, 'gpt:G24433963')
+    GROUP BY product HAVING COUNT(costCents)=COUNT(*)`).bind(geminiInventory).all<{product:string;cents:number}>();
+
+  return Promise.all(products.map(async ({productKey,priceCents,name}):Promise<EarningsEstimate>=>{
+    const split=splits.results.find(r=>r.productKey===productKey);
+    const empty:EarningsEstimate={productKey,priceCents,cents:null,source:"missing"};
+    if (agent.partnerId && !split) return empty;
+    const rate=rates.results.find(r=>r.productKey===productKey);
+    let pool=defaults.results.find(r=>r.productKey===productKey)?.amountCents;
+    let source:EarningsEstimate["source"]="fixed";
+    if (rate) {
+      const plan=productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
+      const inventory=plan==="mailCom"?"gpt:G24433963":plan===geminiPro.id?geminiInventory:null;
+      const supplier=leadxusProduct(plan);
+      let cost=stock.results.find(s=>s.product===inventory)?.cents;
+      source="stock";
+      if (cost==null && supplier && leadxusConfigured(env.LEADXUS_RESELLER_API_KEY)) {
+        try {
+          const quote=await leadxusListing(env.LEADXUS_RESELLER_API_KEY!,supplier.id);
+          if (quote.available) {
+            cost=Math.round(quote.total*100);
+            source="quote";
+          }
+        } catch { /* Only a recorded cost may replace an unavailable quote. */ }
+      }
+      if (cost==null) {
+        cost=history.results.find(r=>r.plan===plan)?.cents;
+        source="history";
+      }
+      if (cost==null) return empty;
+      pool=Math.floor((Math.max(0,priceCents-cost)*rate.rateBps+5000)/10000);
+    }
+    if (pool==null || pool>priceCents) return empty;
+    return {productKey,priceCents,source,cents:split?memberShare(pool,split.mode,split.value):pool};
+  }));
+}
+
 async function agentApi(env: Env, request: Request, path: string, ctx: ExecutionContextLike) {
   if (path === "/api/agent/login" && request.method === "POST") {
     await limit(env,request,"agent-login",8,900);
@@ -483,6 +539,11 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   const session=request.headers.get("Cookie")?.match(/(?:^|;\s*)agent_session=([a-f0-9]{64})(?:;|$)/)?.[1] || "";
   const agent=session && await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.partnerId,a.isPartner FROM agent_sessions s JOIN active_agent_links a ON a.id=s.agentId WHERE s.hash=? AND s.expiresAt>?").bind(await hash(session),Date.now()).first<{id:string;name:string;referralCode:string;partnerId:string|null;isPartner:number}>();
   if (!agent) throw new HttpError(401,"请登录代理工作台");
+  if (path === "/api/agent/estimates" && request.method === "GET") {
+    if (!agent.isPartner && !agent.partnerId) throw new HttpError(403,"该账号使用商品佣金表");
+    await limit(env,request,"earnings-"+agent.id,12,60);
+    return json({agentId:agent.id,items:await agentEstimates(env,agent)},200,{"Cache-Control":"private,no-store"});
+  }
   if (path === "/api/agent/team") {
     if (!agent.isPartner || agent.partnerId) throw new HttpError(403,"仅一级合伙人可管理二级代理");
     if (request.method === "GET") {
@@ -577,9 +638,9 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   if (path === "/api/agent/orders" && request.method === "GET") {
     const fields=agent.partnerId
       ? "t.memberCents AS commissionCents,t.splitMode,t.splitValue"
-      : "a.commissionCents,t.memberName,t.memberCents,t.splitMode,t.splitValue";
+      : "a.commissionCents,t.memberId,t.memberName,t.memberCents,t.splitMode,t.splitValue";
     const where=agent.partnerId?"t.memberId=?":"a.agentId=?";
-    const rows=await env.DB.prepare(`SELECT o.code,o.title,o.status,o.createdAt,o.quantity,${fields},a.ruleVersion,
+    const rows=await env.DB.prepare(`SELECT o.code,o.title,o.status,o.createdAt,o.quantity,o.amountCents,${fields},a.ruleVersion,
       CASE WHEN c.state='hold' THEN 'hold' WHEN c.state='refunded' THEN 'refunded'
         WHEN t.memberId IS NOT NULL AND t.splitMode IS NULL AND ?=1 THEN 'unconfigured'
         WHEN a.commissionCents IS NULL THEN 'cost_pending' WHEN a.ruleVersion=0 THEN 'unconfigured'
