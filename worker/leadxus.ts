@@ -6,7 +6,8 @@ export const leadxusProducts = {
     instructions: "请在 https://muse.ai/ 使用邮件中的账号登录。如需登录验证码，请通过随账号提供的邮箱或取码链接查看。请在 8 小时内检查首次登录及 10 亿 Token 额度。",
   },
   vietnamPlus30: {
-    id: "9bf7042e-2181-4880-80d2-5d451aec76fa",
+    id: "55fa68a5-ee6a-4074-a4ae-4e86a7e633c2",
+    label: "VVIP · CHAT GPT PLUS 1 month - full warranty",
     instructions: "请在 https://chatgpt.com/ 使用邮件中的独享账号登录。遇到双重验证时，将 2FA 密钥添加到你自己的验证器中生成验证码。如遇封号或订阅异常，请凭订单号联系店主。",
   },
   geminiPro3m: {
@@ -18,6 +19,9 @@ export const leadxusProducts = {
     instructions: "请使用手机 Gmail App 添加邮件中的账号，首次登录后请确认可以正常收件。如有问题请尽快联系店主。桌面端登录及其他关联服务以实际账号为准。",
   },
 } as const;
+
+// Pre-switch Plus purchases did not persist the product ID with their quote.
+export const previousPlusProductId = "9bf7042e-2181-4880-80d2-5d451aec76fa";
 
 export function leadxusProduct(plan: string | null) {
   return plan && Object.hasOwn(leadxusProducts, plan) ? leadxusProducts[plan as keyof typeof leadxusProducts] : undefined;

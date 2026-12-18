@@ -35,7 +35,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     if (url.hostname === "tal.leadxus.org") {
       assert.equal(request.headers.get("authorization"), "Bearer " + fixtureKey);
       const id = url.pathname.split("/").at(-1);
-      const priceByProduct = new Map([[leadxusProducts.museWarranty.id,"600000"], [leadxusProducts.vietnamPlus30.id,"7423000"], [leadxusProducts.gmailAccount.id,"750000"], [leadxusProducts.geminiPro3m.id,"2210000"]]);
+      const priceByProduct = new Map([[leadxusProducts.museWarranty.id,"600000"], [leadxusProducts.vietnamPlus30.id,"9178000"], [leadxusProducts.gmailAccount.id,"750000"], [leadxusProducts.geminiPro3m.id,"2210000"]]);
       if (id === "d800571c-94b6-4aa1-9a02-900f8e46b7f1") {
         assert.equal(request.method, "GET");
         geminiStockReads++;
@@ -441,14 +441,14 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call(detailPath)).status,401);
     assert.equal((await call("/api/admin/leadxus-catalog?id=invalid",undefined,session)).status,400);
     const detail = await call(detailPath,undefined,session);
-    assert.equal(detail.data.products[0].variants[0].micros,"7423000");
+    assert.equal(detail.data.products[0].variants[0].micros,"9178000");
     assert.deepEqual(detail.data.products[0].availability,{available:true,stock_status:"in_stock"});
     const commissionCatalog = (await call("/api/admin/agents", undefined, session)).data.products;
     assert.equal(commissionCatalog.find(item => item.productKey === "museAccount").priceCents, 1200);
     assert.equal(commissionCatalog.find(item => item.productKey === "gpt:vietnamPlus30").priceCents, 9000);
     assert.ok(!commissionCatalog.some(item => ["museAccountBasic", "gpt:halfPriceTopup", "gpt:halfPriceAccountOneMonth"].includes(item.productKey)));
     const purchaseBefore = supplierPurchases;
-    for (const [product, planId, amount, cost] of [["muse","warranty",1200,402],["gpt","vietnamPlus30",9000,4978],["gpt","gmailAccount",1580,503]]) {
+    for (const [product, planId, amount, cost] of [["muse","warranty",1200,402],["gpt","vietnamPlus30",9000,6154],["gpt","gmailAccount",1580,503]]) {
       const email = planId+"-leadxus@example.com";
       const created = await call("/api/orders",{product,planId,email,method:"wechat",acceptedTerms:true,requestId:randomUUID()});
       assert.equal(created.status,201);
@@ -465,7 +465,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(leadxusOrders.has(id),false);
       if (planId==="vietnamPlus30") {
         assert.equal(created.data.title,"GPT Plus 成品号 · 1 个月全程质保");
-        assert.equal(quote.data.usd,"7.423");
+        assert.equal(quote.data.usd,"9.178");
+        assert.equal(quote.data.goodsNo,"55fa68a5-ee6a-4074-a4ae-4e86a7e633c2");
+        assert.equal((await call("/api/admin/supplier-deliver",{...purchase,expectedGoodsNo:"9bf7042e-2181-4880-80d2-5d451aec76fa"},session)).status,409);
+        assert.equal(leadxusOrders.has(id),false);
         leadxusAvailable=false;
         const unavailable = (await call("/api/admin/catalog-suppliers",{key:planId},session)).data.items[0];
         assert.equal(unavailable.available,false);
@@ -473,10 +476,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.equal(unavailable.variantAvailable,false);
         assert.equal(unavailable.stock,0);
         assert.equal(unavailable.priority,"上游缺货");
-        assert.equal(unavailable.usd,"7.423");
+        assert.equal(unavailable.usd,"9.178");
         assert.equal((await call("/api/admin/supplier-preview",{id},session)).status,409);
         leadxusAvailable=true;
-        assert.equal((await call("/api/admin/supplier-preview",{id},session)).data.usd,"7.423");
+        assert.equal((await call("/api/admin/supplier-preview",{id},session)).data.usd,"9.178");
         assert.equal(leadxusOrders.has(id),false);
         leadxusTimeout=true;
         assert.equal((await call("/api/admin/supplier-deliver",purchase,session)).status,502);
@@ -522,7 +525,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const gpt = await create("gpt","vietnamPlus30","bulk-plus@example.com");
     assert.equal(gpt.amountCents,18000);
     let quote = (await call("/api/admin/supplier-preview",{id:gpt.id},session)).data;
-    assert.equal(quote.micros,"14846000");
+    assert.equal(quote.micros,"18356000");
     assert.equal((await call("/api/admin/supplier-deliver",{id:gpt.id,expectedGoodsNo:quote.goodsNo,expectedMicros:quote.micros,expectedVariantId:quote.variantId},session)).status,200);
     assert.equal(leadxusOrders.get(gpt.id).quantity,2);
     assert.match(sentMessages.findLast(m=>m.to==="bulk-plus@example.com").text,/fixture-1/);
