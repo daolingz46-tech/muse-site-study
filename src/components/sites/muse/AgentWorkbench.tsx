@@ -12,7 +12,7 @@ import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
 
 type Agent = { id: string; name: string; referralCode: string };
-type AgentOrder = { code: string; title: string; status: string; createdAt: number; commissionCents: number; ruleVersion: number; commissionState: string };
+type AgentOrder = { code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 type Withdrawal = { id: string; amountCents: number; status: string; requestedAt: number; dueAt: number | null };
 type PendingWithdrawal = { requestId: string; amountCents: number; uncertain: boolean; payoutCodeId: string };
@@ -43,7 +43,7 @@ function readAgent(value: unknown): Agent {
 }
 function readOrders(value: unknown, agentId: string): AgentOrder[] {
   if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("orders" in value) || !Array.isArray(value.orders)) throw new Error("代理账号状态已变化，请重新登录");
-  if (!value.orders.every(order => order && typeof order.code === "string" && typeof order.title === "string" && typeof order.status === "string" && Number.isFinite(order.createdAt) && Number.isSafeInteger(order.commissionCents) && order.commissionCents >= 0 && Number.isSafeInteger(order.ruleVersion) && order.ruleVersion >= 0 && typeof order.commissionState === "string")) throw new Error("订单数据异常，请联系店主");
+  if (!value.orders.every(order => order && typeof order.code === "string" && typeof order.title === "string" && typeof order.status === "string" && Number.isFinite(order.createdAt) && (order.commissionCents === null || (Number.isSafeInteger(order.commissionCents) && order.commissionCents >= 0)) && Number.isSafeInteger(order.ruleVersion) && order.ruleVersion >= 0 && typeof order.commissionState === "string")) throw new Error("订单数据异常，请联系店主");
   return value.orders as AgentOrder[];
 }
 function readBalance(value: unknown, agentId: string): Balance {
@@ -194,7 +194,7 @@ function AgentCatalog() {
       <h2><Tags/>商品价格与佣金</h2>
       <label className="agent-search"><Search/><input type="search" aria-label="搜索推广商品" value={query} onChange={event => setQuery(event.target.value)} placeholder="输入商品名或分类"/></label>
     </div>
-    <p className="agent-hint">{prices?.[0]?.rateBps != null ? `所有商品按订单成交总额的 ${prices[0].rateBps / 100}% 分佣，以下按单件售价估算。` : "佣金按客户下单时的规则计算。"}价格与佣金每 10 秒更新一次。</p>
+    <p className="agent-hint">毛利分佣按整单成交额扣除实际采购成本后计算，亏损不计佣金。比例以下单时为准，成本待核实时暂不结算。</p>
     {failed && <p className="agent-error" role="alert">暂时无法更新商品信息，系统将自动重试。</p>}
     {!prices && !failed && <p role="status">正在读取商品…</p>}
     {prices && !matching.length && <div className="agent-empty">{prices.length ? "没有匹配的商品" : "暂无推广商品"}</div>}
@@ -203,7 +203,7 @@ function AgentCatalog() {
       <div className="agent-price-grid">{items.map(item => <article key={item.productKey}>
         <strong>{item.name}</strong>
         <span>售价 {money(item.priceCents)}</span>
-        <span>{item.rateBps != null ? "单件预估佣金" : "每单佣金"} <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></span>
+        <span>{item.rateBps != null ? <>毛利分佣 <b>{item.rateBps / 100}%</b></> : <>每单佣金 <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></>}</span>
       </article>)}</div>
     </div>)}
   </section>;
@@ -214,6 +214,7 @@ function commissionLabel(order: AgentOrder) {
   if (order.commissionState === "review") return "佣金待店主核查";
   if (order.commissionState === "hold") return "佣金已冻结";
   if (order.commissionState === "refunded") return "佣金已冲正";
+  if (order.commissionCents === null) return "成本待核实，暂不结算";
   const stage = order.commissionState === "pending" ? "待结算（T+1）" : order.commissionState === "matured" ? "已到结算日" : "等待核款及交付";
   return stage + " · 佣金 " + money(order.commissionCents);
 }

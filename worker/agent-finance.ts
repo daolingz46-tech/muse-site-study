@@ -5,7 +5,7 @@ export function commissionReconciliation(db: D1Database, agentId: string, now: n
   return db.prepare(`INSERT OR IGNORE INTO agent_ledger(id,agentId,orderId,eventKey,amountCents,kind,availableAt,createdAt)
     SELECT 'commission:'||a.orderId,a.agentId,a.orderId,'commission:'||a.orderId,a.commissionCents,'commission',
       ((MAX(o.paidAt,o.completedAt)+28800000)/86400000+1)*86400000-28800000,?
-    FROM agent_order_attribution a JOIN orders o ON o.id=a.orderId
+    FROM agent_order_commissions a JOIN orders o ON o.id=a.orderId
     WHERE a.agentId=? AND o.status='complete' AND o.paidAt IS NOT NULL AND o.completedAt IS NOT NULL
       AND a.ruleVersion>0 AND a.commissionCents<=o.amountCents
       AND NOT EXISTS(SELECT 1 FROM commission_controls c WHERE c.orderId=a.orderId AND c.state IN ('hold','refunded'))`).bind(now,agentId);
