@@ -748,7 +748,7 @@ async function quoteLeadxusOrder(env: Env, order: Row, key: string, productId: s
   } catch (error) {
     if (error instanceof LeadxusError && error.code === "PRODUCT_UNAVAILABLE") {
       await env.DB.prepare("UPDATE orders SET stockIssue=1 WHERE id=? AND status='processing'").bind(id).run();
-      throw new HttpError(409, "指定货源暂时缺货，未执行采购。");
+      throw new HttpError(409, "Leadxus 暂未开放该商品或规格的采购，请在货源详情重新询价。本次未发起采购。");
     }
     if (error instanceof HttpError) throw error;
     if (error instanceof LeadxusError && error.code === "INVALID_QUANTITY") throw new HttpError(409, "货源当前不支持该采购数量，未执行采购。");
@@ -1155,7 +1155,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       if (!leadxusConfigured(credential)) return json({ quantity: 1, items: [{ ...entry, quoteMessage: "货源凭证尚未配置" }] });
       try {
         const quote = await leadxusListing(credential, resellerProduct.id);
-        return json({ quantity: 1, items: [{ ...entry, priority: quote.available ? "首选" : "暂不可采购", available: quote.available, unitPrice: quote.total, total: quote.total, usd: quote.usd, quoteMessage: quote.available ? "有货，供应商未提供库存数量" : "API 暂不可采购，价格仅供参考" }] });
+        return json({ quantity: 1, items: [{ ...entry, variantId: quote.variantId, productAvailable: quote.productAvailable, variantAvailable: quote.variantAvailable, priority: quote.available ? "首选" : "暂不可采购", available: quote.available, unitPrice: quote.total, total: quote.total, usd: quote.usd, quoteMessage: quote.available ? "有货，供应商未提供库存数量" : "API 暂不可采购，价格仅供参考" }] });
       } catch (error) {
         const unavailable = error instanceof LeadxusError && error.code === "PRODUCT_UNAVAILABLE";
         return json({ quantity: 1, items: [{ ...entry, priority: unavailable ? "缺货" : entry.priority, stock: unavailable ? 0 : null, quoteMessage: unavailable ? "缺货" : "暂未取得报价，请重试" }] });

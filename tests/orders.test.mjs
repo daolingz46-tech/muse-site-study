@@ -442,6 +442,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/leadxus-catalog?id=invalid",undefined,session)).status,400);
     const detail = await call(detailPath,undefined,session);
     assert.equal(detail.data.products[0].variants[0].micros,"7423000");
+    assert.deepEqual(detail.data.products[0].availability,{available:true});
     const commissionCatalog = (await call("/api/admin/agents", undefined, session)).data.products;
     assert.equal(commissionCatalog.find(item => item.productKey === "museAccount").priceCents, 1200);
     assert.equal(commissionCatalog.find(item => item.productKey === "gpt:vietnamPlus30").priceCents, 9000);
@@ -468,6 +469,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
         leadxusAvailable=false;
         const unavailable = (await call("/api/admin/catalog-suppliers",{key:planId},session)).data.items[0];
         assert.equal(unavailable.available,false);
+        assert.equal(unavailable.productAvailable,false);
+        assert.equal(unavailable.variantAvailable,false);
         assert.equal(unavailable.usd,"7.423");
         assert.equal((await call("/api/admin/supplier-preview",{id},session)).status,409);
         leadxusAvailable=true;
