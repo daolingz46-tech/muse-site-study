@@ -13,7 +13,8 @@ try {
       if(path==="me")return send({id:role,name:role,role,referralCode:"a".repeat(32)});
       if(path==="team"){
         if(route.request().method()==="POST"){
-          rules.splice(0,1,route.request().postDataJSON());
+          const input=route.request().postDataJSON();
+          rules.splice(0,rules.length,...(input.productKeys ?? [input.productKey]).map(productKey=>({...input,productKey})));
           return send({ok:true});
         }
         return send({members:[{id:"member",name:"代理乙",status:"active",referralCode:"b".repeat(32)}],rules,products:[product,...Array.from({length:12},(_,i)=>({...product,productKey:"demo"+i,name:"演示商品"+i}))]});
@@ -40,6 +41,9 @@ try {
       await page.getByRole("link",{name:"二级代理"}).click();
       await expect(page).toHaveURL(/view=agent-team/);
       await page.reload();
+      const first=page.locator(".team-summary").first();
+      await expect(first).toContainText("自己留 ¥11.38");
+      await first.getByRole("button").click();
       const form=page.locator(".team-rule").first();
       await expect(form.locator(".agent-earnings")).toContainText("11.38");
       await form.locator("input").fill("15");
@@ -54,14 +58,26 @@ try {
       await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(0);
       await page.goBack();
       await expect(form.locator("input")).toHaveValue("5");
-      await form.getByRole("button").click();
-      await expect(form).toContainText("5.00");
+      await form.getByRole("button",{name:"保存"}).click();
+      await expect(first).toContainText("5.00");
+      await first.getByRole("button").click();
       await form.locator("select").selectOption("percent");
       await form.locator("input").fill("50");
       await expect(form.locator(".agent-earnings")).toContainText("自己留¥5.69");
-      await form.getByRole("button").click();
-      await expect(form).toContainText("50%");
+      await form.getByRole("button",{name:"保存"}).click();
+      await expect(first).toContainText("50%");
       expect(rules[0].value).toBe(5000);
+      const bulk=page.getByLabel("全部商品分佣比例");
+      await bulk.fill("25");
+      await expect(first).toContainText("自己留 ¥8.53");
+      page.once("dialog",d=>d.dismiss());
+      await page.getByText("应用到全部 13 款").click();
+      expect(rules.length).toBe(1);
+      page.once("dialog",d=>d.accept());
+      await page.getByText("应用到全部 13 款").click();
+      await expect(bulk).toHaveValue("");
+      expect(rules.length).toBe(13);
+      await expect(first).toContainText("已设 25%");
     }
     for(const width of [390,1440]){
       await page.setViewportSize({width,height:844});

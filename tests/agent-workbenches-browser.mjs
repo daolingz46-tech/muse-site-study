@@ -26,6 +26,10 @@ try {
     if (url.pathname === "/api/agent/withdrawals" && route.request().method() === "POST") { withdrawalRequest = route.request().postDataJSON(); return respond({withdrawal:pending}); }
     if (url.pathname === "/api/agent/withdrawals") return agentLoggedIn ? respond({agentId:"test",withdrawals:[]}) : respond({message:"请登录"},401);
     if (url.pathname === "/api/admin/orders") return respond({ orders: [], count: { total: 0 }, page: 0, summary: { total: 0, awaiting: 0, processing: 0, completed: 0, revenueCents: 0, todayCents: 0 } });
+    if (url.pathname === "/api/admin/agent-rate") {
+      expect(route.request().postDataJSON()).toEqual({id:"test",productKeys:["museAccount"],rateBps:3250});
+      return respond({ok:true});
+    }
     if (url.pathname === "/api/admin/agents") return respond({ agents, rules, products });
     if (url.pathname === "/api/admin/owner-withdrawals") return respond({withdrawals:[pending],page:0,hasMore:false});
     if (url.pathname === "/api/admin/owner-withdrawal-action") { const input=route.request().postDataJSON(); if (input.action === "approve") { pending.status="approved";pending.approvedAt=Date.now();pending.dueAt=Date.now()+86400000; } return respond({ok:true}); }
@@ -62,6 +66,11 @@ try {
   await section.getByLabel("设置登录密码").fill("Test-password-2026");
   await section.getByRole("button", { name: "确认创建" }).click();
   await expect(section.locator(".wb-agent-list").getByText("测试代理", { exact: true })).toBeVisible();
+  await section.locator("summary").filter({hasText:"商品分佣"}).click();
+  await section.getByLabel("选择商品").selectOption("*");
+  await section.getByLabel("毛利分佣比例").fill("32.5");
+  await section.getByRole("button",{name:"应用到全部商品"}).click();
+  await expect(section.getByText(/测试代理 已按毛利的 32.5%/)).toBeVisible();
   await admin.getByRole("link",{name:"商品佣金"}).click();
   await expect(section.locator("#agent-list")).toBeHidden();
   const rule = section.locator("form.wb-agent-rule").first();

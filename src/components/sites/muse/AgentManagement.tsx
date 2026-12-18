@@ -157,11 +157,12 @@ function AgentRate({ agent, data, busy, save }: {
   agent: Agent;
   data: AgentData;
   busy: boolean;
-  save: (agent: Agent, product: Product, rate: number | null) => Promise<void>;
+  save: (agent: Agent, product: Product | null, rate: number | null) => Promise<void>;
 }) {
   const [key, setKey] = useState("");
   const [draft, setDraft] = useState<string | null>(null);
   const rates = data.rates?.filter(r => r.agentId === agent.id) ?? [];
+  const all = key === "*";
   const product = data.products?.find(p => p.productKey === key);
   const current = rates.find(r => r.productKey === key);
   const value = draft ?? (current ? String(current.rateBps / 100) : "");
@@ -173,22 +174,23 @@ function AgentRate({ agent, data, busy, save }: {
     <label>选择商品
       <select value={key} disabled={busy} onChange={event => { setKey(event.target.value); setDraft(null); }}>
         <option value="">请选择商品</option>
+        <option value="*" disabled={!data.products?.length}>全部商品（{data.products?.length} 款）</option>
         {data.products?.map(p => {
           const rule = rates.find(r => r.productKey === p.productKey);
           return <option value={p.productKey} key={p.productKey}>{p.name} · {rule ? rule.rateBps / 100 + "%" : "默认"}</option>;
         })}
       </select>
     </label>
-    {product && <form onSubmit={event => {
+    {(all || product) && <form onSubmit={event => {
       event.preventDefault();
-      if (valid) { void save(agent, product, rate); setDraft(null); }
+      if (valid) { void save(agent, product ?? null, rate); setDraft(null); }
     }}>
-      <p>{current ? "当前按毛利的 " + current.rateBps / 100 + "% 分佣" : "当前使用商品默认佣金"}</p>
+      <p>{all ? "覆盖当前全部商品的分佣设置，以后上新的商品需另设。" : current ? "当前按毛利的 " + current.rateBps / 100 + "% 分佣" : "当前使用商品默认佣金"}</p>
       <label>毛利分佣比例（%）<input inputMode="decimal" value={value} placeholder="例如 12.5" onChange={event => setDraft(event.target.value)} disabled={busy}/></label>
       {valid ? <p>例如成交 ¥100，成本 ¥60，佣金 ¥{formatMoney(Math.round(rate * 0.4))}</p> : <p>请输入 0 到 100，最多两位小数。</p>}
       <div className="wb-agent-card-actions">
-        <button className="wb-action" disabled={busy || !valid || rate === current?.rateBps}>保存比例</button>
-        {current && <button type="button" className="wb-action" disabled={busy} onClick={() => { void save(agent, product, null); setDraft(null); }}>恢复商品固定佣金</button>}
+        <button className="wb-action" disabled={busy || !valid || rate === current?.rateBps}>{all ? "应用到全部商品" : "保存比例"}</button>
+        {current && product && <button type="button" className="wb-action" disabled={busy} onClick={() => { void save(agent, product, null); setDraft(null); }}>恢复商品固定佣金</button>}
       </div>
     </form>}
   </details>;
@@ -245,12 +247,14 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
     catch (cause) { await load(); setError(agentActionError(cause, "状态更新结果未确认，请刷新后核对。")); }
     finally { setBusy(false); }
   }
-  async function saveRate(agent: Agent, product: Product, rateBps: number | null) {
+  async function saveRate(agent: Agent, product: Product | null, rateBps: number | null) {
     const description = rateBps === null ? "恢复商品固定佣金" : `按毛利的 ${rateBps / 100}% 分佣`;
-    if (busy || !window.confirm(`确认对「${agent.name}」的「${product.name}」新订单${description}？`)) return;
+    const products = data?.products ?? [];
+    const target = product?.name ?? `全部 ${products.length} 款商品（覆盖原设置）`;
+    if (busy || !window.confirm(`确认对「${agent.name}」的「${target}」新订单${description}？`)) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await api("agent-rate", { id: agent.id, productKey: product.productKey, rateBps });
+      await api("agent-rate", { id: agent.id, ...(product ? { productKey: product.productKey } : { productKeys: products.map(p => p.productKey) }), rateBps });
       setNotice(`${agent.name} 已${description}，历史订单不变。`);
       await load();
     } catch (cause) {

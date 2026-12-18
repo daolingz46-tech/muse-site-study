@@ -454,6 +454,21 @@ function activeGptProducts() {
 
 const museWarrantyTitle = `${accountTitle} · 7 天封号质保`;
 
+async function rateTargets(db: Env["DB"], input: Record<string, unknown>, allowBulk: boolean) {
+  const products = await agentProducts(db);
+  const keys = input.productKeys;
+  if (keys === undefined) {
+    const product = products.find(p => p.productKey === input.productKey);
+    if (!product) throw new HttpError(400,"请指定有效商品");
+    return [product];
+  }
+  if (!allowBulk || input.productKey !== undefined || !Array.isArray(keys) || !keys.length)
+    throw new HttpError(400,"仅支持批量设置百分比");
+  if (keys.length !== products.length || !products.every(p => keys.includes(p.productKey)))
+    throw new HttpError(409,"商品列表已变化，请刷新后重新设置");
+  return products;
+}
+
 async function agentProducts(db: Env["DB"]) {
   const custom = await db.prepare("SELECT id,title,priceCents,category FROM custom_products WHERE active=1 ORDER BY createdAt DESC")
     .all<{id:string;title:string;priceCents:number;category:string}>();
@@ -581,17 +596,17 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
       return json({ok:true});
     }
     if (data.action === "rule") {
-      const product=(await agentProducts(env.DB)).find(p=>p.productKey===data.productKey);
       const {mode,value}=data;
-      if (!product || (mode!=="fixed" && mode!=="percent") || typeof value!=="number" ||
-        !Number.isSafeInteger(value) || value<0 || value>(mode==="percent"?10000:product.priceCents)) throw new HttpError(400,"请输入有效的金额或 0 到 100 的百分比");
-      await env.DB.batch([
+      const targets=await rateTargets(env.DB,data,mode==="percent");
+      if ( (mode!=="fixed" && mode!=="percent") || typeof value!=="number" ||
+        !Number.isSafeInteger(value) || value<0 || value>(mode==="percent"?10000:targets[0].priceCents)) throw new HttpError(400,"请输入有效的金额或 0 到 100 的百分比");
+      await env.DB.batch(targets.flatMap(product=>[
         env.DB.prepare(`INSERT INTO agent_team_rules(memberId,productKey,mode,value,updatedAt) VALUES(?,?,?,?,?)
           ON CONFLICT(memberId,productKey) DO UPDATE SET mode=excluded.mode,value=excluded.value,updatedAt=excluded.updatedAt`)
           .bind(id,product.productKey,mode,value,now),
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,productKey,amountCents,rateBps,createdAt) VALUES(?,?,?,?,?,?)")
           .bind("team_"+mode,id,product.productKey,mode==="fixed"?value:null,mode==="percent"?value:null,now),
-      ]);
+      ]));
       return json({ok:true});
     }
     throw new HttpError(400,"无效操作");
@@ -1236,19 +1251,21 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   }
   if (path === "/api/admin/agent-rate" && request.method === "POST") {
     const input = await body(request);
-    const id = str(input.id,64), rate = input.rateBps, productKey = str(input.productKey,80);
-    if (!(await agentProducts(env.DB)).some(p => p.productKey === productKey)) throw new HttpError(400,"请指定有效商品");
+    const id = str(input.id,64), rate = input.rateBps;
+    const targets = await rateTargets(env.DB,input,rate !== null);
+    if (await env.DB.prepare("SELECT 1 FROM agent_team WHERE memberId=?").bind(id).first())
+      throw new HttpError(403,"二级佣金由一级代理设置");
     if (rate !== null && (typeof rate !== "number" || !Number.isSafeInteger(rate) || rate < 0 || rate > 10000)) {
       throw new HttpError(400,"佣金比例应为 0% 至 100%，最多两位小数");
     }
     const now = Date.now();
-    const [audit] = await env.DB.batch([
+    const [audit] = await env.DB.batch(targets.flatMap(({productKey}) => [
       env.DB.prepare("INSERT INTO agent_audit(action,agentId,productKey,rateBps,createdAt) SELECT ?,id,?,?,? FROM agents WHERE id=?")
         .bind(rate === null ? "rate_reset" : "rate_set",productKey,rate,now,id),
       rate === null
         ? env.DB.prepare("DELETE FROM agent_product_rates WHERE agentId=? AND productKey=?").bind(id,productKey)
         : env.DB.prepare("INSERT INTO agent_product_rates(agentId,productKey,rateBps,updatedAt) SELECT id,?,?,? FROM agents WHERE id=? ON CONFLICT(agentId,productKey) DO UPDATE SET rateBps=excluded.rateBps,updatedAt=excluded.updatedAt").bind(productKey,rate,now,id),
-    ]);
+    ]));
     if (!audit.meta.changes) throw new HttpError(404,"代理不存在");
     return json({ok:true});
   }
