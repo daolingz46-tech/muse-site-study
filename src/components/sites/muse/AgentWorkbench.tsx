@@ -11,8 +11,8 @@ import {
 import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
 
-type Agent = { id: string; name: string; referralCode: string };
-type AgentOrder = { code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
+type Agent = { role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
+type AgentOrder = { memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 type Withdrawal = { id: string; amountCents: number; status: string; requestedAt: number; dueAt: number | null };
 type PendingWithdrawal = { requestId: string; amountCents: number; uncertain: boolean; payoutCodeId: string };
@@ -39,7 +39,7 @@ async function agentRequest(path: string, body?: object): Promise<unknown> {
 
 function readAgent(value: unknown): Agent {
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !("name" in value) || typeof value.name !== "string" || !("referralCode" in value) || typeof value.referralCode !== "string" || !/^[a-f0-9]{32}$/.test(value.referralCode)) throw new Error("代理资料读取失败，请稍后重试");
-  return { id: value.id, name: value.name, referralCode: value.referralCode };
+  return { role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
 }
 function readOrders(value: unknown, agentId: string): AgentOrder[] {
   if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("orders" in value) || !Array.isArray(value.orders)) throw new Error("代理账号状态已变化，请重新登录");
@@ -70,7 +70,7 @@ function recoverWithdrawal(agentId: string): PendingWithdrawal | null {
 const withdrawalStatus: Record<string, string> = { pending: "待店主审核", approved: "已批准，等待人工打款", paying: "打款处理中", paid: "已打款", rejected: "已拒绝", unknown: "待店主核实" };
 
 
-type AgentPrice = { rateBps?: number; productKey: string; name: string; priceCents: number; category: string; commissionCents: number | null };
+type AgentPrice = { splitBps?:number|null; rateBps?: number; productKey: string; name: string; priceCents: number; category: string; commissionCents: number | null };
 
 function PushGuide() {
   return <details className="agent-push-guide">
@@ -163,7 +163,110 @@ function Promotion({ link }: { link: string }) {
   </section>;
 }
 
-function AgentCatalog() {
+type TeamRule = {memberId:string; productKey:string; mode:"fixed"|"percent"; value:number};
+type TeamData = {
+  agentId:string;
+  members:(Agent & {status:string})[];
+  rules:TeamRule[];
+  products:Pick<AgentPrice,"name"|"priceCents"|"productKey">[];
+};
+
+function TeamManager({agentId}:{agentId:string}) {
+  const [data,setData]=useState<TeamData|null>(null);
+  const [selected,setSelected]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const read=useCallback(async()=>{
+    const result=await agentRequest("/api/agent/team") as TeamData;
+    if (result.agentId!==agentId) throw new Error("账号已切换，请刷新");
+    return result;
+  },[agentId]);
+  useEffect(()=>{
+    let active=true;
+    read().then(result=>{if(active)setData(result);}).catch(e=>{if(active)setError(errorMessage(e));});
+    return ()=>{active=false;};
+  },[read]);
+  const member=data?.members.find(m=>m.id===selected) ?? data?.members[0];
+  async function save(input:object,form?:HTMLFormElement) {
+    if (busy) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result=await agentRequest("/api/agent/team",{...input,expectedAgentId:agentId}) as {id?:string};
+      if (result.id) {setSelected(result.id);form?.reset();}
+      setData(await read());
+      setNotice(result.id?"账号已创建，请设置各商品佣金后再分享链接。":"已保存，历史订单不变。");
+    } catch(e) {setError(errorMessage(e)+" 如提交结果不明，请先刷新核实。");}
+    finally {setBusy(false);}
+  }
+  return <section id="agent-team" className="agent-card team-panel">
+    <h2>我的二级代理 <small>{data?.members.length ?? 0} 人</small></h2>
+    <p className="agent-hint">店铺将整笔推广佣金结给你。请按订单明细自行支付二级佣金。比例按你的佣金计算，固定金额按件计算，最多分出本单佣金。</p>
+    {data && <form onSubmit={e=>{
+      e.preventDefault();
+      const fields=new FormData(e.currentTarget);
+      void save({action:"create",name:fields.get("name"),password:fields.get("password")},e.currentTarget);
+    }}>
+      <input name="name" aria-label="二级代理名称" placeholder="二级代理名称" maxLength={80} required/>
+      <input name="password" aria-label="二级登录密码" placeholder="登录密码（至少 12 位）" type="password" autoComplete="new-password" minLength={12} maxLength={256} required/>
+      <button className="agent-primary" disabled={busy}>创建二级账号</button>
+    </form>}
+    {error && <p role="alert" className="agent-error">{error}</p>}
+    {notice && <p role="status" className="agent-notice">{notice}</p>}
+    {data && member && <>
+      <div className="team-choice">
+        <select aria-label="选择二级代理" disabled={busy} value={member.id} onChange={e=>{setSelected(e.target.value);setNotice("");setError("");}}>
+          {data.members.map(m=><option key={m.id} value={m.id}>{m.name}（{m.status==="active"?"正常":"停用"}）</option>)}
+        </select>
+        <button className="agent-secondary" disabled={busy} onClick={()=>{
+          if (member.status==="active" && !confirm("停用后该代理无法登录，推广链接也将失效。确定停用？")) return;
+          void save({action:"status",memberId:member.id,status:member.status==="active"?"disabled":"active"});
+        }}>{member.status==="active"?"停用":"启用"}</button>
+      </div>
+      <p>登录账号 <code>{member.referralCode}</code></p>
+      <div className="team-choice">
+        <input aria-label="二级推广链接" readOnly value={"https://musetoken.store/?ref="+member.referralCode} onFocus={e=>e.target.select()}/>
+        <button className="agent-secondary" disabled={member.status!=="active"} onClick={async()=>{
+          try {await navigator.clipboard.writeText("https://musetoken.store/?ref="+member.referralCode);setNotice("已复制二级推广链接");}
+          catch {setError("请手动复制上方链接");}
+        }}>复制链接</button>
+      </div>
+      <p className="agent-hint">每行独立保存。未设置的商品不计二级佣金。切换账号前请先保存。</p>
+      {data.products.map(p=>{
+        const rule=data.rules.find(r=>r.memberId===member.id && r.productKey===p.productKey);
+        return <form className="team-rule" key={[member.id,p.productKey,rule?.mode,rule?.value].join(":")} onSubmit={e=>{
+          e.preventDefault();
+          const fields=new FormData(e.currentTarget);
+          void save({action:"rule",memberId:member.id,productKey:p.productKey,mode:fields.get("mode"),value:Math.round(Number(fields.get("value"))*100)});
+        }}>
+          <div><strong>{p.name}</strong><p>统一售价 {money(p.priceCents)}　{rule ? rule.mode==="fixed"?money(rule.value)+"/件":rule.value/100+"%" : "未设置"}</p></div>
+          <select aria-label={p.name+"分配方式"} name="mode" defaultValue={rule?.mode ?? "fixed"} onChange={e=>{
+            const input=e.currentTarget.form?.querySelector("input");
+            if(input) input.value="";
+          }}>
+            <option value="fixed">固定（元/件）</option><option value="percent">佣金比例（%）</option>
+          </select>
+          <input name="value" type="number" min="0" step="0.01" inputMode="decimal" aria-label={p.name+"分配数值"} required defaultValue={rule?rule.value/100:""}/>
+          <button className="agent-secondary" disabled={busy}>保存</button>
+        </form>;
+      })}
+    </>}
+  </section>;
+}
+
+async function loadAgentDashboard() {
+  const current=readAgent(await agentRequest("/api/agent/me"));
+  const member=current.role==="member";
+  const [orders, balance, withdrawals]=await Promise.all([
+    agentRequest("/api/agent/orders"),
+    member?null:agentRequest("/api/agent/balance"),
+    member?null:agentRequest("/api/agent/withdrawals"),
+  ]);
+  return {current,nextOrders:readOrders(orders,current.id),nextBalance:member?null:readBalance(balance,current.id),
+    nextWithdrawals:member?[]:readWithdrawals(withdrawals,current.id)};
+}
+
+function AgentCatalog({member}:{member:boolean}) {
   const [prices, setPrices] = useState<AgentPrice[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -191,10 +294,10 @@ function AgentCatalog() {
   }
   return <section className="agent-card" id="agent-catalog">
     <div className="agent-card-heading">
-      <h2><Tags/>商品价格与佣金</h2>
+      <h2><Tags/>{member?"统一售价与我的佣金":"商品价格与佣金"}</h2>
       <label className="agent-search"><Search/><input type="search" aria-label="搜索推广商品" value={query} onChange={event => setQuery(event.target.value)} placeholder="输入商品名或分类"/></label>
     </div>
-    <p className="agent-hint">毛利分佣按整单成交额扣除实际采购成本后计算，亏损不计佣金。比例以下单时为准，成本待核实时暂不结算。</p>
+    <p className="agent-hint">{member?"由一级合伙人直接给你结算。比例按一级本单佣金计算，固定金额按件计算，总额不超过一级本单佣金。以下单时设置为准。":"毛利分佣按整单成交额扣除实际采购成本后计算，亏损不计佣金。比例以下单时为准，成本待核实时暂不结算。"}</p>
     {failed && <p className="agent-error" role="alert">暂时无法更新商品信息，系统将自动重试。</p>}
     {!prices && !failed && <p role="status">正在读取商品…</p>}
     {prices && !matching.length && <div className="agent-empty">{prices.length ? "没有匹配的商品" : "暂无推广商品"}</div>}
@@ -203,23 +306,24 @@ function AgentCatalog() {
       <div className="agent-price-grid">{items.map(item => <article key={item.productKey}>
         <strong>{item.name}</strong>
         <span>售价 {money(item.priceCents)}</span>
-        <span>{item.rateBps != null ? <>毛利分佣 <b>{item.rateBps / 100}%</b></> : <>每单佣金 <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></>}</span>
+        <span>{member ? <b>{item.splitBps != null ? "一级佣金的 "+item.splitBps/100+"%" : item.commissionCents==null?"未设置佣金":money(item.commissionCents)+" / 件"}</b> : item.rateBps != null ? <>毛利分佣 <b>{item.rateBps / 100}%</b></> : <>每单佣金 <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></>}</span>
       </article>)}</div>
     </div>)}
   </section>;
 }
 
-function commissionLabel(order: AgentOrder) {
-  if (order.ruleVersion === 0) return "未配置佣金";
+function commissionLabel(order: AgentOrder, member:boolean) {
+  if (order.ruleVersion === 0 || order.commissionState==="unconfigured") return "未配置佣金";
   if (order.commissionState === "review") return "佣金待店主核查";
   if (order.commissionState === "hold") return "佣金已冻结";
   if (order.commissionState === "refunded") return "佣金已冲正";
   if (order.commissionCents === null) return "成本待核实，暂不结算";
+  if (member) return order.commissionState==="awaiting"?"等待核款及交付":"一级应付 "+money(order.commissionCents);
   const stage = order.commissionState === "pending" ? "待结算（T+1）" : order.commissionState === "matured" ? "已到结算日" : "等待核款及交付";
   return stage + " · 佣金 " + money(order.commissionCents);
 }
 
-function OrderHistory({ orders }: { orders: AgentOrder[] }) {
+function OrderHistory({ orders,member }: { orders: AgentOrder[];member:boolean }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [limit, setLimit] = useState(8);
@@ -238,13 +342,18 @@ function OrderHistory({ orders }: { orders: AgentOrder[] }) {
         </select>
       </div>
     </div>
-    <p className="agent-hint">最多显示最近 100 笔订单。佣金以结算概览中的到账情况为准。</p>
+    <p className="agent-hint">最多显示最近 100 笔订单。{member?"由一级合伙人付款，明细不代表已到账。":"佣金以结算概览中的到账情况为准。"}</p>
     {!matches.length ? <div className="agent-empty">{orders.length ? "没有匹配的订单，请调整筛选条件" : "暂无推广订单"}</div> :
       <div className="agent-orders">{matches.slice(0, limit).map((order, index) => <article className="agent-order" key={order.code + "-" + order.createdAt + "-" + index}>
         <div><strong>{order.title}</strong><p>订单码 {order.code} · {displayDate(order.createdAt)}</p></div>
         <div className="agent-order-end">
           <span className="agent-status" data-status={order.status}>{statusNames[order.status] || "状态待确认"}</span>
-          <span>{commissionLabel(order)}</span>
+          <span>{commissionLabel(order,member)}</span>
+          {order.memberName && <span>二级代理 {order.memberName}</span>}
+          {order.splitMode && <span>{order.splitMode==="fixed"?money(order.splitValue ?? 0)+" × "+order.quantity+" 件":"按一级佣金的 "+(order.splitValue ?? 0)/100+"%"}</span>}
+          {order.memberName && !order.splitMode && <span>未设置二级佣金</span>}
+          {order.memberName && order.splitMode && order.memberCents!=null && order.commissionCents!=null &&
+            ["pending","matured"].includes(order.commissionState) && <span>应付二级 {money(order.memberCents)}　本人保留 {money(order.commissionCents-order.memberCents)}</span>}
         </div>
       </article>)}</div>}
     {limit < matches.length && <button className="agent-secondary agent-more" type="button" onClick={() => setLimit(limit + 12)}>显示更多订单<ChevronDown/></button>}
@@ -288,7 +397,7 @@ export function AgentWorkbench() {
   async function enablePush(){
     if(pushBusy)return;setPushBusy(true);setPushMessage(null);
     try {
-      if(pushEndpoint){await agentRequest("/api/agent/push-test",{endpoint:pushEndpoint});setPushMessage({text:"测试推送已提交，请查看手机通知。",error:false});return;}
+      if(pushEndpoint && agent?.role!=="member"){await agentRequest("/api/agent/push-test",{endpoint:pushEndpoint});setPushMessage({text:"测试推送已提交，请查看手机通知。",error:false});return;}
       if(window.location.origin!=="https://musetoken.store" || !("serviceWorker" in navigator) || !("PushManager" in window) || typeof Notification==="undefined")throw new Error("iPhone 请使用 Safari 添加代理工作台到主屏幕，再从桌面打开并开启通知。");
       const permission=await Notification.requestPermission();if(permission!=="granted")throw new Error("请在手机设置中允许代理工作台发送通知。");
       const data=await agentRequest("/api/agent/push-key") as {publicKey:string};
@@ -304,8 +413,7 @@ export function AgentWorkbench() {
 
   const refresh = useCallback(async () => {
     try {
-      const [agentResult, ordersResult, balanceResult, withdrawalsResult] = await Promise.all([agentRequest("/api/agent/me"), agentRequest("/api/agent/orders"), agentRequest("/api/agent/balance"), agentRequest("/api/agent/withdrawals")]);
-      const current = readAgent(agentResult), nextOrders = readOrders(ordersResult, current.id), nextBalance = readBalance(balanceResult, current.id), nextWithdrawals = readWithdrawals(withdrawalsResult, current.id);
+      const {current,nextOrders,nextBalance,nextWithdrawals}=await loadAgentDashboard();
       setAgent(current);
       setOrders(nextOrders);
       setBalance(nextBalance); setWithdrawals(nextWithdrawals);
@@ -316,9 +424,7 @@ export function AgentWorkbench() {
     let active = true;
     void (async () => {
       try {
-        const [agentResult, ordersResult, balanceResult, withdrawalsResult] = await Promise.all([agentRequest("/api/agent/me"), agentRequest("/api/agent/orders"), agentRequest("/api/agent/balance"), agentRequest("/api/agent/withdrawals")]);
-        const current = readAgent(agentResult), nextOrders = readOrders(ordersResult, current.id);
-        const nextBalance = readBalance(balanceResult, current.id), nextWithdrawals = readWithdrawals(withdrawalsResult, current.id);
+        const {current,nextOrders,nextBalance,nextWithdrawals}=await loadAgentDashboard();
         if (active) { setAgent(current); setOrders(nextOrders); setBalance(nextBalance); setWithdrawals(nextWithdrawals); setPendingWithdrawal(recoverWithdrawal(current.id)); }
       } catch (cause) {
         if (active && !(cause instanceof AgentRequestError && cause.status === 401)) setError(errorMessage(cause));
@@ -429,18 +535,19 @@ export function AgentWorkbench() {
         <div><span className="agent-brand"><Store size={17}/>卡密大王</span><h1>代理工作台</h1></div>
         <div className="agent-actions">
           <button type="button" className="agent-secondary" disabled={busy} onClick={() => void refreshOrders()}><RefreshCw/>刷新</button>
-          <button type="button" className="agent-secondary" disabled={pushBusy} onClick={() => void enablePush()}>
+          {agent.role!=="member" && <button type="button" className="agent-secondary" disabled={pushBusy} onClick={() => void enablePush()}>
             <Bell/>{pushBusy ? "连接中…" : pushEndpoint ? "测试手机推送" : "开启手机推送"}
-          </button>
+          </button>}
           <button type="button" className="agent-secondary" disabled={busy} onClick={() => void logout()}><LogOut/>退出登录</button>
         </div>
       </header>
-      <div className="agent-welcome"><strong>你好，{agent.name}</strong><PushGuide/></div>
+      <div className="agent-welcome"><strong>你好，{agent.name}</strong>{agent.role!=="member" && <PushGuide/>}</div>
       {pushMessage && <p className={pushMessage.error ? "agent-error" : "agent-notice"} role={pushMessage.error ? "alert" : "status"}>{pushMessage.text}</p>}
       <nav className="agent-nav" aria-label="代理工作台快捷入口">
         <a href="#agent-share"><Link2/>推广链接</a>
         <a href="#agent-orders"><ReceiptText/>最近订单</a>
-        <a href="#agent-settlement"><HandCoins/>佣金提现</a>
+        {agent.role!=="member" && <a href="#agent-settlement"><HandCoins/>佣金提现</a>}
+        {agent.role==="partner" && <a href="#agent-team">二级代理</a>}
         <a href="#agent-catalog"><Tags/>商品佣金</a>
       </nav>
       {(error || notice) && <div className="agent-message">
@@ -449,7 +556,9 @@ export function AgentWorkbench() {
       </div>}
       {balance && <BalanceOverview balance={balance}/>}
       <Promotion key={agent.referralCode} link={`https://musetoken.store/?ref=${agent.referralCode}`}/>
-      <OrderHistory orders={orders}/>
+      {agent.role==="partner" && <TeamManager key={agent.id} agentId={agent.id}/>}
+      {agent.role==="member" && <AgentCatalog key={agent.id} member/>}
+      <OrderHistory orders={orders} member={agent.role==="member"}/>
       {balance && <section className="agent-card" id="agent-settlement">
         <h2><HandCoins/>佣金提现</h2>
         <p className="agent-hint">可申请 {money(balance.availableCents)}，店主审核通过后次日安排人工打款。请确认收款码与所选方式一致。</p>
@@ -497,7 +606,7 @@ export function AgentWorkbench() {
           </div>
         </div>
       </section>}
-      <AgentCatalog key={agent.id}/>
+      {agent.role!=="member" && <AgentCatalog key={agent.id} member={false}/>}
     </div>
   </main>;
 }

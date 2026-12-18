@@ -359,12 +359,13 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       : env.DB.prepare(insert + " VALUES(" + placeholders + ")").bind(...values);
     const [result] = await env.DB.batch([
       orderInsert,
-      env.DB.prepare(`INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt,rateBps)
-        SELECT ?,a.id,?,CASE WHEN s.rateBps IS NULL THEN COALESCE(r.amountCents,0) ELSE 0 END,
-          COALESCE(s.updatedAt,r.updatedAt,0),?,s.rateBps
-        FROM agents a LEFT JOIN agent_product_rates s ON s.agentId=a.id AND s.productKey=?
+      env.DB.prepare(`INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt,rateBps,memberId,splitMode,splitValue)
+        SELECT ?,a.payeeId,?,CASE WHEN s.rateBps IS NULL THEN COALESCE(r.amountCents,0) ELSE 0 END,
+          COALESCE(s.updatedAt,r.updatedAt,0),?,s.rateBps,CASE WHEN a.partnerId IS NOT NULL THEN a.id END,t.mode,t.value
+        FROM active_agent_links a LEFT JOIN agent_product_rates s ON s.agentId=a.payeeId AND s.productKey=?
         LEFT JOIN agent_commission_rules r ON r.productKey=?
-        WHERE a.referralCode=? AND a.status='active' AND changes()=1`).bind(id,productKey,now,productKey,productKey,referralCode),
+        LEFT JOIN agent_team_rules t ON t.memberId=a.id AND t.productKey=?
+        WHERE a.referralCode=? AND changes()=1`).bind(id,productKey,now,productKey,productKey,productKey,referralCode),
       trafficOrderStatement(env.DB,id,requestHash,input.trafficId,now),
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
@@ -424,7 +425,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     await limit(env,request,"agent-login",8,900);
     const input=await body(request), code=str(input.code,32), password=typeof input.password === "string" ? input.password : "";
     if (!/^[a-f0-9]{32}$/.test(code) || password.length<12 || password.length>256) throw new HttpError(401,"代理账号或密码不正确");
-    const agent=await env.DB.prepare("SELECT a.id,c.salt,c.passwordHash,c.iterations FROM agents a JOIN agent_credentials c ON c.agentId=a.id WHERE a.referralCode=? AND a.status='active'").bind(code).first<{id:string;salt:string;passwordHash:string;iterations:number}>();
+    const agent=await env.DB.prepare("SELECT a.id,c.salt,c.passwordHash,c.iterations FROM active_agent_links a JOIN agent_credentials c ON c.agentId=a.id WHERE a.referralCode=?").bind(code).first<{id:string;salt:string;passwordHash:string;iterations:number}>();
     const candidate=await deriveAgentPassword(password,agent?.salt || "0".repeat(32),agent?.iterations || 100000);
     if (!agent || !same(candidate,agent.passwordHash)) throw new HttpError(401,"代理账号或密码不正确");
     const session=await hash(crypto.randomUUID()+crypto.randomUUID());
@@ -434,8 +435,63 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     return json({ok:true},200,{"Set-Cookie":`agent_session=${session}; HttpOnly; SameSite=${secure?"None":"Lax"}; Path=/api/agent; Max-Age=28800${secure?"; Secure":""}`});
   }
   const session=request.headers.get("Cookie")?.match(/(?:^|;\s*)agent_session=([a-f0-9]{64})(?:;|$)/)?.[1] || "";
-  const agent=session && await env.DB.prepare("SELECT a.id,a.name,a.referralCode FROM agent_sessions s JOIN agents a ON a.id=s.agentId WHERE s.hash=? AND s.expiresAt>? AND a.status='active'").bind(await hash(session),Date.now()).first<{id:string;name:string;referralCode:string}>();
+  const agent=session && await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.partnerId,a.isPartner FROM agent_sessions s JOIN active_agent_links a ON a.id=s.agentId WHERE s.hash=? AND s.expiresAt>?").bind(await hash(session),Date.now()).first<{id:string;name:string;referralCode:string;partnerId:string|null;isPartner:number}>();
   if (!agent) throw new HttpError(401,"请登录代理工作台");
+  if (path === "/api/agent/team") {
+    if (!agent.isPartner || agent.partnerId) throw new HttpError(403,"仅一级合伙人可管理二级代理");
+    if (request.method === "GET") {
+      const members = await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status
+        FROM agent_team t JOIN agents a ON a.id=t.memberId WHERE t.partnerId=? ORDER BY a.createdAt DESC`).bind(agent.id).all();
+      const rules = await env.DB.prepare(`SELECT r.* FROM agent_team_rules r
+        JOIN agent_team t ON r.memberId=t.memberId WHERE t.partnerId=?`).bind(agent.id).all();
+      return json({agentId:agent.id,members:members.results,rules:rules.results,products:await agentProducts(env.DB)},200,{"Cache-Control":"no-store"});
+    }
+    if (request.method !== "POST") throw new HttpError(405,"无效操作");
+    const data=await body(request), now=Date.now();
+    if (data.expectedAgentId !== agent.id) throw new HttpError(409,"账号已切换，请刷新");
+    if (data.action === "create") {
+      await limit(env,request,"team-create",20,3600);
+      const name=str(data.name,80), password=typeof data.password === "string" ? data.password : "";
+      if (!name || password.length<12 || password.length>256) throw new HttpError(400,"请填写名称和至少 12 位密码");
+      const id=crypto.randomUUID(), code=crypto.randomUUID().replaceAll("-",""), salt=crypto.randomUUID().replaceAll("-","");
+      const digest=await deriveAgentPassword(password,salt);
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO agents(id,name,referralCode,status,createdAt) VALUES(?,?,?,'active',?)").bind(id,name,code,now),
+        env.DB.prepare("INSERT INTO agent_team(memberId,partnerId) VALUES(?,?)").bind(id,agent.id),
+        env.DB.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)").bind(id,salt,digest,now),
+        env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('team_create',?,?)").bind(id,now),
+      ]);
+      return json({id},201);
+    }
+    const id=str(data.memberId,64);
+    if (!await env.DB.prepare("SELECT 1 FROM agent_team WHERE memberId=? AND partnerId=?").bind(id,agent.id).first()) throw new HttpError(403,"无权管理该账号");
+    if (data.action === "status" && (data.status === "active" || data.status === "disabled")) {
+      await env.DB.batch([
+        env.DB.prepare("UPDATE agents SET status=? WHERE id=?").bind(data.status,id),
+        env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
+        env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES(?,?,?)").bind("team_"+data.status,id,now),
+      ]);
+      return json({ok:true});
+    }
+    if (data.action === "rule") {
+      const product=(await agentProducts(env.DB)).find(p=>p.productKey===data.productKey);
+      const {mode,value}=data;
+      if (!product || (mode!=="fixed" && mode!=="percent") || typeof value!=="number" ||
+        !Number.isSafeInteger(value) || value<0 || value>(mode==="percent"?10000:product.priceCents)) throw new HttpError(400,"请输入有效的金额或 0 到 100 的百分比");
+      await env.DB.batch([
+        env.DB.prepare(`INSERT INTO agent_team_rules(memberId,productKey,mode,value,updatedAt) VALUES(?,?,?,?,?)
+          ON CONFLICT(memberId,productKey) DO UPDATE SET mode=excluded.mode,value=excluded.value,updatedAt=excluded.updatedAt`)
+          .bind(id,product.productKey,mode,value,now),
+        env.DB.prepare("INSERT INTO agent_audit(action,agentId,productKey,amountCents,rateBps,createdAt) VALUES(?,?,?,?,?,?)")
+          .bind("team_"+mode,id,product.productKey,mode==="fixed"?value:null,mode==="percent"?value:null,now),
+      ]);
+      return json({ok:true});
+    }
+    throw new HttpError(400,"无效操作");
+  }
+  if (agent.partnerId && !["/api/agent/me","/api/agent/orders","/api/agent/prices","/api/agent/logout"].includes(path)) {
+    throw new HttpError(403,"二级代理由一级合伙人直接结算");
+  }
   if (path === "/api/agent/push-key" && request.method === "GET") { if (!env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY) throw new HttpError(503,"手机推送尚未配置"); return json({publicKey:env.PUSH_PUBLIC_KEY}); }
   if (path === "/api/agent/push-subscribe" && request.method === "POST") {
     const sub=pushSubscription((await body(request)).subscription);if(!sub)throw new HttpError(400,"手机推送订阅无效");
@@ -452,8 +508,17 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     let sub:PushSubscription|null=null;try{sub=pushSubscription(JSON.parse(row.subscription));}catch{} if(!sub)throw new HttpError(409,"推送订阅无效，请重新开启");
     try{const res=await deliverPush(env,sub,"代理工作台测试提醒","手机推送已连接。",`agent-test:${Date.now()}`);if(!res.ok)throw new Error("push_failed");}catch{throw new HttpError(502,"测试推送未送达，请检查网络或通知设置");}return json({ok:true});
   }
-  if (path === "/api/agent/me" && request.method === "GET") return json({id:agent.id,name:agent.name,referralCode:agent.referralCode});
+  if (path === "/api/agent/me" && request.method === "GET") return json({id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"});
   if (path === "/api/agent/prices" && request.method === "GET") {
+    if (agent.partnerId) {
+      const rules=await env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")
+        .bind(agent.id).all<{productKey:string;mode:string;value:number}>();
+      const items=(await agentProducts(env.DB)).map(p=>{
+        const rule=rules.results.find(r=>r.productKey===p.productKey);
+        return {...p,commissionCents:rule?.mode==="fixed"?rule.value:null,splitBps:rule?.mode==="percent"?rule.value:null};
+      });
+      return json({items},200,{"Cache-Control":"no-store"});
+    }
     const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?").bind(agent.id).all<{productKey:string;rateBps:number}>();
     const rules = await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules").all<{productKey:string;amountCents:number}>();
     const items = (await agentProducts(env.DB)).map(p => {
@@ -464,7 +529,22 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     return json({items},200,{"Cache-Control":"no-store"});
   }
   if (path === "/api/agent/orders" && request.method === "GET") {
-    const rows = await env.DB.prepare("SELECT o.code,o.title,o.status,o.createdAt,a.commissionCents,a.ruleVersion,CASE WHEN c.state='hold' THEN 'hold' WHEN c.state='refunded' THEN 'refunded' WHEN a.commissionCents IS NULL THEN 'cost_pending' WHEN a.ruleVersion=0 THEN 'unconfigured' WHEN a.commissionCents>o.amountCents THEN 'review' WHEN o.status!='complete' OR o.paidAt IS NULL OR o.completedAt IS NULL THEN 'awaiting' WHEN ((MAX(o.paidAt,o.completedAt)+28800000)/86400000+1)*86400000-28800000>? THEN 'pending' ELSE 'matured' END AS commissionState FROM agent_order_commissions a JOIN orders o ON o.id=a.orderId LEFT JOIN commission_controls c ON c.orderId=a.orderId WHERE a.agentId=? ORDER BY o.createdAt DESC LIMIT 100").bind(Date.now(),agent.id).all();
+    const fields=agent.partnerId
+      ? "t.memberCents AS commissionCents,t.splitMode,t.splitValue"
+      : "a.commissionCents,t.memberName,t.memberCents,t.splitMode,t.splitValue";
+    const where=agent.partnerId?"t.memberId=?":"a.agentId=?";
+    const rows=await env.DB.prepare(`SELECT o.code,o.title,o.status,o.createdAt,o.quantity,${fields},a.ruleVersion,
+      CASE WHEN c.state='hold' THEN 'hold' WHEN c.state='refunded' THEN 'refunded'
+        WHEN t.memberId IS NOT NULL AND t.splitMode IS NULL AND ?=1 THEN 'unconfigured'
+        WHEN a.commissionCents IS NULL THEN 'cost_pending' WHEN a.ruleVersion=0 THEN 'unconfigured'
+        WHEN a.commissionCents>o.amountCents THEN 'review'
+        WHEN o.status!='complete' OR o.paidAt IS NULL OR o.completedAt IS NULL THEN 'awaiting'
+        WHEN ((MAX(o.paidAt,o.completedAt)+28800000)/86400000+1)*86400000-28800000>? THEN 'pending'
+        ELSE 'matured' END AS commissionState
+      FROM agent_order_commissions a JOIN orders o ON o.id=a.orderId
+      LEFT JOIN agent_team_splits t ON t.orderId=a.orderId
+      LEFT JOIN commission_controls c ON c.orderId=a.orderId
+      WHERE ${where} ORDER BY o.createdAt DESC LIMIT 100`).bind(Number(!!agent.partnerId),Date.now(),agent.id).all();
     return json({agentId:agent.id,orders:rows.results},200,{"Cache-Control":"no-store"});
   }
   if (path === "/api/agent/balance" && request.method === "GET") return json({agentId:agent.id,...await agentBalance(env.DB,agent.id,Date.now())});
@@ -1007,7 +1087,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({id,ok:true});
   }
   if (path === "/api/admin/agents" && request.method === "GET") {
-    const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id GROUP BY a.id ORDER BY a.createdAt DESC LIMIT 200").all();
+    const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC LIMIT 200").all();
     const rules = await env.DB.prepare("SELECT productKey,amountCents,updatedAt FROM agent_commission_rules ORDER BY productKey").all();
     const rates = await env.DB.prepare("SELECT agentId,productKey,rateBps FROM agent_product_rates").all();
     return json({agents:agents.results,rules:rules.results,rates:rates.results,products:await agentProducts(env.DB)});
@@ -1041,7 +1121,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (status !== "active" && status !== "disabled") throw new HttpError(400,"状态无效");
     const result=await env.DB.batch([
       env.DB.prepare("UPDATE agents SET status=? WHERE id=?").bind(status,id),
-      env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=? AND ?='disabled'").bind(id,status),
+      env.DB.prepare("DELETE FROM agent_sessions WHERE (agentId=? OR agentId IN (SELECT memberId FROM agent_team WHERE partnerId=?)) AND ?='disabled'").bind(id,id,status),
       env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT ?,id,? FROM agents WHERE id=?").bind(status,Date.now(),id),
     ]);
     if (!result[0].meta.changes) throw new HttpError(404,"代理不存在");
@@ -1766,7 +1846,7 @@ const worker = {
       if (path === "/api/referral" && request.method === "GET") {
         const code = url.searchParams.get("code") || "";
         if (!/^[a-f0-9]{32}$/.test(code)) return withCors(json({ valid:false }));
-        const agent = await env.DB.prepare("SELECT id FROM agents WHERE referralCode=? AND status='active'").bind(code).first();
+        const agent = await env.DB.prepare("SELECT id FROM active_agent_links WHERE referralCode=?").bind(code).first();
         return withCors(json({ valid: Boolean(agent) },200,{"Cache-Control":"no-store"}));
       }
       if (path === "/api/availability" && request.method === "GET") {
