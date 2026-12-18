@@ -2,7 +2,7 @@ import { secureResponse } from "./security-headers";
 import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
 import { geminiInventory, geminiOfferQuery, getGeminiOffer, getGeminiSupplierStock } from "./gemini-offer";
-import { geminiPro, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
+import { codexPhone, geminiPro, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { deliveryEmail } from "./delivery-email";
@@ -268,7 +268,7 @@ async function sendOrderPushes(env: Env) {
 function publicOrder(row: Row, token: string) {
   const status = row.status === "pending" && row.expiresAt <= Date.now() ? "expired" : row.status;
   return { id: row.id, token, code: row.code, product: row.product, title: row.title,
-    ...(row.supplierPlan === geminiPro.id ? { planId: geminiPro.id } : {}),
+    ...(row.supplierPlan === geminiPro.id || row.supplierPlan === codexPhone.id ? { planId: row.supplierPlan } : {}),
     amountCents: row.amountCents, quantity: row.quantity, feeCents: 0, method: row.method, status,
     createdAt: row.createdAt, expiresAt: row.expiresAt, reportedAt: row.reportedAt, stockIssue: row.stockIssue === 1,
     ...(row.product !== "muse-token" ? { email: row.target } : { inviteCode: row.target }),
@@ -298,6 +298,12 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   let custom: {id:string;title:string;priceCents:number;goodsNo:string;instructions:string;active:number}|null=null;
   if (input.product === "gpt" && typeof input.planId === "string" && input.planId.startsWith("custom:")) { custom=await env.DB.prepare("SELECT id,title,priceCents,goodsNo,instructions,active FROM custom_products WHERE id=?").bind(input.planId.slice(7)).first(); if (!custom || !custom.active) { const prior=await env.DB.prepare("SELECT * FROM orders WHERE requestHash=? AND supplierPlan=?").bind(await hash(requestId),input.planId).first<Row>(); if (!prior) throw new HttpError(400,"商品已下架或不存在"); custom={id:input.planId.slice(7),title:prior.title,priceCents:prior.amountCents/prior.quantity,goodsNo:prior.customGoodsNo || "",instructions:prior.customInstructions || "",active:0}; } }
   if (input.product === "muse") { if (input.planId !== undefined && !["basic", "warranty"].includes(String(input.planId))) throw new HttpError(400, "商品规格无效"); const basic = input.planId === "basic"; title = basic ? `${accountTitle} · 无七天质保` : input.planId === "warranty" ? `${accountTitle} · 7 天质保` : accountTitle; amount = basic ? 1400 : accountPriceCents; target = str(input.email, 254); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) throw new HttpError(400, "请填写有效邮箱"); }
+  else if (input.product === "gpt" && input.planId === codexPhone.id) {
+    title = codexPhone.title;
+    amount = codexPhone.priceCents;
+    target = str(input.email, 254);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) throw new HttpError(400, "请填写有效邮箱");
+  }
   else if (gemini) {
     title = geminiPro.title;
     amount = input.expectedUnitPriceCents === geminiPro.regularPriceCents ? geminiPro.regularPriceCents : geminiPro.earlyPriceCents;
@@ -408,6 +414,7 @@ async function agentProducts(db: Env["DB"]) {
     { productKey: "museAccount", name: museWarrantyTitle, priceCents: accountPriceCents, category: "Muse" },
     ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: plan.amountCents, category: "Muse Token" })),
     ...activeGptProducts().map(([key,plan]) => ({ productKey: `gpt:${key}`, name: plan.title, priceCents: plan.priceCents, category: "GPT" })),
+    { productKey: "gpt:" + codexPhone.id, name: codexPhone.title, priceCents: codexPhone.priceCents, category: "GPT 接码" },
     { productKey: "gpt:" + geminiPro.id, name: geminiPro.title, priceCents: offer.earlyRemaining > 0 ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents, category: "Gemini" },
     ...custom.results.map(p => ({ productKey: "gpt:custom:" + p.id, name: p.title, priceCents: p.priceCents, category: p.category || "其他商品" })),
   ];
@@ -884,7 +891,7 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
   if (!claim.meta.changes) throw new HttpError(409, "邮件正在发送，请刷新订单");
   const loginGuide = order.supplierPlan === "plus15Day" ? "登录步骤：\n1. 打开 ChatGPT 登录页面，输入邮件中的账号和密码。\n2. 将邮件中的 2FA 密钥输入 https://2fa.fun/ 或 https://2fa.live/，获取一次性验证码。\n3. 在登录页面输入验证码。请勿换绑、修改密码或 2FA，否则供货商不再提供质保。" : "";
   const basicMuse = order.product === "muse" && order.supplierPlan === "museBasic";
-  const { html, text } = deliveryEmail({ title: order.title, code: order.code, card: task.card, preserveCard: order.quantity > 1 || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", task.instruction || "", order.product === "muse" && !basicMuse ? (order.supplierPlan === "museWarranty" ? "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport ? task.tradeNo! : undefined });
+  const { html, text } = deliveryEmail({ title: order.title, code: order.code, card: task.card, preserveCard: order.quantity > 1 || order.supplierPlan === codexPhone.id || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", task.instruction || "", order.product === "muse" && !basicMuse ? (order.supplierPlan === "museWarranty" ? "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport ? task.tradeNo! : undefined });
   const historyId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sending',?)").bind(historyId, id, text, Date.now()).run();
   try { await sendEmail(env, `supplier-delivery:${id}`, `${order.title} · 订单 ${order.code}`, html, text, recipient, [], "buyer_delivery"); }
@@ -1139,6 +1146,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const customStock = await env.DB.prepare("SELECT id,title,category,goodsNo,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all<{id:string;title:string;category:string;goodsNo:string;priceCents:number}>();
     const gemini = await getGeminiOffer(env.DB, Date.now());
     const products = [
+      { key: codexPhone.id, category: "GPT 接码", title: codexPhone.title, priceCents: codexPhone.priceCents,
+        supplier: leadxusProduct(codexPhone.id)?.id,
+        sales: sales.results.filter(x => x.product === "gpt" && x.supplierPlan === codexPhone.id).reduce((n,x) => n + x.sales,0) },
       { key: geminiPro.id, category: "Gemini", title: geminiPro.title, priceCents: gemini.unitPriceCents, supplier: leadxusProduct(geminiPro.id)?.id, sales: gemini.sold },
       ...customStock.results.map(p=>({key:`custom:${p.id}`,category:p.category || "其他商品",title:p.title,priceCents:p.priceCents,supplier:p.goodsNo || null,sales:sales.results.filter(x=>x.product === "gpt" && x.supplierPlan === `custom:${p.id}`).reduce((n,x)=>n+x.sales,0)})),
       { key:"museWarranty", category: "Muse", title: museWarrantyTitle, priceCents: accountPriceCents, supplier: leadxusProduct("museWarranty")?.id, sales: sales.results.filter(x => x.product === "muse" && x.supplierPlan === "museWarranty").reduce((n,x) => n + x.sales,0) },
@@ -1479,8 +1489,6 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       }
       return sendSupplierTask(env, order, order.target, task);
     }
-    const plan = isMuseToken300(order) ? museToken300Supplier : order.product === "muse" ? (order.supplierPlan === "museWarranty" ? MUSE_ACCOUNT_SUPPLIER : MUSE_BASIC_SUPPLIER) : GPT_SUPPLIER_PRODUCTS[order.supplierPlan as keyof typeof GPT_SUPPLIER_PRODUCTS];
-    if (!plan) throw new HttpError(400, "商品货源尚未配置");
     if (!hasEmailConfig(env) || !await hasBuyerDelivery(env)) throw new HttpError(503, "买家邮件服务尚未启用");
     const recipient = isMuseToken300(order) ? order.contactEmail : order.target;
     if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) throw new HttpError(409,"请先补充买家收件邮箱，未执行采购");
@@ -1488,6 +1496,8 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       if (order.paidAt === null) throw new HttpError(409, "请先核实收款。");
       return sendSupplierTask(env, order, recipient, await fulfillLeadxus(env, order, input));
     }
+    const plan = isMuseToken300(order) ? museToken300Supplier : order.product === "muse" ? (order.supplierPlan === "museWarranty" ? MUSE_ACCOUNT_SUPPLIER : MUSE_BASIC_SUPPLIER) : GPT_SUPPLIER_PRODUCTS[order.supplierPlan as keyof typeof GPT_SUPPLIER_PRODUCTS];
+    if (!plan) throw new HttpError(400, "商品货源尚未配置");
     if (!env.SUPPLIER_APP_ID || !env.SUPPLIER_SECRET) throw new HttpError(503, "16688 接口凭证尚未配置");
     const creds = { appId: env.SUPPLIER_APP_ID, secret: env.SUPPLIER_SECRET };
   type SupplierResult = { code: number; msg?: string; data?: Record<string, unknown> };
@@ -1737,7 +1747,7 @@ const worker = {
         const supplierProducts = activeGptProducts().filter(([key]) => !leadxusProduct(key));
         const resellerKey = env.LEADXUS_RESELLER_API_KEY;
         const resellerEntries = leadxusConfigured(resellerKey) ? Promise.all(Object.entries({
-          museAccount: "museWarranty", vietnamPlus30: "vietnamPlus30", gmailAccount: "gmailAccount",
+          museAccount: "museWarranty", vietnamPlus30: "vietnamPlus30", gmailAccount: "gmailAccount", codexPhone: codexPhone.id,
         }).map(async ([key, plan]) => {
           try { await leadxusQuote(resellerKey, leadxusProduct(plan)!.id); return [key, true] as const; }
           catch (error) { return [key, error instanceof LeadxusError && error.code === "PRODUCT_UNAVAILABLE" ? false : null] as const; }
