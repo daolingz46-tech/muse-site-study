@@ -383,7 +383,15 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     setStep("details");
     setActiveOrder(null);
     setError("");
-    if (window.location.pathname !== path) window.history.pushState(null, "", path + window.location.search);
+    if (window.location.pathname === path) return;
+    const url = path + window.location.search;
+    // Avoid adding back/forward entries for category tabs in WeChat on iPhone.
+    const ua = navigator.userAgent;
+    if (/iPhone/i.test(ua) && /MicroMessenger\//i.test(ua)) {
+      window.history.replaceState(null, "", url);
+    } else {
+      window.history.pushState(null, "", url);
+    }
   }
   useEffect(() => {
     if (focusTabAfterNavigation) {
