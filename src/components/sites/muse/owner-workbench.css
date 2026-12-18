@@ -483,3 +483,14 @@ button.owner-summary:hover,button.owner-summary[aria-pressed=true] { border-colo
 .owner-cost-price em { margin-left: auto; font-style: normal; font-weight: 700; color: #915308; }
 .owner-cost-price em[data-status="missing"] { color: #b91c1c; }
 .owner-cost-price em[data-status="available"] { color: #087455; }
+
+.store-sort { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin:16px 0; }
+.store-sort > div { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:12px; background:#f3f6fd; border-radius:12px; }
+.store-sort strong { grid-column:1/-1; font-size:15px; margin-bottom:4px; }
+.store-sort button { background:white; border:1px solid #dce5f5; border-radius:8px; color:#1749c4; padding:7px 0; font-size:13px; }
+.store-sort button:disabled { opacity:.38; }
+@media(max-width:950px) {
+  .store-sort { grid-template-columns:1fr; gap:5px; }
+  .store-sort > div { grid-template-columns:1fr 68px 68px; align-items:center; padding:8px; }
+  .store-sort strong { grid-column:auto; margin:0; }
+}

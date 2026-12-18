@@ -10,6 +10,7 @@ import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, s
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
+import { orderedTabs, storeTabs } from "@/lib/store-tabs";
 import "./muse.css";
 import { codexPhone, geminiPro, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
@@ -18,15 +19,7 @@ import { VisitSourceQuestion } from "./VisitSourceQuestion";
 import { AnnouncementBar } from "./AnnouncementBar";
 
 type Product = keyof typeof productPaths;
-const productTabs = [
-  { id: "muse", label: "Muse AI", logo: "muse-logo.svg" },
-  { id: "gpt", label: "GPT", logo: "openai-mark.svg" },
-  { id: "mail", label: "Mail.com", logo: "mail-com.svg" },
-  { id: "gmail", label: "Gmail", logo: "gmail-mark.png" },
-  { id: "gemini", label: "Gemini", logo: "gemini.svg" },
-] as const;
-
-type TopTabId = typeof productTabs[number]["id"];
+type TopTabId = typeof storeTabs[number]["id"];
 const museSubTabs = [
   { id: "muse", title: "Muse AI", badge: "成品账号", ariaLabel: "Muse AI 成品账号" },
   { id: "muse-token", title: "Muse Token", badge: "额度充值", ariaLabel: "Muse Token" },
@@ -36,14 +29,9 @@ function topTabForProduct(product: Product): TopTabId {
   return product === "muse-token" ? "muse" : product;
 }
 
-function topTabIndexForProduct(product: Product): number {
-  const topId = topTabForProduct(product);
-  return Math.max(0, productTabs.findIndex(tab => tab.id === topId));
-}
-
 function categoryLogo(category: string): string {
   if (category === "Muse" || category === "Muse Token" || category === "Muse AI") return "muse-logo.svg";
-  return productTabs.find(tab => tab.label === category)?.logo ?? "store-logo.png";
+  return storeTabs.find(tab => tab.label === category)?.logo ?? "store-logo.png";
 }
 
 function updateCardSpotlight(event: ReactPointerEvent<HTMLElement>) {
@@ -148,7 +136,78 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
   return <ProductView routeProduct={current} />;
 }
 
+type HistoryItem = {id:string;code:string;title:string;amountCents:number;createdAt:number;status:StoreOrder["status"]};
+function EmailOrders({open}:{open:(order:StoreOrder)=>void}) {
+  const [email,setEmail]=useState("");
+  const [id,setId]=useState("");
+  const [code,setCode]=useState("");
+  const [seconds,setSeconds]=useState(0);
+  const [items,setItems]=useState<HistoryItem[]|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    if (!seconds) return;
+    const timer=setTimeout(()=>setSeconds(seconds-1),1000);
+    return ()=>clearTimeout(timer);
+  },[seconds]);
+
+  async function submit(action:"send"|"verify") {
+    if (busy) return;
+    setError(""); setBusy(true);
+    try {
+      const response=await fetch(storeApiUrl("/api/orders/email"),{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action,email,id,code}),signal:AbortSignal.timeout(15000)
+      });
+      const result=await response.json();
+      if(!response.ok) throw new Error(result.message || "订单查询失败");
+      if(action==="send"){setId(result.id);setCode("");setSeconds(60);}
+      else setItems(result.orders);
+    } catch(e) {setError(e instanceof Error?e.message:"暂时无法查询，请稍后重试");}
+    finally {setBusy(false);}
+  }
+  async function show(item:HistoryItem) {
+    setBusy(true);setError("");
+    try {
+      const found=await findStoreOrder(item.id);
+      if(found.kind==="full") open(found.order);
+    } catch {setError("订单暂时无法打开，请稍后重试");}
+    finally {setBusy(false);}
+  }
+  return <>
+    {items ? <div className="muse-saved-orders">
+      <h3>该邮箱最近的订单（最多 100 笔）</h3>
+      {items.map(item=><button type="button" key={item.id} disabled={busy} onClick={()=>void show(item)}>
+        <span>{item.title}　¥{formatMoney(item.amountCents)}<br/>
+          <small>{new Date(item.createdAt).toLocaleDateString("zh-CN")}　{item.code}　{
+            {pending:"待付款",reported:"待核款",processing:"处理中",complete:"已完成",expired:"已超时",cancelled:"已取消"}[item.status]
+          }</small></span><ArrowRight size={16}/>
+      </button>)}
+      {!items.length && <p>该邮箱暂无订单</p>}
+    </div> : <form className="muse-order-lookup email-history" onSubmit={e=>{e.preventDefault();void submit(id?"verify":"send");}}>
+      <label htmlFor="history-email">下单时填写的收件邮箱</label>
+      <input id="history-email" type="email" autoComplete="email" placeholder="请输入下单邮箱" required maxLength={254} readOnly={!!id || busy}
+        value={email} onChange={e=>setEmail(e.target.value)}/>
+      {id && <>
+        <p role="status">若该邮箱有订单，请查收 6 位验证码，10 分钟内有效。没收到请检查垃圾邮件或确认邮箱。</p>
+        <input aria-label="邮箱验证码" placeholder="输入 6 位验证码" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={e=>setCode(e.target.value)}/>
+        <button type="button" className="history-action" disabled={busy || seconds>0} onClick={()=>void submit("send")}>{seconds?seconds+" 秒后可重发":"重新发送"}</button>
+      </>}
+      <button type="submit" className="muse-primary" disabled={busy}>{busy?"处理中…":id?"验证并查看订单":"获取邮箱验证码"}<ArrowRight size={16}/></button>
+    </form>}
+    {error && <p className="muse-error" role="alert">{error}</p>}
+    {id && <button className="history-action" type="button" disabled={busy} onClick={()=>{setItems(null);setId("");setCode("");setError("");}}>换个邮箱</button>}
+  </>;
+}
+
 function ProductView({ routeProduct }: { routeProduct: Product }) {
+  const [productTabs,setProductTabs]=useState<readonly typeof storeTabs[number][]>(storeTabs);
+  useEffect(()=>{
+    const controller=new AbortController();
+    void fetch(storeApiUrl("/api/navigation"),{cache:"no-store",signal:controller.signal})
+      .then(r=>r.json()).then(data=>setProductTabs(orderedTabs(data.tabs) ?? storeTabs)).catch(()=>{});
+    return ()=>controller.abort();
+  },[]);
   const [orderOverride, setOrderOverride] = useState<Product | null>(null);
   const product = orderOverride ?? routeProduct;
   const [prevProduct, setPrevProduct] = useState<Product>(product);
@@ -173,8 +232,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
   if (prevProduct !== product) {
-    const prevTop = topTabIndexForProduct(prevProduct);
-    const nextTop = topTabIndexForProduct(product);
+    const prevTop = productTabs.findIndex(t=>t.id===topTabForProduct(prevProduct));
+    const nextTop = productTabs.findIndex(t=>t.id===topTabForProduct(product));
     const scope = prevTop === nextTop ? "sub" : "top";
     const dir = scope === "top"
       ? (nextTop >= prevTop ? "next" : "prev")
@@ -559,8 +618,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             );
           })}
         </div>
-        <button className="muse-orders-link" type="button" onClick={() => { setOrderError(""); setDialog("orders"); }}>
-          <ShoppingBag size={16} /> <span>我的订单</span>
+        <button className="muse-orders-link" type="button" onClick={() => { setOrderError(""); setOrderSummary(null); setDialog("orders"); }}>
+          <Mail size={17} /> <span>邮箱查订单</span>
         </button>
       </header>
       <VisitSourceQuestion />
@@ -881,14 +940,17 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               catch { notify("请选中 QQ 号手动复制"); }
             }}>复制 QQ 号</button>
           </> : <>
-            <h2 id="muse-dialog-title">我的订单</h2>
+            <h2 id="muse-dialog-title">邮箱查订单</h2>
+            <EmailOrders open={openOrder}/>
+            <details className="history-alt"><summary>用订单码或订单编号查询</summary>
             <form className="muse-order-lookup" onSubmit={queryOrder}>
               <label htmlFor="muse-order-number">4 位订单码 / 订单编号</label>
               <input id="muse-order-number" placeholder="任选一个填写，例如 0123" maxLength={64} autoComplete="off" autoCapitalize="off" spellCheck={false} value={orderNumber} onChange={event => { setOrderNumber(event.target.value); setOrderSummary(null); }}/>
               <p>只需填写其中一个，无需另外复制查询口令。当前浏览器会自动保存最近的订单入口。</p>
-              {orderError && <p className="muse-error" role="alert">{orderError}</p>}
               <button className="muse-primary" type="submit" disabled={queryingOrder}>{queryingOrder ? "查询中…" : "查询订单"} <ArrowRight size={16}/></button>
             </form>
+            </details>
+            {orderError && <p className="muse-error" role="alert">{orderError}</p>}
             {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {{ pending: "待付款", reported: "等待核实到账", processing: "已收款，处理中", complete: "订单已完成", expired: "订单已超时", cancelled: "订单已取消" }[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>成品账号卡密会发到下单邮箱；订单状态可在原下单浏览器或用完整订单编号查询。需要协助请联系 QQ：{supportQQ}。</p></div>}
             {savedOrders.length > 0 ? <div className="muse-saved-orders"><h3>已保存的订单 · 无需复制</h3>{savedOrders.map(saved => <button key={saved.id} type="button" onClick={async () => { try { openOrder(await lookupStoreOrder(saved.id, saved.token)); } catch { setOrderError("订单暂时无法打开，请稍后重试"); } }}><ShoppingBag size={14}/><span>{saved.code} · {saved.title}</span><ArrowRight size={15}/></button>)}</div> : <RecentOrders orders={orders} onOpen={openOrder}/>}
           </>}
