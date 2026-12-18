@@ -847,7 +847,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/supplier-deliver",{id:o.id},session)).status,409);assert.equal(supplierPurchases,before+1);
     const cost=await db.prepare("SELECT goodsNo,costCents FROM order_procurement_cost WHERE orderId=?").bind(o.id).first();assert.equal(cost.goodsNo,"G82369242");assert.ok(cost.costCents>0);
   });
-  await t.test("代理仅管理员可创建，凭据不出现在管理列表中", async () => {
+  await t.test("代理仅管理员可创建，凭据不出现在管理列表中", async context => {
     await db.prepare("DELETE FROM rate_limits").run();
     const payload={name:"测试代理",password:"ExamplePassword-2026"};
     assert.equal((await call("/api/admin/agent-create",payload)).status,401);
@@ -1030,6 +1030,55 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await snapshot()).commissionCents,247);
     const next = (await call("/api/orders",{...checkout,requestId:randomUUID()})).data;
     assert.equal((await db.prepare("SELECT commissionCents FROM agent_order_commissions WHERE orderId=?").bind(next.id).first()).commissionCents,400);
+    await context.test("二级专属链接按件或按一级佣金分账，只有一级入账",async()=>{
+      await db.prepare("DELETE FROM rate_limits").run();
+      const team="/api/agent/team";
+      assert.equal((await call(team,undefined,login.cookie)).status,403);
+      const parent=created.data.id;
+      await db.prepare("INSERT INTO agent_partners VALUES(?,?)").bind(parent,Date.now()).run();
+      await db.prepare("INSERT OR REPLACE INTO agent_product_rates VALUES(?,'museAccount',4000,?)").bind(parent,Date.now()).run();
+      const manage=input=>call(team,{expectedAgentId:parent,...input},login.cookie);
+      const key=randomUUID();
+      const newMember=await manage({action:"create",name:"二级测试",password:key});
+      assert.equal(newMember.status,201);
+      const member=(await call(team,undefined,login.cookie)).data.members[0];
+      assert.equal(member.id,newMember.data.id);
+      const child=await call("/api/agent/login",{code:member.referralCode,password:key});
+      assert.equal((await call("/api/agent/me",undefined,child.cookie)).data.role,"member");
+      for(const route of ["balance","withdrawals","team"]) assert.equal((await call("/api/agent/"+route,undefined,child.cookie)).status,403);
+      assert.equal((await call("/api/agent/withdrawals",{},child.cookie)).status,403);
+      const rule={action:"rule",productKey:"museAccount",mode:"fixed",value:120,memberId:member.id};
+      assert.equal((await manage({...rule,memberId:parent})).status,403);
+      assert.equal((await manage({...rule,mode:"percent",value:10001})).status,400);
+      const place=async(mode,value,cost)=>{
+        assert.equal((await manage({...rule,mode,value})).status,200);
+        const input={...checkout,referralCode:member.referralCode,requestId:randomUUID(),quantity:2};
+        const order=(await call("/api/orders",input)).data;
+        assert.equal((await call("/api/orders",input)).data.id,order.id);
+        const get=()=>db.prepare("SELECT * FROM agent_team_splits WHERE orderId=?").bind(order.id).first();
+        assert.equal((await get()).memberCents,null);
+        await db.prepare("INSERT INTO order_procurement_cost(orderId,goodsNo,costCents,source,updatedAt) VALUES(?,'test',?,'manual',?)").bind(order.id,cost,Date.now()).run();
+        await db.prepare("UPDATE orders SET status='complete',paidAt=?,completedAt=? WHERE id=?").bind(Date.now(),Date.now(),order.id).run();
+        return get;
+      };
+      const fixed=await place("fixed",120,800);
+      const percent=await place("percent",5000,800);
+      const capped=await place("fixed",500,2200);
+      assert.equal((await fixed()).memberCents,240);
+      assert.equal((await percent()).memberCents,320);
+      assert.equal((await capped()).memberCents,80);
+      await call("/api/agent/balance",undefined,login.cookie);
+      const ledger=(await db.prepare("SELECT agentId,amountCents FROM agent_ledger WHERE orderId=?").bind((await percent()).orderId).all()).results;
+      assert.deepEqual(ledger.map(l=>[l.agentId,l.amountCents]),[[parent,640]]);
+      const childOrders=await call("/api/agent/orders",undefined,child.cookie);
+      assert.deepEqual(childOrders.data.orders.map(o=>o.commissionCents).sort((a,b)=>a-b),[80,240,320]);
+      assert.doesNotMatch(JSON.stringify(childOrders.data),/costCents|memberCents|rateBps/);
+      await db.prepare("INSERT INTO commission_controls(orderId,state,updatedAt) VALUES(?,'refunded',?)").bind((await percent()).orderId,Date.now()).run();
+      assert.ok((await call("/api/agent/orders",undefined,child.cookie)).data.orders.some(o=>o.commissionState==="refunded"));
+      assert.equal((await manage({action:"status",memberId:member.id,status:"disabled"})).status,200);
+      assert.equal((await call("/api/agent/me",undefined,child.cookie)).status,401);
+      assert.equal((await call("/api/referral?code="+member.referralCode)).data.valid,false);
+    });
     assert.equal((await call("/api/admin/agent-status",{id:created.data.id,status:"disabled"},session)).status,200);
     assert.equal((await call(`/api/referral?code=${created.data.referralCode}`)).data.valid,false);
     const disabledOrder=(await call("/api/orders",{...checkout,requestId:randomUUID()})).data;
