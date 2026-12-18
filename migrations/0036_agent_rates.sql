@@ -1,0 +1,6 @@
+CREATE TABLE agent_rates (
+  agentId TEXT PRIMARY KEY REFERENCES agents(id),
+  rateBps INTEGER NOT NULL CHECK(rateBps BETWEEN 0 AND 10000),
+  updatedAt INTEGER NOT NULL
+);
+ALTER TABLE agent_audit ADD COLUMN rateBps INTEGER;

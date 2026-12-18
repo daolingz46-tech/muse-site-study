@@ -9,11 +9,12 @@ import { storeApiUrl } from "./store-api";
 type Agent = { id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
 type Rule = { productKey: string; amountCents: number; updatedAt: number };
 type Product = { productKey: string; name: string; priceCents: number; category: string };
-type AgentData = { agents: Agent[]; rules: Rule[]; products: Product[] };
+type ProductRate = { agentId: string; productKey: string; rateBps: number };
+type AgentData = { rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
 type Api = (path: string, input?: unknown) => Promise<unknown>;
 type Withdrawal = { id: string; agentId: string; agentName: string; amountCents: number; status: string; requestedAt: number; approvedAt: number | null; dueAt: number | null; paidAt: number | null; payoutMethod: "alipay" | "wechat" | null; payoutCodeId:string|null };
-type Commission = { orderId: string; code: string; agentName: string; amountCents: number; payoutInFlight: boolean; state: "active" | "held" | "refunded" | "unconfigured" };
-type AgentOrderDetail = { code:string; title:string; status:string; amountCents:number; target:string; contactEmail:string|null; createdAt:number; paidAt:number|null; completedAt:number|null; commissionCents:number; settlement:string; availableAt:number|null };
+type Commission = { orderId: string; code: string; agentName: string; amountCents: number | null; payoutInFlight: boolean; state: "active" | "held" | "refunded" | "unconfigured" };
+type AgentOrderDetail = { code:string; title:string; status:string; amountCents:number; target:string; contactEmail:string|null; createdAt:number; paidAt:number|null; completedAt:number|null; commissionCents:number|null; settlement:string; availableAt:number|null };
 function agentActionError(cause: unknown, fallback: string) {
   return cause instanceof Error && "status" in cause && cause.status === 401 ? "请先完成下方店主认证，再操作代理或佣金设置。" : fallback;
 }
@@ -29,19 +30,19 @@ function ownerDate(value: number | null) { return value ? new Intl.DateTimeForma
 const withdrawalStatus: Record<string, string> = { pending: "待审核", approved: "已批准，待人工打款", paying: "打款处理中", paid: "已标记打款", rejected: "已拒绝", unknown: "结果待核查" };
 
 function RefundedOrders({api}:{api:Api}) {
-  const [rows,setRows]=useState<{code:string;title:string;agentName:string;amountCents:number;commissionCents:number;updatedAt:number}[]|null>(null),[page,setPage]=useState(0),[more,setMore]=useState(false),[error,setError]=useState("");
+  const [rows,setRows]=useState<{code:string;title:string;agentName:string;amountCents:number;commissionCents:number|null;updatedAt:number}[]|null>(null),[page,setPage]=useState(0),[more,setMore]=useState(false),[error,setError]=useState("");
   async function load(n:number){try {const r=await api(`refunded-agent-orders?page=${n}`) as {orders:typeof rows;hasMore:boolean};setRows(r.orders);setPage(n);setMore(r.hasMore);setError("");}catch(e){setError(e instanceof Error?e.message:"读取失败");}}
-  return <details className="wb-agent-orders" onToggle={e=>{if(e.currentTarget.open)void load(0)}}><summary>查看已冲正订单</summary><p>这里只记录佣金退款冲正，不代表系统已替客户完成退款。</p>{error && <p role="alert">{error}</p>}{rows?.map(r=><article className="wb-agent-order-detail" key={r.code}><strong>订单 {r.code} · {r.title}</strong><p>代理：{r.agentName} · 订单 ¥{formatMoney(r.amountCents)} · 已冲正佣金 ¥{formatMoney(r.commissionCents)}</p><p>冲正时间：{ownerDate(r.updatedAt)}</p></article>)}{rows && !rows.length && <p>暂无已冲正订单</p>}{rows && <div className="wb-withdrawal-actions"><button type="button" disabled={page===0} onClick={()=>void load(page-1)}>上一页</button><span>第 {page+1} 页</span><button type="button" disabled={!more} onClick={()=>void load(page+1)}>下一页</button><button type="button" onClick={()=>void load(page)}>刷新</button></div>}</details>;
+  return <details className="wb-agent-orders" onToggle={e=>{if(e.currentTarget.open)void load(0)}}><summary>查看已冲正订单</summary><p>这里只记录佣金退款冲正，不代表系统已替客户完成退款。</p>{error && <p role="alert">{error}</p>}{rows?.map(r=><article className="wb-agent-order-detail" key={r.code}><strong>订单 {r.code} · {r.title}</strong><p>代理：{r.agentName} · 订单 ¥{formatMoney(r.amountCents)} · 已冲正佣金 ¥{formatMoney(r.commissionCents ?? 0)}</p><p>冲正时间：{ownerDate(r.updatedAt)}</p></article>)}{rows && !rows.length && <p>暂无已冲正订单</p>}{rows && <div className="wb-withdrawal-actions"><button type="button" disabled={page===0} onClick={()=>void load(page-1)}>上一页</button><span>第 {page+1} 页</span><button type="button" disabled={!more} onClick={()=>void load(page+1)}>下一页</button><button type="button" onClick={()=>void load(page)}>刷新</button></div>}</details>;
 }
 
 function AgentOrders({ agent, api }: { agent:Agent; api:Api }) {
   const [rows,setRows]=useState<AgentOrderDetail[]|null>(null), [page,setPage]=useState(0), [more,setMore]=useState(false), [error,setError]=useState(""), [busy,setBusy]=useState(false);
   async function load(next:number) { setBusy(true); setError(""); try { const result=await api(`agent-orders?agentId=${encodeURIComponent(agent.id)}&page=${next}`) as {orders:AgentOrderDetail[];hasMore:boolean}; setRows(result.orders);setMore(result.hasMore);setPage(next); } catch(e) { setError(e instanceof Error?e.message:"读取订单失败"); } finally { setBusy(false); } }
   const states:Record<string,string>={pending:"待付款",reported:"待核款",processing:"待交付",complete:"已完成",expired:"已过期"};
-  const settlement:Record<string,string>={unconfigured:"下单时未设置佣金，需店主核查",review:"佣金需核查",awaiting:"等待核款及交付",pending:"待结算（T+1）",matured:"已到结算日",hold:"佣金已冻结",refunded:"佣金已冲正"};
+  const settlement:Record<string,string>={cost_pending:"待补录采购成本，暂不结算",unconfigured:"下单时未设置佣金，需店主核查",review:"佣金需核查",awaiting:"等待核款及交付",pending:"待结算（T+1）",matured:"已到结算日",hold:"佣金已冻结",refunded:"佣金已冲正"};
   return <details className="wb-agent-orders" onToggle={e=>{if(e.currentTarget.open && rows===null && !busy) void load(0);}}><summary>查看该代理的订单</summary>
     {error && <p className="wb-error" role="alert">{error}</p>}{busy && <p>正在读取订单…</p>}{rows && !rows.length && <p>暂无订单</p>}
-    {rows?.map(row=><article className="wb-agent-order-detail" key={row.code}><strong>订单 {row.code} · {row.title}</strong><p>订单金额 ¥{formatMoney(row.amountCents)} · {row.settlement === "refunded" ? "佣金已冲正（原订单已交付）" : states[row.status] || row.status}</p><p>客户：{row.contactEmail || row.target}</p><p>下单：{ownerDate(row.createdAt)} · 核款：{ownerDate(row.paidAt)} · 交付：{ownerDate(row.completedAt)}</p><p>佣金 ¥{formatMoney(row.commissionCents)} · {settlement[row.settlement] || "待核查"}{row.settlement === "pending" && row.availableAt ? ` · 预计 ${ownerDate(row.availableAt)} 可结算` : ""}</p></article>)}
+    {rows?.map(row=><article className="wb-agent-order-detail" key={row.code}><strong>订单 {row.code} · {row.title}</strong><p>订单金额 ¥{formatMoney(row.amountCents)} · {row.settlement === "refunded" ? "佣金已冲正（原订单已交付）" : states[row.status] || row.status}</p><p>客户：{row.contactEmail || row.target}</p><p>下单：{ownerDate(row.createdAt)} · 核款：{ownerDate(row.paidAt)} · 交付：{ownerDate(row.completedAt)}</p><p>佣金 {row.commissionCents == null ? "待计算" : "¥" + formatMoney(row.commissionCents)} · {settlement[row.settlement] || "待核查"}{row.settlement === "pending" && row.availableAt ? ` · 预计 ${ownerDate(row.availableAt)} 可结算` : ""}</p></article>)}
     {rows && <div className="wb-withdrawal-actions"><button type="button" className="wb-action" disabled={busy||page===0} onClick={()=>void load(page-1)}>上一页</button><span>第 {page+1} 页</span><button type="button" className="wb-action" disabled={busy||!more} onClick={()=>void load(page+1)}>下一页</button><button type="button" className="wb-action" disabled={busy} onClick={()=>void load(page)}>刷新订单</button></div>}
   </details>;
 }
@@ -82,7 +83,7 @@ function CommissionControls() {
     <form className="wb-commission-search" onSubmit={search}><label>4 位订单码<input value={code} onChange={event => { setCode(event.target.value); setCommission(null); setSearched(false); }} inputMode="numeric" pattern="[0-9]{4}" maxLength={4} placeholder="例如 0123" required/></label><button className="wb-action" disabled={busy}>查询</button></form>
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-agent-success" role="status">{notice}</p>}
     {searched && !commission && <p className="wb-agent-help">未找到该订单对应的代理佣金。</p>}
-    {commission && <div className="wb-commission-result"><p><strong>订单 {commission.code} · 代理 {commission.agentName}</strong></p><p>订单佣金 ¥{formatMoney(commission.amountCents)} · 状态：{states[commission.state] || "未知，请核查"}</p>
+    {commission && <div className="wb-commission-result"><p><strong>订单 {commission.code} · 代理 {commission.agentName}</strong></p><p>订单佣金 {commission.amountCents == null ? "成本待核实" : "¥" + formatMoney(commission.amountCents)} · 状态：{states[commission.state] || "未知，请核查"}</p>
       {commission.payoutInFlight && <p className="wb-error" role="alert"><strong>该代理有提现正在打款或等待核查，暂不能冻结、解冻或退款冲正。</strong> 这些操作不能撤回外部转账，请先核对流水并处理完相关提现，再重新查询。</p>}
       {commission.state === "unconfigured" && <p className="wb-error">佣金未配置，暂不可操作，请联系店主核查。</p>}
       {commission.state === "refunded" && <p className="wb-agent-help">此佣金已退款冲正，不可直接恢复。</p>}
@@ -161,6 +162,47 @@ function moneyCents(input: string): number | null {
   return Number.isSafeInteger(cents) ? cents : null;
 }
 
+function AgentRate({ agent, data, busy, save }: {
+  agent: Agent;
+  data: AgentData;
+  busy: boolean;
+  save: (agent: Agent, product: Product, rate: number | null) => Promise<void>;
+}) {
+  const [key, setKey] = useState("");
+  const [draft, setDraft] = useState<string | null>(null);
+  const rates = data.rates?.filter(r => r.agentId === agent.id) ?? [];
+  const product = data.products?.find(p => p.productKey === key);
+  const current = rates.find(r => r.productKey === key);
+  const value = draft ?? (current ? String(current.rateBps / 100) : "");
+  const rate = moneyCents(value.trim());
+  const valid = rate !== null && rate <= 10000;
+  return <details className="wb-agent-orders">
+    <summary>商品分佣 · {rates.length ? rates.length + " 项专属比例" : "按商品默认佣金"}</summary>
+    <p>佣金 =（整单成交额 − 实际采购成本）× 比例。亏损按 0 元计，缺成本暂不结算。</p>
+    <label>选择商品
+      <select value={key} disabled={busy} onChange={event => { setKey(event.target.value); setDraft(null); }}>
+        <option value="">请选择商品</option>
+        {data.products?.map(p => {
+          const rule = rates.find(r => r.productKey === p.productKey);
+          return <option value={p.productKey} key={p.productKey}>{p.name} · {rule ? rule.rateBps / 100 + "%" : "默认"}</option>;
+        })}
+      </select>
+    </label>
+    {product && <form onSubmit={event => {
+      event.preventDefault();
+      if (valid) { void save(agent, product, rate); setDraft(null); }
+    }}>
+      <p>{current ? "当前按毛利的 " + current.rateBps / 100 + "% 分佣" : "当前使用商品默认佣金"}</p>
+      <label>毛利分佣比例（%）<input inputMode="decimal" value={value} placeholder="例如 12.5" onChange={event => setDraft(event.target.value)} disabled={busy}/></label>
+      {valid ? <p>例如成交 ¥100，成本 ¥60，佣金 ¥{formatMoney(Math.round(rate * 0.4))}</p> : <p>请输入 0 到 100，最多两位小数。</p>}
+      <div className="wb-agent-card-actions">
+        <button className="wb-action" disabled={busy || !valid || rate === current?.rateBps}>保存比例</button>
+        {current && <button type="button" className="wb-action" disabled={busy} onClick={() => { void save(agent, product, null); setDraft(null); }}>恢复商品固定佣金</button>}
+      </div>
+    </form>}
+  </details>;
+}
+
 function RuleEditor({ product, rule, disabled, save }: { product: Product; rule?: Rule; disabled: boolean; save: (productKey: string, cents: number) => Promise<void> }) {
   const [value, setValue] = useState(rule ? formatMoney(rule.amountCents) : "");
   const [error, setError] = useState("");
@@ -210,6 +252,19 @@ export function AgentManagement({ api }: { api: Api }) {
     catch (cause) { await load(); setError(agentActionError(cause, "状态更新结果未确认，请刷新后核对。")); }
     finally { setBusy(false); }
   }
+  async function saveRate(agent: Agent, product: Product, rateBps: number | null) {
+    const description = rateBps === null ? "恢复商品固定佣金" : `按毛利的 ${rateBps / 100}% 分佣`;
+    if (busy || !window.confirm(`确认对「${agent.name}」的「${product.name}」新订单${description}？`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api("agent-rate", { id: agent.id, productKey: product.productKey, rateBps });
+      setNotice(`${agent.name} 已${description}，历史订单不变。`);
+      await load();
+    } catch (cause) {
+      await load();
+      setError(agentActionError(cause, "保存结果未确认，请刷新核对代理比例。"));
+    } finally { setBusy(false); }
+  }
   async function saveRule(productKey: string, amountCents: number) {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
@@ -245,10 +300,10 @@ export function AgentManagement({ api }: { api: Api }) {
       {!agents.length ? <p className="wb-agent-help">还没有代理，点击“创建代理”开始。</p> : <div className="wb-agent-list">{visibleAgents.map(agent => {
         const link = `https://musetoken.store/?ref=${encodeURIComponent(agent.referralCode)}`;
         return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><button className="wb-action" type="button" disabled={busy} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用" : "启用"}</button></div>
-          <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button><details><summary>查看代理登录账号</summary><code>{agent.referralCode}</code></details></div><AgentOrders agent={agent} api={api}/></article>;
+          <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button><details><summary>查看代理登录账号</summary><code>{agent.referralCode}</code></details></div><AgentRate data={data} agent={agent} busy={busy} save={saveRate}/><AgentOrders agent={agent} api={api}/></article>;
       })}</div>}
       <WithdrawalManagement/>
-      <div className="wb-agent-section-title"><h3 id="agent-rules">商品佣金设置</h3><span>统一规则 · 每笔订单</span></div>
+      <div className="wb-agent-section-title"><h3 id="agent-rules">商品佣金设置</h3><span>未单独设置比例的代理和商品使用以下默认规则</span></div>
       <p className="wb-agent-help">未配置的商品暂按 0 元记录；修改只影响之后的新订单，不会更改历史订单。</p>
       {!data.products?.length && <p className="wb-error" role="alert">无法获取商品列表，请刷新后重试。</p>}
       {Array.from(new Set((data.products || []).map(p => p.category))).map(category => <div className="wb-agent-category" key={category}><h4>{category}</h4>{data.products.filter(p => p.category === category).map(product => {

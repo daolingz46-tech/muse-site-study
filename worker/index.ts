@@ -353,7 +353,12 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       : env.DB.prepare(insert + " VALUES(" + placeholders + ")").bind(...values);
     const [result] = await env.DB.batch([
       orderInsert,
-      env.DB.prepare("INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt) SELECT ?,a.id,?,COALESCE(r.amountCents,0),COALESCE(r.updatedAt,0),? FROM agents a LEFT JOIN agent_commission_rules r ON r.productKey=? WHERE a.referralCode=? AND a.status='active' AND changes()=1").bind(id,productKey,now,productKey,referralCode),
+      env.DB.prepare(`INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt,rateBps)
+        SELECT ?,a.id,?,CASE WHEN s.rateBps IS NULL THEN COALESCE(r.amountCents,0) ELSE 0 END,
+          COALESCE(s.updatedAt,r.updatedAt,0),?,s.rateBps
+        FROM agents a LEFT JOIN agent_product_rates s ON s.agentId=a.id AND s.productKey=?
+        LEFT JOIN agent_commission_rules r ON r.productKey=?
+        WHERE a.referralCode=? AND a.status='active' AND changes()=1`).bind(id,productKey,now,productKey,productKey,referralCode),
       trafficOrderStatement(env.DB,id,requestHash,input.trafficId,now),
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
@@ -398,11 +403,16 @@ function activeGptProducts() {
 
 const museWarrantyTitle = `${accountTitle} · 7 天封号质保`;
 
-function agentProducts() {
+async function agentProducts(db: Env["DB"]) {
+  const custom = await db.prepare("SELECT id,title,priceCents,category FROM custom_products WHERE active=1 ORDER BY createdAt DESC")
+    .all<{id:string;title:string;priceCents:number;category:string}>();
+  const offer = await getGeminiOffer(db, Date.now());
   return [
     { productKey: "museAccount", name: museWarrantyTitle, priceCents: accountPriceCents, category: "Muse" },
     ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: plan.amountCents, category: "Muse Token" })),
     ...activeGptProducts().map(([key,plan]) => ({ productKey: `gpt:${key}`, name: plan.title, priceCents: plan.priceCents, category: "GPT" })),
+    { productKey: "gpt:" + geminiPro.id, name: geminiPro.title, priceCents: offer.earlyRemaining > 0 ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents, category: "Gemini" },
+    ...custom.results.map(p => ({ productKey: "gpt:custom:" + p.id, name: p.title, priceCents: p.priceCents, category: p.category || "其他商品" })),
   ];
 }
 async function agentApi(env: Env, request: Request, path: string, ctx: ExecutionContextLike) {
@@ -440,12 +450,17 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   }
   if (path === "/api/agent/me" && request.method === "GET") return json({id:agent.id,name:agent.name,referralCode:agent.referralCode});
   if (path === "/api/agent/prices" && request.method === "GET") {
-    const rules=await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules").all<{productKey:string;amountCents:number}>();
-    const items=agentProducts().map(p=>{const rule=rules.results.find(r=>r.productKey===p.productKey);return {...p,commissionCents:rule?.amountCents ?? null};});
+    const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?").bind(agent.id).all<{productKey:string;rateBps:number}>();
+    const rules = await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules").all<{productKey:string;amountCents:number}>();
+    const items = (await agentProducts(env.DB)).map(p => {
+      const rate = rates.results.find(r => r.productKey === p.productKey);
+      const rule = rules.results.find(r => r.productKey === p.productKey);
+      return {...p, rateBps:rate?.rateBps, commissionCents:rate ? null : rule?.amountCents ?? null};
+    });
     return json({items},200,{"Cache-Control":"no-store"});
   }
   if (path === "/api/agent/orders" && request.method === "GET") {
-    const rows = await env.DB.prepare("SELECT o.code,o.title,o.status,o.createdAt,a.commissionCents,a.ruleVersion,CASE WHEN c.state='hold' THEN 'hold' WHEN c.state='refunded' THEN 'refunded' WHEN a.ruleVersion=0 THEN 'unconfigured' WHEN a.commissionCents>o.amountCents THEN 'review' WHEN o.status!='complete' OR o.paidAt IS NULL OR o.completedAt IS NULL THEN 'awaiting' WHEN ((MAX(o.paidAt,o.completedAt)+28800000)/86400000+1)*86400000-28800000>? THEN 'pending' ELSE 'matured' END AS commissionState FROM agent_order_attribution a JOIN orders o ON o.id=a.orderId LEFT JOIN commission_controls c ON c.orderId=a.orderId WHERE a.agentId=? ORDER BY o.createdAt DESC LIMIT 100").bind(Date.now(),agent.id).all();
+    const rows = await env.DB.prepare("SELECT o.code,o.title,o.status,o.createdAt,a.commissionCents,a.ruleVersion,CASE WHEN c.state='hold' THEN 'hold' WHEN c.state='refunded' THEN 'refunded' WHEN a.commissionCents IS NULL THEN 'cost_pending' WHEN a.ruleVersion=0 THEN 'unconfigured' WHEN a.commissionCents>o.amountCents THEN 'review' WHEN o.status!='complete' OR o.paidAt IS NULL OR o.completedAt IS NULL THEN 'awaiting' WHEN ((MAX(o.paidAt,o.completedAt)+28800000)/86400000+1)*86400000-28800000>? THEN 'pending' ELSE 'matured' END AS commissionState FROM agent_order_commissions a JOIN orders o ON o.id=a.orderId LEFT JOIN commission_controls c ON c.orderId=a.orderId WHERE a.agentId=? ORDER BY o.createdAt DESC LIMIT 100").bind(Date.now(),agent.id).all();
     return json({agentId:agent.id,orders:rows.results},200,{"Cache-Control":"no-store"});
   }
   if (path === "/api/agent/balance" && request.method === "GET") return json({agentId:agent.id,...await agentBalance(env.DB,agent.id,Date.now())});
@@ -931,13 +946,13 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (path === "/api/admin/owner-commission" && request.method === "GET") {
       const code=new URL(request.url).searchParams.get("code") || "";
       if (!/^\d{4}$/.test(code)) throw new HttpError(400,"请输入 4 位订单码");
-      const row=await env.DB.prepare("SELECT o.id AS orderId,o.code,g.name AS agentName,a.commissionCents AS amountCents,EXISTS(SELECT 1 FROM agent_withdrawals w WHERE w.agentId=a.agentId AND w.status IN ('paying','unknown')) AS payoutInFlight,CASE WHEN a.ruleVersion=0 OR a.commissionCents>o.amountCents THEN 'unconfigured' WHEN c.state='hold' THEN 'held' WHEN c.state='refunded' THEN 'refunded' ELSE 'active' END AS state FROM orders o JOIN agent_order_attribution a ON a.orderId=o.id JOIN agents g ON g.id=a.agentId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE o.code=?").bind(code).first<{payoutInFlight:number;[key:string]:unknown}>();
+      const row=await env.DB.prepare("SELECT o.id AS orderId,o.code,g.name AS agentName,a.commissionCents AS amountCents,EXISTS(SELECT 1 FROM agent_withdrawals w WHERE w.agentId=a.agentId AND w.status IN ('paying','unknown')) AS payoutInFlight,CASE WHEN a.ruleVersion=0 OR a.commissionCents>o.amountCents THEN 'unconfigured' WHEN c.state='hold' THEN 'held' WHEN c.state='refunded' THEN 'refunded' ELSE 'active' END AS state FROM orders o JOIN agent_order_commissions a ON a.orderId=o.id JOIN agents g ON g.id=a.agentId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE o.code=?").bind(code).first<{payoutInFlight:number;[key:string]:unknown}>();
       return json({commission:row ? {...row,payoutInFlight:!!row.payoutInFlight} : null});
     }
     if (path === "/api/admin/owner-commission-action" && request.method === "POST") {
       const input=await body(request), orderId=str(input.orderId,64), action=str(input.action,10), reason=str(input.reason,500), requestId=str(input.requestId,64);
       if (!/^M[a-f0-9]{32}$/.test(orderId) || !["hold","release","refund"].includes(action) || reason.length<10 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) throw new HttpError(400,"佣金操作或原因无效");
-      const row=await env.DB.prepare("SELECT a.orderId FROM agent_order_attribution a JOIN orders o ON o.id=a.orderId WHERE a.orderId=? AND a.ruleVersion>0 AND a.commissionCents<=o.amountCents").bind(orderId).first();
+      const row=await env.DB.prepare("SELECT a.orderId FROM agent_order_commissions a JOIN orders o ON o.id=a.orderId WHERE a.orderId=? AND a.ruleVersion>0 AND (a.commissionCents IS NULL OR a.commissionCents<=o.amountCents)").bind(orderId).first();
       if (!row) throw new HttpError(409,"佣金未配置或需核查，暂不能操作");
       const result=await applyCommissionControl(env.DB,{orderId,operationId:requestId,action:action as CommissionControlAction,reason,now:Date.now()});
       if (!result.ok) throw new HttpError(409,"佣金状态已变更，或该代理有打款中、待核查的提现，请先核对后重新查询");
@@ -998,11 +1013,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   if (path === "/api/admin/agents" && request.method === "GET") {
     const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id GROUP BY a.id ORDER BY a.createdAt DESC LIMIT 200").all();
     const rules = await env.DB.prepare("SELECT productKey,amountCents,updatedAt FROM agent_commission_rules ORDER BY productKey").all();
-    return json({agents:agents.results,rules:rules.results,products:agentProducts()});
+    const rates = await env.DB.prepare("SELECT agentId,productKey,rateBps FROM agent_product_rates").all();
+    return json({agents:agents.results,rules:rules.results,rates:rates.results,products:await agentProducts(env.DB)});
   }
   if (path === "/api/admin/refunded-agent-orders" && request.method === "GET") {
     const params=new URL(request.url).searchParams, page=Number(params.get("page") || 0); if(!Number.isSafeInteger(page)||page<0||page>10000) throw new HttpError(400,"页码无效");
-    const rows=await env.DB.prepare("SELECT o.code,o.title,o.amountCents,o.status,a.name AS agentName,c.updatedAt,x.commissionCents FROM agent_order_attribution x JOIN orders o ON o.id=x.orderId JOIN agents a ON a.id=x.agentId JOIN commission_controls c ON c.orderId=o.id WHERE c.state='refunded' ORDER BY c.updatedAt DESC,o.id DESC LIMIT 51 OFFSET ?").bind(page*50).all();
+    const rows=await env.DB.prepare("SELECT o.code,o.title,o.amountCents,o.status,a.name AS agentName,c.updatedAt,x.commissionCents FROM agent_order_commissions x JOIN orders o ON o.id=x.orderId JOIN agents a ON a.id=x.agentId JOIN commission_controls c ON c.orderId=o.id WHERE c.state='refunded' ORDER BY c.updatedAt DESC,o.id DESC LIMIT 51 OFFSET ?").bind(page*50).all();
     return json({orders:rows.results.slice(0,50),hasMore:rows.results.length>50},200,{"Cache-Control":"no-store"});
   }
   if (path === "/api/admin/agent-orders" && request.method === "GET") {
@@ -1010,12 +1026,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (!/^[a-f0-9-]{36}$/i.test(agentId) || !Number.isSafeInteger(page) || page < 0 || page > 10000) throw new HttpError(400, "代理或页码无效");
     if (!await env.DB.prepare("SELECT id FROM agents WHERE id=?").bind(agentId).first()) throw new HttpError(404, "代理不存在");
     const rows = await env.DB.prepare(`SELECT o.code,o.title,o.status,o.amountCents,o.target,o.contactEmail,o.createdAt,o.paidAt,o.completedAt,a.commissionCents,a.ruleVersion,
-      CASE WHEN c.state='hold' THEN 'hold' WHEN c.state='refunded' THEN 'refunded' WHEN a.ruleVersion=0 THEN 'unconfigured' WHEN a.commissionCents>o.amountCents THEN 'review' WHEN o.status!='complete' OR o.paidAt IS NULL OR o.completedAt IS NULL THEN 'awaiting' WHEN ((MAX(o.paidAt,o.completedAt)+28800000)/86400000+1)*86400000-28800000>? THEN 'pending' ELSE 'matured' END AS settlement,
+      CASE WHEN c.state='hold' THEN 'hold' WHEN c.state='refunded' THEN 'refunded' WHEN a.commissionCents IS NULL THEN 'cost_pending' WHEN a.ruleVersion=0 THEN 'unconfigured' WHEN a.commissionCents>o.amountCents THEN 'review' WHEN o.status!='complete' OR o.paidAt IS NULL OR o.completedAt IS NULL THEN 'awaiting' WHEN ((MAX(o.paidAt,o.completedAt)+28800000)/86400000+1)*86400000-28800000>? THEN 'pending' ELSE 'matured' END AS settlement,
       CASE WHEN o.paidAt IS NOT NULL AND o.completedAt IS NOT NULL THEN ((MAX(o.paidAt,o.completedAt)+28800000)/86400000+1)*86400000-28800000 ELSE NULL END AS availableAt
-      FROM agent_order_attribution a JOIN orders o ON o.id=a.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE a.agentId=? ORDER BY o.createdAt DESC,o.id DESC LIMIT 51 OFFSET ?`).bind(Date.now(),agentId,page*50).all();
+      FROM agent_order_commissions a JOIN orders o ON o.id=a.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE a.agentId=? ORDER BY o.createdAt DESC,o.id DESC LIMIT 51 OFFSET ?`).bind(Date.now(),agentId,page*50).all();
     return json({orders:rows.results.slice(0,50),hasMore:rows.results.length>50,page},200,{"Cache-Control":"no-store"});
   }
-  if (["/api/admin/agent-create","/api/admin/agent-status","/api/admin/agent-rule"].includes(path) && request.method === "POST" && !await hasOwnerSession(env,request,adminSession(request))) throw new HttpError(401,"请先完成店主认证");
+  if (["/api/admin/agent-create","/api/admin/agent-status","/api/admin/agent-rule","/api/admin/agent-rate"].includes(path) && request.method === "POST" && !await hasOwnerSession(env,request,adminSession(request))) throw new HttpError(401,"请先完成店主认证");
   if (path === "/api/admin/agent-create" && request.method === "POST") {
     const input=await body(request), name=str(input.name,80), password=typeof input.password === "string" ? input.password : "";
     if (!name || password.length < 12 || password.length > 256) throw new HttpError(400,"请填写代理名称和至少 12 位密码");
@@ -1035,9 +1051,27 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (!result[0].meta.changes) throw new HttpError(404,"代理不存在");
     return json({ok:true});
   }
+  if (path === "/api/admin/agent-rate" && request.method === "POST") {
+    const input = await body(request);
+    const id = str(input.id,64), rate = input.rateBps, productKey = str(input.productKey,80);
+    if (!(await agentProducts(env.DB)).some(p => p.productKey === productKey)) throw new HttpError(400,"请指定有效商品");
+    if (rate !== null && (typeof rate !== "number" || !Number.isSafeInteger(rate) || rate < 0 || rate > 10000)) {
+      throw new HttpError(400,"佣金比例应为 0% 至 100%，最多两位小数");
+    }
+    const now = Date.now();
+    const [audit] = await env.DB.batch([
+      env.DB.prepare("INSERT INTO agent_audit(action,agentId,productKey,rateBps,createdAt) SELECT ?,id,?,?,? FROM agents WHERE id=?")
+        .bind(rate === null ? "rate_reset" : "rate_set",productKey,rate,now,id),
+      rate === null
+        ? env.DB.prepare("DELETE FROM agent_product_rates WHERE agentId=? AND productKey=?").bind(id,productKey)
+        : env.DB.prepare("INSERT INTO agent_product_rates(agentId,productKey,rateBps,updatedAt) SELECT id,?,?,? FROM agents WHERE id=? ON CONFLICT(agentId,productKey) DO UPDATE SET rateBps=excluded.rateBps,updatedAt=excluded.updatedAt").bind(productKey,rate,now,id),
+    ]);
+    if (!audit.meta.changes) throw new HttpError(404,"代理不存在");
+    return json({ok:true});
+  }
   if (path === "/api/admin/agent-rule" && request.method === "POST") {
     const input=await body(request), productKey=str(input.productKey,80), amountCents=input.amountCents;
-    const product = agentProducts().find(item => item.productKey === productKey);
+    const product = (await agentProducts(env.DB)).find(item => item.productKey === productKey);
     if (!product || !Number.isSafeInteger(amountCents) || Number(amountCents)<0 || Number(amountCents)>product.priceCents) throw new HttpError(400,"佣金金额无效，不能超过商品售价");
     const now=Date.now();
     await env.DB.batch([
@@ -1090,7 +1124,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   if (path === "/api/admin/order-cost" && request.method === "POST") {
     const input = await body(request), id = str(input.id, 64), goodsNo = str(input.goodsNo, 30), supplierName = str(input.supplierName, 100);
     const cents = input.costCents;
-    if (!/^G[0-9]{4,20}$/.test(goodsNo) || !supplierName || !Number.isSafeInteger(cents) || Number(cents) < 0 || Number(cents) > 100000000) throw new HttpError(400, "请填写货源商、商品编号及正确的实际成本");
+    if ((goodsNo && !/^[A-Za-z0-9_:-]{1,30}$/.test(goodsNo)) || !supplierName || !Number.isSafeInteger(cents) || Number(cents) < 0 || Number(cents) > 100000000) throw new HttpError(400, "请填写货源商及正确的实际成本，商品编号可留空");
     const order = await env.DB.prepare("SELECT status FROM orders WHERE id=?").bind(id).first<{status:string}>();
     if (!order || !["processing", "complete"].includes(order.status)) throw new HttpError(409, "请先核实收款");
     await env.DB.batch([
@@ -1214,7 +1248,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       (status === "delivery" ? " AND id IN (SELECT id FROM telegram_order_status WHERE status='processing' AND stage NOT IN ('purchase_unknown','mail_unknown','stock_issue'))" : "");
     const values = [search, search, search, `%${search.replace(/[\\%_]/g, "\\$&")}%`, specialStage ? "" : status, status];
     if (telegramRef !== null) values.push(/^[0-9a-f]{32}$/.test(telegramRef) ? telegramRef : "");
-    const rows = await env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(contactedAt) FROM telegram_order_messages WHERE orderId=orders.id) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_attribution WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50).all();
+    const rows = await env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(contactedAt) FROM telegram_order_messages WHERE orderId=orders.id) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50).all();
     const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values).first();
     const summary = await env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000).first();
     return json({ orders: rows.results, count, summary, page });
