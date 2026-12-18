@@ -13,7 +13,7 @@ export const GPT_SUPPLIER_PRODUCTS = {
   halfPriceTopup: { goodsNo: "G17614190", priceCents: 7500, title: "GPT · 一个月半价代充" },
   philippinesTopup: { goodsNo: "G53967132", priceCents: 12800, title: "GPT Plus 代充" },
   plusAccount: { goodsNo: "G39595340", priceCents: 4000, title: "GPT · Plus 成品账号" },
-  vietnamPlus30: { goodsNo: "G82369242", priceCents: gptPlusPriceCents, title: "GPT Plus 成品号质保35天" },
+  vietnamPlus30: { goodsNo: "G82369242", priceCents: gptPlusPriceCents, title: "GPT Plus 成品号 · 1 个月全程质保" },
   plus15Day: { goodsNo: "G94215456", priceCents: 6900, title: "GPT · Plus 老号（15 天质保）" },
 } as const;
 // Only compatible account products are eligible; unknown or failing quotes never trigger fallback.

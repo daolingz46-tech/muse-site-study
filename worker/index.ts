@@ -6,7 +6,7 @@ import { geminiPro, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPric
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { deliveryEmail } from "./delivery-email";
-import { LeadxusError, leadxusConfigured, leadxusCostCents, leadxusProduct, leadxusQuote, placeLeadxusOrder, readLeadxusOrder } from "./leadxus";
+import { leadxusListing, leadxusCatalog, LeadxusError, leadxusConfigured, leadxusCostCents, leadxusProduct, leadxusQuote, placeLeadxusOrder, readLeadxusOrder } from "./leadxus";
 import { deriveAgentPassword, payoutDueAt } from "./agent-ledger";
 import { agentBalance, commissionReconciliation, withdrawalReservation } from "./agent-finance";
 
@@ -1121,12 +1121,24 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     ]);
     return json({ok:true});
   }
+  if (path === "/api/admin/leadxus-catalog" && request.method === "GET") {
+    const params = new URL(request.url).searchParams;
+    const id = params.get("id") || "", page = Number(params.get("page") || 1);
+    if ((id && !/^[a-f0-9-]{36}$/i.test(id)) || !Number.isInteger(page) || page < 1 || page > 100) throw new HttpError(400, "商品编号或页码无效");
+    if (!leadxusConfigured(env.LEADXUS_RESELLER_API_KEY)) throw new HttpError(503, "未配置货源");
+    try {
+      const products = await leadxusCatalog(env.LEADXUS_RESELLER_API_KEY, id, page);
+      return json({products}, 200, {"Cache-Control":"no-store"});
+    } catch (error) {
+      throw new HttpError(502, error instanceof LeadxusError ? error.code : "货源目录读取失败");
+    }
+  }
   if (path === "/api/admin/catalog" && request.method === "GET") {
     const sales = await env.DB.prepare("SELECT product,title,supplierPlan,SUM(quantity) AS sales FROM orders WHERE paidAt IS NOT NULL GROUP BY product,title,supplierPlan").all<{product:string;title:string;supplierPlan:string|null;sales:number}>();
     const customStock = await env.DB.prepare("SELECT id,title,category,goodsNo,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all<{id:string;title:string;category:string;goodsNo:string;priceCents:number}>();
     const gemini = await getGeminiOffer(env.DB, Date.now());
     const products = [
-      { key: geminiPro.id, category: "Gemini", title: geminiPro.title, priceCents: gemini.unitPriceCents, supplier: null, sales: gemini.sold },
+      { key: geminiPro.id, category: "Gemini", title: geminiPro.title, priceCents: gemini.unitPriceCents, supplier: leadxusProduct(geminiPro.id)?.id, sales: gemini.sold },
       ...customStock.results.map(p=>({key:`custom:${p.id}`,category:p.category || "其他商品",title:p.title,priceCents:p.priceCents,supplier:p.goodsNo || null,sales:sales.results.filter(x=>x.product === "gpt" && x.supplierPlan === `custom:${p.id}`).reduce((n,x)=>n+x.sales,0)})),
       { key:"museWarranty", category: "Muse", title: museWarrantyTitle, priceCents: accountPriceCents, supplier: leadxusProduct("museWarranty")?.id, sales: sales.results.filter(x => x.product === "muse" && x.supplierPlan === "museWarranty").reduce((n,x) => n + x.sales,0) },
       ...tokenPlans.map(p => ({ key:`token:${p.label}`, category: "Muse Token", title: `Muse Token · ${p.label}`, priceCents: p.amountCents, supplier: p.id === "300" ? museToken300Supplier.goodsNo : null, sales: sales.results.filter(x => x.product === "muse-token" && x.title === `Muse Token · ${p.label}`).reduce((n,x) => n + x.sales,0) })),
@@ -1142,8 +1154,8 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       const entry = { goodsNo: resellerProduct.id, quoteQuantity: 1, name: "Leadxus", priority: "待核实", unitPrice: null as number | null, total: null as number | null, stock: null as number | null, available: false, usd: null as string | null, quoteMessage: "" };
       if (!leadxusConfigured(credential)) return json({ quantity: 1, items: [{ ...entry, quoteMessage: "货源凭证尚未配置" }] });
       try {
-        const quote = await leadxusQuote(credential, resellerProduct.id);
-        return json({ quantity: 1, items: [{ ...entry, priority: "首选", available: true, unitPrice: quote.total, total: quote.total, usd: quote.usd, quoteMessage: "有货，供应商未提供库存数量" }] });
+        const quote = await leadxusListing(credential, resellerProduct.id);
+        return json({ quantity: 1, items: [{ ...entry, priority: quote.available ? "首选" : "暂不可采购", available: quote.available, unitPrice: quote.total, total: quote.total, usd: quote.usd, quoteMessage: quote.available ? "有货，供应商未提供库存数量" : "API 暂不可采购，价格仅供参考" }] });
       } catch (error) {
         const unavailable = error instanceof LeadxusError && error.code === "PRODUCT_UNAVAILABLE";
         return json({ quantity: 1, items: [{ ...entry, priority: unavailable ? "缺货" : entry.priority, stock: unavailable ? 0 : null, quoteMessage: unavailable ? "缺货" : "暂未取得报价，请重试" }] });
@@ -1412,16 +1424,20 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   if (path === "/api/admin/supplier-preview" && request.method === "POST") {
     const input=await body(request), order=await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(str(input.id,64)).first<Row>();
     if (!order || (!["gpt","muse"].includes(order.product) && !isMuseToken300(order)) || order.status !== "processing") throw new HttpError(409,"请先核实收款并选择订单。");
-    if (order.supplierProvider === "leadxus") {
+    if (order.supplierProvider === "leadxus" && order.supplierPlan !== geminiPro.id) {
       if (order.paidAt === null) throw new HttpError(409, "请先核实收款。");
       if (await readSupplierTask(env, order.id)) throw new HttpError(409, "已有采购记录，请刷新订单后继续查询。");
       const { key, product } = leadxusSource(env, order);
       return json(await quoteLeadxusOrder(env, order, key, product.id));
     }
     if (order.supplierPlan === geminiPro.id) {
-      if (order.paidAt === null || input.directPurchase === true) throw new HttpError(409, "此商品须核实收款后使用库存发货");
+      if (order.paidAt === null || input.directPurchase === true) throw new HttpError(409, "请核实收款后从工作台确认发货方式");
       if (await readSupplierTask(env, order.id)) throw new HttpError(409, "已有交付记录，请刷新订单。");
       const stock = await env.DB.prepare("SELECT COUNT(*) AS count FROM inventory_cards WHERE product=? AND orderId IS NULL AND batchOrderId IS NULL").bind(geminiInventory).first<{count:number}>();
+      if ((stock?.count ?? 0) < order.quantity && order.supplierProvider === "leadxus") {
+        const { key, product } = leadxusSource(env, order);
+        return json(await quoteLeadxusOrder(env, order, key, product.id));
+      }
       if ((stock?.count ?? 0) < order.quantity) throw new HttpError(409, "本单需要 " + order.quantity + " 张兑换码，请先在工作台导入卡密和兑换地址，再从库存发货。");
       return json({ inventory: true, goodsNo: geminiPro.id, supplierName: "Gemini 卡密库存", quantity: order.quantity });
     }
@@ -1450,9 +1466,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (!order || (!["gpt", "muse"].includes(order.product) && !isMuseToken300(order))) throw new HttpError(404, "未找到可采购的订单");
     if (order.status !== "processing") throw new HttpError(409, "请先核实收款，且订单须为待交付状态");
     if (order.supplierPlan === geminiPro.id) {
-      if (order.paidAt === null || input.directPurchase === true) throw new HttpError(409, "此商品须核实收款后使用库存发货");
+      if (order.paidAt === null || input.directPurchase === true) throw new HttpError(409, "请核实收款后从工作台确认发货方式");
       if (!hasEmailConfig(env) || !await hasBuyerDelivery(env)) throw new HttpError(503, "买家邮件服务尚未启用");
       let task = await readSupplierTask(env, id);
+      if (order.supplierProvider === "leadxus" && (task?.state === "awaiting" || (!task && input.expectedInventory !== true))) {
+        task = await fulfillLeadxus(env, order, input);
+      }
       if (!task) {
         if (input.expectedInventory !== true || input.expectedGoodsNo !== geminiPro.id) throw new HttpError(409, "请先确认本单库存和发货数量");
         task = await reserveInventoryBatch(env, order);

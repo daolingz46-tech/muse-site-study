@@ -123,7 +123,7 @@ const terms = [
 const assetBase = process.env.NEXT_PUBLIC_BASE_PATH || "";
 const canonicalStore = "https://musetoken.store/";
 const gptPlans = [
-  { id: "vietnamPlus30", label: "GPT Plus 独享成品号 · 35 天质保", amountCents: gptPlusPriceCents, type: "成品", details: ["个人独享 · 已开通 1 个月 Plus", "无需绑卡"] },
+  { id: "vietnamPlus30", label: "GPT Plus 独享成品号 · 1 个月全程质保", amountCents: gptPlusPriceCents, type: "成品", details: ["个人独享 · 已开通 1 个月 Plus", "无需绑卡"] },
   { id: "philippinesTopup", label: "GPT Plus 代充", amountCents: 12800, type: "代充", details: ["账号须为 Free 状态", "订阅质保按货源规则处理"] },
 ] as const;
 
@@ -261,7 +261,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       { title: "交付方式", body: "核实收款后通过邮箱交付，请仔细核对收件邮箱。" },
     ] : gptPlanId === "vietnamPlus30" ? [
       { title: "商品内容", body: "个人独享成品号，已开通 1 个月 GPT Plus，无需绑定付款卡。" },
-      { title: "35 天质保", body: "店铺提供 35 天质保，适用于封号或订阅异常掉落。出现问题请凭订单号联系店主。" },
+      { title: "1 个月全程质保", body: "店铺提供 1 个月全程质保。出现问题请凭订单号联系店主。" },
       { title: "首次使用", body: "核实收款后发送账号、密码和 2FA 资料。请妥善保管，登录时如需验证请按邮件操作。" },
     ] : [
       { title: "商品内容", body: "为你的 Free 账号充值，不能覆盖 Go、Plus 或 Pro 等已有订阅。" },

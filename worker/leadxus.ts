@@ -9,6 +9,10 @@ export const leadxusProducts = {
     id: "9bf7042e-2181-4880-80d2-5d451aec76fa",
     instructions: "请在 https://chatgpt.com/ 使用邮件中的独享账号登录。遇到双重验证时，将 2FA 密钥添加到你自己的验证器中生成验证码。如遇封号或订阅异常，请凭订单号联系店主。",
   },
+  geminiPro3m: {
+    id: "d800571c-94b6-4aa1-9a02-900f8e46b7f1",
+    instructions: "兑换地址 https://bullshit.services/g3m\n请在兑换页面按提示为符合条件的 Google 个人账号开通 3 个月订阅，无需绑卡。请勿向他人提供密码、验证码或备用代码。兑换后请登录 Gemini 和 Antigravity 核对权益。如遇维护或排队，请保留卡密并稍后重试，遇到问题请及时联系店主。",
+  },
   gmailAccount: {
     id: "57100db3-508b-4d2f-8a91-f05838204afa",
     instructions: "请使用手机 Gmail App 添加邮件中的账号，首次登录后请确认可以正常收件。如有问题请尽快联系店主。桌面端登录及其他关联服务以实际账号为准。",
@@ -86,19 +90,48 @@ export function leadxusCostCents(value: string) {
   return Number((micros(value) * BigInt(67_057) + denominator / BigInt(2)) / denominator);
 }
 
+type CatalogEntry = Product & { name?: string; title?: string; description?: string };
+
+function summarizeProduct(product: CatalogEntry) {
+  const description = typeof product.description === "string" ? product.description : "";
+  return {
+    id: product.id, name: product.name || product.title, type: product.type,
+    available: product.available, requiresInput: product.parameters?.some(p => p.required),
+    mentionsAntigravity: /antigravity|反重力/i.test(description),
+    mentionsGoogleAIPro: /google ai pro/i.test(description),
+    variants: product.variants?.map(v => ({
+      id: v.id, available: v.available, usd: v.price?.usd, micros: v.price?.micros,
+    })),
+  };
+}
+
+export async function leadxusCatalog(key: string, id: string, page: number) {
+  if (id) return [summarizeProduct(await request<CatalogEntry>(key, "/products/" + encodeURIComponent(id)))];
+  const result = await request<CatalogEntry[] | {items?: CatalogEntry[]; products?: CatalogEntry[]}>(key, "/products?page=" + page + "&limit=100");
+  const items = Array.isArray(result) ? result : result.items ?? result.products;
+  if (!Array.isArray(items)) throw new LeadxusError("INVALID_CATALOG");
+  return items.map(summarizeProduct);
+}
+
 export async function leadxusQuote(key: string, productId: string, quantity = 1) {
+  const quote = await leadxusListing(key, productId, quantity);
+  if (!quote.available) throw new LeadxusError("PRODUCT_UNAVAILABLE");
+  return quote;
+}
+
+export async function leadxusListing(key: string, productId: string, quantity = 1) {
   const product = await request<Product>(key, `/products/${encodeURIComponent(productId)}`);
   if (product.id !== productId || product.type !== "instant" || product.variants?.length !== 1 ||
       product.parameters?.some(parameter => parameter.required)) throw new LeadxusError("PRODUCT_CHANGED");
   const variant = product.variants[0];
-  if (!product.available || !variant.available) throw new LeadxusError("PRODUCT_UNAVAILABLE");
+  const available = product.available === true && variant.available === true;
   if (typeof variant.id !== "string" || !variant.id || variant.id.length > 64) throw new LeadxusError("PRODUCT_CHANGED");
-  if ((product.min_quantity ?? 1) > quantity || (product.max_quantity ?? 50) < quantity) throw new LeadxusError("INVALID_QUANTITY");
+  if (available && ((product.min_quantity ?? 1) > quantity || (product.max_quantity ?? 50) < quantity)) throw new LeadxusError("INVALID_QUANTITY");
   const unitMicros = micros(variant.price?.micros);
   const expectedMicros = unitMicros * BigInt(quantity);
   return {
-    goodsNo: productId, supplierName: "Leadxus", variantId: variant.id,
-    usd: (Number(expectedMicros) / 1_000_000).toFixed(2), micros: expectedMicros.toString(),
+    available, goodsNo: productId, supplierName: "Leadxus", variantId: variant.id,
+    usd: (Number(expectedMicros) / 1_000_000).toFixed(6).replace(/(\.\d{2}\d*?)0+$/, "$1"), micros: expectedMicros.toString(),
     total: leadxusCostCents(expectedMicros.toString()) / 100, quantity,
   };
 }
