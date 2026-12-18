@@ -16,6 +16,12 @@ try {
     await expect(plus).toContainText("¥90");
     await expect(plus).toContainText("推荐成品");
     await expect(plans).not.toContainText("35 天质保");
+    const viewport = page.locator("#muse-checkout-form");
+    await viewport.evaluate(el => { el.scrollTop = 55; });
+    const subtitle = await page.locator(".muse-checkout-heading .muse-subtitle").boundingBox();
+    const list = await viewport.boundingBox();
+    expect(list.y).toBeGreaterThanOrEqual(subtitle.y + subtitle.height);
+    await viewport.evaluate(el => { el.scrollTop = 0; });
     const sections = page.getByRole("tablist", { name: "GPT 栏目" });
     await page.locator("#muse-quantity").selectOption("2");
     await sections.getByRole("tab", {name:/接码/}).click();
