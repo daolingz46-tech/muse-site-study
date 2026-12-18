@@ -32,6 +32,7 @@ type Product = {
   id: string;
   type: "instant" | "manual";
   available: boolean;
+  stock_status?: string;
   min_quantity?: number;
   max_quantity?: number;
   variants: { id: string; available: boolean; price: Money }[];
@@ -64,6 +65,7 @@ async function request<T>(key: string, path: string, order?: object): Promise<T>
     response = await fetch(baseUrl + path, {
       headers,
       method: order ? "POST" : "GET",
+      ...(!order ? { cache: "no-store" as const } : {}),
       body: order ? JSON.stringify(order) : undefined,
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
@@ -92,14 +94,25 @@ export function leadxusCostCents(value: string) {
 
 type CatalogEntry = Product & { name?: string; title?: string; description?: string };
 
+// Keep catalog diagnostics restricted to inventory and ordering constraints.
+function availabilityFields(item: object) {
+  return Object.fromEntries(Object.entries(item).filter(([field, value]) =>
+    /^(?:available|is_available|available_quantity|stock|in_stock|stock_count|stock_quantity|stock_status|inventory|quantity|remaining|status|enabled|active|min_quantity|max_quantity|unavailable_reason|availability)$/i.test(field)
+    && (typeof value === "boolean" || typeof value === "number" || value === null ||
+      (typeof value === "string" && /^[a-z0-9_ -]{1,40}$/i.test(value)))
+  ));
+}
+
 function summarizeProduct(product: CatalogEntry) {
   const description = typeof product.description === "string" ? product.description : "";
   return {
     id: product.id, name: product.name || product.title, type: product.type,
+    availability: availabilityFields(product),
     available: product.available, requiresInput: product.parameters?.some(p => p.required),
     mentionsAntigravity: /antigravity|反重力/i.test(description),
     mentionsGoogleAIPro: /google ai pro/i.test(description),
     variants: product.variants?.map(v => ({
+      availability: availabilityFields(v),
       id: v.id, available: v.available, usd: v.price?.usd, micros: v.price?.micros,
     })),
   };
@@ -124,13 +137,15 @@ export async function leadxusListing(key: string, productId: string, quantity = 
   if (product.id !== productId || product.type !== "instant" || product.variants?.length !== 1 ||
       product.parameters?.some(parameter => parameter.required)) throw new LeadxusError("PRODUCT_CHANGED");
   const variant = product.variants[0];
-  const available = product.available === true && variant.available === true;
+  const outOfStock = product.stock_status === "out_of_stock";
+  const available = !outOfStock && product.available === true && variant.available === true;
   if (typeof variant.id !== "string" || !variant.id || variant.id.length > 64) throw new LeadxusError("PRODUCT_CHANGED");
   if (available && ((product.min_quantity ?? 1) > quantity || (product.max_quantity ?? 50) < quantity)) throw new LeadxusError("INVALID_QUANTITY");
   const unitMicros = micros(variant.price?.micros);
   const expectedMicros = unitMicros * BigInt(quantity);
   return {
-    available, goodsNo: productId, supplierName: "Leadxus", variantId: variant.id,
+    available, outOfStock, productAvailable: product.available, variantAvailable: variant.available,
+    goodsNo: productId, supplierName: "Leadxus", variantId: variant.id,
     usd: (Number(expectedMicros) / 1_000_000).toFixed(6).replace(/(\.\d{2}\d*?)0+$/, "$1"), micros: expectedMicros.toString(),
     total: leadxusCostCents(expectedMicros.toString()) / 100, quantity,
   };
