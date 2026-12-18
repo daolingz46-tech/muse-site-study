@@ -65,13 +65,11 @@
 .wb-agent-rule .wb-error { margin: 0 !important; }
 .wb-withdrawals { margin-top: 26px; padding-top: 4px; border-top: 1px solid #e5eaf3; }
 .wb-withdrawal-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 10px; }
-.wb-withdrawal-card, .wb-owner-login { padding: 16px; border: 1px solid #e5eaf3; border-radius: 11px; background: #fbfcff; }
-.wb-withdrawal-card p, .wb-owner-login p { margin: 8px 0 !important; color: #728097; font-size: 12px; }
+.wb-withdrawal-card { padding: 16px; border: 1px solid #e5eaf3; border-radius: 11px; background: #fbfcff; }
+.wb-withdrawal-card p { margin: 8px 0 !important; color: #728097; font-size: 12px; }
 .wb-withdrawal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .wb-withdrawal-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
 .wb-withdrawal-pagination p { margin: 0 !important; }
-.wb-owner-login label { display: block; color: #56647a; font-size: 12px; }
-.wb-owner-login input { display: block; width: min(100%, 320px); margin: 5px 0 10px; padding: 9px 10px; border: 1px solid #dce3ef; border-radius: 8px; background: #fff; }
 .wb-payment-reference { margin-top: 12px; }
 .wb-payment-reference label { display: block; color: #56647a; font-size: 12px; }
 .wb-payment-reference input { display: block; width: 100%; margin: 5px 0 10px; padding: 9px 10px; border: 1px solid #dce3ef; border-radius: 8px; background: #fff; }
@@ -106,7 +104,7 @@
 .wb-visitor-heading p, .wb-visit-head, .wb-visit-empty, .wb-tutorial-heading p,
 .wb-agent-summary span, .wb-agent-help, .wb-agent-section-title span,
 .wb-agent-card p, .wb-agent-create p, .wb-agent-rule span, .wb-agent-rule label,
-.wb-withdrawal-card p, .wb-owner-login p, .wb-contact-recipient span,
+.wb-withdrawal-card p, .wb-contact-recipient span,
 .wb-contact-hint, .wb-file-heading span, .wb-file-help { color:#475a75; }
 .wb-metrics article, .wb-order-section, .wb-visitors, .wb-tutorial, .wb-login {
   border-color:#becbdd; box-shadow:0 5px 18px rgba(28,47,77,.07);
@@ -124,12 +122,12 @@
 .wb-workspace-nav a { color:#263e61; }
 .wb-workspace-nav a.active { background:#193f80; color:#fff; }
 .wb-agent-summary>div, .wb-agent-card, .wb-agent-create, .wb-agent-rule,
-.wb-withdrawal-card, .wb-owner-login, .wb-commission-controls, .wb-catalog-card {
+.wb-withdrawal-card, .wb-commission-controls, .wb-catalog-card {
   border-color:#c4d1e1; background:#f4f7fc;
 }
 .wb-filters>div, .wb-filters select, .wb-login input, .wb-dialog input:not([type=checkbox]),
 .wb-agent-card input, .wb-agent-create input, .wb-agent-rule input,
-.wb-owner-login input, .wb-payment-reference input, .wb-payment-reference textarea,
+.wb-payment-reference input, .wb-payment-reference textarea,
 .wb-commission-controls input, .wb-commission-controls textarea { border-color:#aebed2; }
 
 /* Compact order list: keep financial detail available without expanding every row. */

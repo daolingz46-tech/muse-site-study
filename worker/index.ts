@@ -9,13 +9,13 @@ import { deliveryEmail } from "./delivery-email";
 import { LeadxusError, leadxusConfigured, leadxusCostCents, leadxusProduct, leadxusQuote, placeLeadxusOrder, readLeadxusOrder } from "./leadxus";
 import { deriveAgentPassword, payoutDueAt } from "./agent-ledger";
 import { agentBalance, commissionReconciliation, withdrawalReservation } from "./agent-finance";
-import { createOwnerSession, hasOwnerSession, clearOwnerSession, elevateTelegramOwnerSession } from "./owner-auth";
+
 import { consumeTelegramAdminTicket, createTelegramAdminLink, telegramAdminEntry } from "./telegram-admin";
 import { applyCommissionControl, type CommissionControlAction } from "./commission-controls";
 
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
 
-type Env = TelegramOrderEnv & { ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; OWNER_PASSWORD_HASH?: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string };
+type Env = TelegramOrderEnv & { ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -392,10 +392,7 @@ async function telegramAdminLogin(env: Env, request: Request) {
     SELECT ?,?,chatId FROM telegram_delivery_partners WHERE chatId=? AND role='admin'`)
     .bind(sessionHash, Date.now() + 8 * 3600000, invite.chatId).run();
   if (!inserted.meta.changes) throw new HttpError(401, "工作台权限已撤销");
-  const elevation = await elevateTelegramOwnerSession(env, sessionHash, invite.chatId);
-  const response = json({ destination: invite.destination }, 200, { "Set-Cookie": cookieHeader(request, session, 28800) });
-  if (elevation) response.headers.append("Set-Cookie", elevation);
-  return response;
+  return json({ destination: invite.destination }, 200, { "Set-Cookie": cookieHeader(request, session, 28800) });
 }
 function activeGptProducts() {
   return Object.entries(GPT_SUPPLIER_PRODUCTS).filter(([key]) => key !== "halfPriceAccount" && !unlistedGptPlans.has(key));
@@ -933,16 +930,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({source});
   }
 
-  if (path === "/api/admin/owner-login" && request.method === "POST") {
-    await limit(env,request,"owner-login",6,900);
-    const input=await body(request), password=typeof input.password === "string" ? input.password : "";
-    const result=await createOwnerSession(env,adminSession(request),password);
-    if (!result.ok) throw new HttpError(result.reason === "unconfigured" ? 503 : 401,result.reason === "unconfigured" ? "店主审批密码尚未配置" : "店主审批密码不正确");
-    return json({ok:true},200,{"Set-Cookie":result.setCookie});
-  }
-  if (path === "/api/admin/owner-logout" && request.method === "POST") return json({ok:true},200,{"Set-Cookie":await clearOwnerSession(env,request)});
   if (path.startsWith("/api/admin/owner-")) {
-    if (!await hasOwnerSession(env,request,adminSession(request))) throw new HttpError(401,"请先验证店主审批密码");
     if (path === "/api/admin/owner-commission" && request.method === "GET") {
       const code=new URL(request.url).searchParams.get("code") || "";
       if (!/^\d{4}$/.test(code)) throw new HttpError(400,"请输入 4 位订单码");
@@ -1031,7 +1019,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       FROM agent_order_commissions a JOIN orders o ON o.id=a.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE a.agentId=? ORDER BY o.createdAt DESC,o.id DESC LIMIT 51 OFFSET ?`).bind(Date.now(),agentId,page*50).all();
     return json({orders:rows.results.slice(0,50),hasMore:rows.results.length>50,page},200,{"Cache-Control":"no-store"});
   }
-  if (["/api/admin/agent-create","/api/admin/agent-status","/api/admin/agent-rule","/api/admin/agent-rate"].includes(path) && request.method === "POST" && !await hasOwnerSession(env,request,adminSession(request))) throw new HttpError(401,"请先完成店主认证");
+
   if (path === "/api/admin/agent-create" && request.method === "POST") {
     const input=await body(request), name=str(input.name,80), password=typeof input.password === "string" ? input.password : "";
     if (!name || password.length < 12 || password.length > 256) throw new HttpError(400,"请填写代理名称和至少 12 位密码");
