@@ -6,7 +6,8 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 test("exported public pages are readable without JavaScript and have unique metadata", () => {
   const xml = readFileSync("out/sitemap.xml", "utf8");
   const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1]);
-  assert.equal(urls.length, 8);
+  assert.equal(urls.length, 9);
+  assert.ok(!urls.some(url => url.endsWith("/gemini-antigravity/")));
   const titles = new Set();
   const descriptions = new Set();
   for (const url of urls) {
@@ -17,7 +18,7 @@ test("exported public pages are readable without JavaScript and have unique meta
     assert.ok(head.includes('name="robots" content="index, follow"'), path);
     titles.add(head.match(/<title>(.*?)<\/title>/)[1]);
     descriptions.add(head.match(/name="description" content="(.*?)"/)[1]);
-    assert.match(html.split("</head>")[1].replace(/<script[\s\S]*?<\/script>/g, ""), /Muse|Gmail|Mail|GPT/);
+    assert.match(html.split("</head>")[1].replace(/<script[\s\S]*?<\/script>/g, ""), /Muse|Gmail|Mail|GPT|Gemini/);
     assert.ok(!/admin|agent|order|payment/.test(path));
   }
   assert.equal(titles.size, urls.length);
@@ -31,7 +32,7 @@ test("exported public pages are readable without JavaScript and have unique meta
 test("Worker excludes private responses, preserves public crawling, and redirects aliases", async () => {
   const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: "seo-test", modules: true, scriptPath: "temp/worker/index.js", compatibilityDate: "2026-10-01", serviceBindings: { ASSETS: async () => new Response('<html><script>window.ready=true</script>public</html>', { headers: { "Content-Type": "text/html" } }) } }] }));
   try {
-    for (const path of ["/", "/account/", "/token/", "/guides/muse-token/"]) {
+    for (const path of ["/", "/account/", "/token/", "/gemini/", "/guides/muse-token/"]) {
       const response = await mf.dispatchFetch(`https://musetoken.store${path}`);
       assert.equal(response.status, 200);
       assert.equal(response.headers.get("X-Robots-Tag"), null);
@@ -49,6 +50,9 @@ test("Worker excludes private responses, preserves public crawling, and redirect
       assert.match(response.headers.get("X-Robots-Tag"), /noindex/);
       assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
     }
+    const gemini = await mf.dispatchFetch("https://musetoken.store/gemini-antigravity/?utm_source=test", { redirect: "manual" });
+    assert.equal(gemini.status, 308);
+    assert.equal(gemini.headers.get("Location"), "https://musetoken.store/gemini/?utm_source=test");
     const http = await mf.dispatchFetch("http://musetoken.store/token/", { redirect: "manual" });
     assert.equal(http.status, 308);
     assert.equal(http.headers.get("Location"), "https://musetoken.store/token/");

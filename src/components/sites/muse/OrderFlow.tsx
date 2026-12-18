@@ -9,7 +9,7 @@ import { lookupStoreOrder, reportStorePayment } from "./store-api";
 export type StoreOrder = OrderDetails & {
   id: string; token: string; code: string; createdAt: number; quantity?: number;
   method: "alipay" | "wechat"; expiresAt: number; status: OrderStatus;
-  reportedAt?: number | null; qrImageUrl?: string;
+  reportedAt?: number | null; qrImageUrl?: string; planId?: string;
   stockIssue?: boolean;
   delivery?: { email: string; password: string; codeUrl: string } | { method: "email"; sentAt: number } | { method: "manual"; confirmedAt: number };
 };
@@ -28,6 +28,7 @@ export function PurchaseNotice({ onBack, onContinue, terms, title, paymentQrUrl,
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" disabled={busy} onClick={onBack}><ArrowLeft size={15}/> 返回修改</button>
       <h1 id="muse-checkout-title">购买须知</h1><p className="muse-subtitle">{title}</p>
+      {seconds > 0 && <div className="muse-notice-progress" aria-hidden="true"><span style={{ width: `${((5 - seconds) / 5) * 100}%` }} /></div>}
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
       <ul className="muse-terms-list">{terms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
@@ -101,10 +102,10 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
         <label className="muse-remark-agree"><input type="checkbox" disabled={!copied} checked={remark} onChange={e => setRemark(e.target.checked)}/>我会在付款备注中填写 {order.code}</label>
         {!copied && <small>第 1 步：先复制订单码，再勾选确认。</small>}
       </div>}
-      {canPay && <><button className="muse-primary" type="button" disabled={!copied || !remark} onClick={() => setQrOpen(true)}>第 2 步：打开{label}收款码 <ArrowRight size={16}/></button><p className="muse-payment-countdown"><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p></>}
+      {canPay && <><button className="muse-primary" type="button" disabled={!copied || !remark} onClick={() => setQrOpen(true)}>第 2 步：打开{label}收款码 <ArrowRight size={16}/></button><p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p></>}
       {!canPay && <div className="muse-status-message" role="status">
         {order.status === "reported" ? <><Clock3/><p>已收到你的付款反馈，请勿重复付款。店主正在核款，{orderHandlingTime}。</p></>
-          : order.status === "processing" ? <><RefreshCw/><p><strong>{orderHandlingTime}。</strong> 你可以在此查看进度。</p></>
+          : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p><strong>{orderHandlingTime}。</strong> 你可以在此查看进度。</p></>
           : order.status === "complete" ? <><CircleCheck/><p>{order.product === "muse-token" && !(order.delivery && "method" in order.delivery && order.delivery.method === "email") ? "充值已完成，请登录你的账号查看余额。" : order.delivery && "method" in order.delivery ? "卡密和使用教程已发到下单邮箱，请检查收件箱及垃圾邮件。" : "交付资料如下，请妥善保存。"}</p></>
           : <><Clock3/><p>付款时间已结束。若已付款，请反馈给店主核查；尚未付款请重新下单。</p></>}
       </div>}

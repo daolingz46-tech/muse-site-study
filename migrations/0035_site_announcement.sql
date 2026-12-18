@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS site_announcement (
+  id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  badge TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  ctaLabel TEXT NOT NULL DEFAULT '',
+  ctaHref TEXT NOT NULL DEFAULT '',
+  theme TEXT NOT NULL DEFAULT 'muse-blue',
+  dismissible INTEGER NOT NULL DEFAULT 1,
+  updatedAt INTEGER NOT NULL
+);

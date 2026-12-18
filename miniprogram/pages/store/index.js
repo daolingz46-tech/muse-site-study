@@ -11,6 +11,7 @@ Page({
  data:{category:'muse',plans:products.muse,selected:0,quantity:1,quantities:[1,2,3,4,5,6,7,8,9,10],total:'12.00',email:'',inviteCode:'',method:'wechat',accepted:false,busy:false,error:'',order:null,history:[],stock:{}},
  onLoad(){this.setData({history:wx.getStorageSync('store-orders')||[]});this.getStock();},
  async getStock(){try{let x=await api('availability');this.setData({stock:x.stock||{}})}catch(_){}},
+ group(e){const group=e.currentTarget.dataset.group;const category=group==='gpt'?'gpt':(this.data.category==='token'?'token':'muse');this.requestId='';this.setData({category,plans:products[category],selected:0,quantity:1,total:products[category][0].price.toFixed(2),accepted:false,error:''});},
  category(e){const category=e.currentTarget.dataset.category;this.requestId='';this.setData({category,plans:products[category],selected:0,quantity:1,total:products[category][0].price.toFixed(2),accepted:false,error:''});},
  select(e){const selected=Number(e.currentTarget.dataset.index);this.requestId='';this.setData({selected,total:(this.data.plans[selected].price*this.data.quantity).toFixed(2),error:''});},
  quantity(e){const quantity=Number(e.detail.value)+1;this.requestId='';this.setData({quantity,total:(this.data.plans[this.data.selected].price*quantity).toFixed(2)});},
