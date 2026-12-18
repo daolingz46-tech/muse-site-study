@@ -11,6 +11,7 @@ import dynamic from "next/dynamic";
 import { useWorkspaceView, WorkspaceView } from "./WorkspaceView";
 import { OrderOverview, OwnerHeader, type OrderSummary } from "./OwnerNavigation";
 import { AnnouncementEditor } from "./AnnouncementEditor";
+import { storeTabs, orderedTabs } from "@/lib/store-tabs";
 import { defaultAnnouncement, normalizeAnnouncement, type SiteAnnouncement } from "@/lib/announcement";
 import "./owner-workbench.css";
 
@@ -65,6 +66,51 @@ async function api(path: string, input?: unknown, timeoutMs = ["send-delivery", 
   if (!response.ok) throw new ApiError(response.status, data?.message || "工作台连接失败，请稍后重试");
   return data;
 }
+function NavigationEditor() {
+  const [tabs,setTabs]=useState<readonly typeof storeTabs[number][] | null>(null);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  const load=useCallback(async()=>{
+    try {
+      const data=await api("navigation");
+      setTabs(orderedTabs(data.tabs) ?? storeTabs);
+      setMessage("");
+    } catch {setMessage("分类顺序读取失败，请重试");}
+  },[]);
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>void load(),0);
+    return ()=>window.clearTimeout(timer);
+  },[load]);
+  function move(from:number,to:number) {
+    if(!tabs || to<0 || to>=tabs.length) return;
+    const next=[...tabs];
+    next.splice(to,0,...next.splice(from,1));
+    setTabs(next);
+    setMessage("顺序已调整，保存后生效");
+  }
+  async function save() {
+    if(!tabs || busy) return;
+    setBusy(true);
+    try {
+      await api("navigation",{tabs:tabs.map(t=>t.id)});
+      setMessage("已保存，刷新商城即可看到新顺序");
+    } catch {setMessage("保存失败，请重试");}
+    finally {setBusy(false);}
+  }
+  return <section className="wb-visitors">
+    <div className="wb-visitor-heading">
+      <div><h2>商城分类排序</h2><p>按编号从左到右显示，手机和电脑同步。商品链接保持不变。</p></div>
+      <button className="wb-primary" disabled={busy} onClick={()=>void (tabs?save():load())}>{busy?"保存中…":tabs?"保存顺序":"重新读取"}</button>
+    </div>
+    <div className="store-sort">{tabs?.map((tab,i)=><div key={tab.id}>
+      <strong>{i+1}. {tab.label}</strong>
+      <button type="button" aria-label={tab.label+"左移"} disabled={!i || busy} onClick={()=>move(i,i-1)}>← 左移</button>
+      <button type="button" aria-label={tab.label+"右移"} disabled={i===tabs.length-1 || busy} onClick={()=>move(i,i+1)}>右移 →</button>
+    </div>)}</div>
+    {message && <p role="status">{message}</p>}
+  </section>;
+}
+
 export function Workbench() {
   const [auth, setAuth] = useState<"loading" | "login" | "ready">("loading");
   const [password, setPassword] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
@@ -707,6 +753,7 @@ export function Workbench() {
       </section>
     </div>
     <div hidden={section !== "goods"}>
+    {section==="goods" && <NavigationEditor/>}
     <section className="wb-visitors">
       <div className="wb-visitor-heading">
         <div><h2>在售商品与采购成本</h2>

@@ -1140,3 +1140,16 @@ label.muse-offer:active { transform: translateY(0) scale(.988); }
   .muse-announcement-cta { font-size: 12px; padding: 4px 12px; }
   .muse-announcement-close { top: 10px; right: 12px; width: 26px; height: 26px; }
 }
+
+.muse-storefront .muse-orders-link { display:inline-flex; align-items:center; gap:7px; padding:0 17px; min-height:42px; border-radius:22px; background:#2156df; color:white; font-size:14px; font-weight:650; white-space:nowrap; box-shadow:0 4px 12px #174fcc24; }
+.muse-storefront .muse-orders-link:hover { background:#1744ba; color:white; }
+.muse-storefront .muse-orders-link span { display:inline; font-size:inherit; }
+.muse-dialog .email-history label { font-size:14px; color:#253657; }
+.muse-dialog .email-history input { padding:0 14px; font-size:16px; }
+.muse-dialog .history-action,.muse-dialog .history-alt summary { color:#2156bf; font-size:14px; cursor:pointer; }
+.muse-dialog .history-action { border:0; padding:8px 0; background:none; justify-self:start; }
+.muse-dialog .history-action:disabled { color:#657590; }
+.muse-dialog .history-alt { margin-top:18px; padding-top:14px; border-top:1px solid #e2e8f0; }
+@media(max-width:600px) {
+  .muse-storefront .muse-orders-link { min-height:38px; font-size:13px; padding:0 13px; }
+}
