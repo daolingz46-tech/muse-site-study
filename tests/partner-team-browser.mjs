@@ -16,7 +16,7 @@ try {
           rules.splice(0,1,route.request().postDataJSON());
           return send({ok:true});
         }
-        return send({members:[{id:"member",name:"代理乙",status:"active",referralCode:"b".repeat(32)}],rules,products:[product]});
+        return send({members:[{id:"member",name:"代理乙",status:"active",referralCode:"b".repeat(32)}],rules,products:[product,...Array.from({length:12},(_,i)=>({...product,productKey:"demo"+i,name:"演示商品"+i}))]});
       }
       if(path==="prices")return send({items:[{...product,category:"测试",splitBps:5000,commissionCents:null}]});
       if(path==="orders")return send({orders:[{title:"测试商品",status:"complete",code:"test",createdAt:Date.now(),commissionState:"matured",ruleVersion:1,splitMode:"percent",splitValue:5000,
@@ -27,12 +27,24 @@ try {
     await page.goto("http://127.0.0.1:18935/agent/");
     await expect(page.locator("#agent-orders")).toContainText("5.69");
     if(role==="member"){
+      await page.getByRole("link",{name:"商品佣金"}).click();
       await expect(page.locator("#agent-catalog")).toContainText("一级佣金的 50%");
       await expect(page.locator("#agent-team,#agent-settlement")).toHaveCount(0);
       expect(requests.filter(p=>["balance","withdrawals","team"].includes(p))).toEqual([]);
     }else{
-      const form=page.locator(".team-rule");
+      await page.getByRole("link",{name:"二级代理"}).click();
+      await expect(page).toHaveURL(/view=agent-team/);
+      await page.reload();
+      const form=page.locator(".team-rule").first();
       await form.locator("input").fill("5");
+      await page.evaluate(()=>scrollTo(0,document.body.scrollHeight));
+      expect(await page.evaluate(()=>scrollY)).toBeGreaterThan(100);
+      await expect(page.locator(".agent-nav")).toBeInViewport();
+      await page.getByRole("link",{name:"最近订单"}).click();
+      await expect(form).toBeHidden();
+      await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(0);
+      await page.goBack();
+      await expect(form.locator("input")).toHaveValue("5");
       await form.getByRole("button").click();
       await expect(form).toContainText("5.00");
       await form.locator("select").selectOption("percent");

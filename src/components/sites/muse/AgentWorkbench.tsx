@@ -1,12 +1,14 @@
 "use client";
 
+import { useWorkspaceView, WorkspaceView } from "./WorkspaceView";
+
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
 import Image from "next/image";
 import {
   ArrowRight, Bell, Check, ChevronDown, CircleCheck, Clock3, Copy, Download, Eye, EyeOff,
   FileImage, HandCoins, Link2, LogOut, MessageCircle, ReceiptText, RefreshCw, Search,
-  ShieldCheck, Smartphone, Store, Tags, UploadCloud, Wallet,
+  ShieldCheck, Smartphone, Store, Tags, Users, UploadCloud, Wallet,
 } from "lucide-react";
 import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
@@ -364,7 +366,6 @@ function BalanceOverview({ balance }: { balance: Balance }) {
   return <section className="agent-card agent-overview" aria-labelledby="agent-balance-heading">
     <div className="agent-card-heading">
       <h2 id="agent-balance-heading"><Wallet/>结算概览</h2>
-      <a className="agent-primary" href="#agent-settlement">提现与记录<ArrowRight/></a>
     </div>
     <div className="agent-balances">
       <div><span><Wallet/>可申请提现</span><strong>{money(balance.availableCents)}</strong></div>
@@ -503,6 +504,10 @@ export function AgentWorkbench() {
   }
 
 
+  const pages = ["agent-orders", "agent-share", "agent-catalog"];
+  if (agent?.role !== "member") pages.push("agent-settlement");
+  if (agent?.role === "partner") pages.push("agent-team");
+  const { view, link } = useWorkspaceView(pages);
   if (!agent) return <main className="agent-page agent-auth">
     <section className="agent-card agent-login">
       <div className="agent-auth-icon"><ShieldCheck size={29}/></div>
@@ -544,21 +549,30 @@ export function AgentWorkbench() {
       <div className="agent-welcome"><strong>你好，{agent.name}</strong>{agent.role!=="member" && <PushGuide/>}</div>
       {pushMessage && <p className={pushMessage.error ? "agent-error" : "agent-notice"} role={pushMessage.error ? "alert" : "status"}>{pushMessage.text}</p>}
       <nav className="agent-nav" aria-label="代理工作台快捷入口">
-        <a href="#agent-share"><Link2/>推广链接</a>
-        <a href="#agent-orders"><ReceiptText/>最近订单</a>
-        {agent.role!=="member" && <a href="#agent-settlement"><HandCoins/>佣金提现</a>}
-        {agent.role==="partner" && <a href="#agent-team">二级代理</a>}
-        <a href="#agent-catalog"><Tags/>商品佣金</a>
+        <a {...link("agent-share")}><Link2/>推广链接</a>
+        <a {...link("agent-orders")}><ReceiptText/>最近订单</a>
+        {agent.role!=="member" && <a {...link("agent-settlement")}><HandCoins/>佣金提现</a>}
+        {agent.role==="partner" && <a {...link("agent-team")}><Users/>二级代理</a>}
+        <a {...link("agent-catalog")}><Tags/>商品佣金</a>
       </nav>
       {(error || notice) && <div className="agent-message">
         {error ? <p className="agent-error" role="alert">{error}</p> : <p className="agent-notice" role="status">{notice}</p>}
         <button type="button" aria-label="关闭提示" onClick={() => { setError(""); setNotice(""); }}>×</button>
       </div>}
+      <WorkspaceView active={view==="agent-share"}>
+        <Promotion key={agent.referralCode} link={`https://musetoken.store/?ref=${agent.referralCode}`}/>
+      </WorkspaceView>
+      {agent.role==="partner" && <WorkspaceView active={view==="agent-team"}>
+        <TeamManager key={agent.id} agentId={agent.id}/>
+      </WorkspaceView>}
+      <WorkspaceView active={view==="agent-orders"}>
+        <OrderHistory orders={orders} member={agent.role==="member"}/>
+      </WorkspaceView>
+      <WorkspaceView active={view==="agent-catalog"}>
+        <AgentCatalog key={agent.id} member={agent.role==="member"}/>
+      </WorkspaceView>
+      <WorkspaceView active={view==="agent-settlement"}>
       {balance && <BalanceOverview balance={balance}/>}
-      <Promotion key={agent.referralCode} link={`https://musetoken.store/?ref=${agent.referralCode}`}/>
-      {agent.role==="partner" && <TeamManager key={agent.id} agentId={agent.id}/>}
-      {agent.role==="member" && <AgentCatalog key={agent.id} member/>}
-      <OrderHistory orders={orders} member={agent.role==="member"}/>
       {balance && <section className="agent-card" id="agent-settlement">
         <h2><HandCoins/>佣金提现</h2>
         <p className="agent-hint">可申请 {money(balance.availableCents)}，店主审核通过后次日安排人工打款。请确认收款码与所选方式一致。</p>
@@ -606,7 +620,7 @@ export function AgentWorkbench() {
           </div>
         </div>
       </section>}
-      {agent.role!=="member" && <AgentCatalog key={agent.id} member={false}/>}
+      </WorkspaceView>
     </div>
   </main>;
 }

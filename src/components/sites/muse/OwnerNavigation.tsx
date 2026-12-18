@@ -1,3 +1,4 @@
+import Link from "next/link";
 import Image from "next/image";
 import {
   ArrowUpRight, BarChart3, Box, CheckCheck, ChevronRight, ClipboardList,
@@ -23,10 +24,15 @@ type HeaderProps = {
   offline: boolean;
 };
 
-export function OwnerHeader({ section, onSelect, payouts, sound, onSound, onLogout, offline }: HeaderProps) {
+export function OwnerTopbar({ section, onSelect, payouts, onLogout, busy }: {
+  section: OwnerSection | "agents";
+  onSelect?: (section: OwnerSection) => void;
+  payouts: number;
+  onLogout: () => void;
+  busy?: boolean;
+}) {
   const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
   return (
-    <>
       <header className="owner-header">
         <div className="owner-topbar">
           <div className="owner-identity">
@@ -36,26 +42,36 @@ export function OwnerHeader({ section, onSelect, payouts, sound, onSound, onLogo
           </div>
           <nav aria-label="管理工作台" className="owner-nav">
             {sections.map(({ id, icon: Icon, label, short }) => (
-              <button key={id} type="button" aria-label={label}
-                aria-current={section === id ? "page" : undefined} onClick={() => onSelect(id)}>
+              section === "agents" ? <Link key={id} href={"/admin/?view="+id} aria-label={label}>
+                <Icon size={17} aria-hidden="true" />
+                <span>{label}</span><span>{short}</span>
+              </Link> : <button key={id} type="button" aria-label={label}
+                aria-current={section === id ? "page" : undefined} onClick={() => onSelect?.(id)}>
                 <Icon size={17} aria-hidden="true" />
                 <span>{label}</span><span>{short}</span>
               </button>
             ))}
-            <a href={base + "/admin/agents/"} aria-label={payouts > 0 ? `代理管理，${payouts} 笔提现` : "代理管理"}>
+            <Link href="/admin/agents/" aria-current={section==="agents"?"page":undefined} aria-label={payouts > 0 ? `代理管理，${payouts} 笔提现` : "代理管理"}>
               <Users size={17} aria-hidden="true" />
               <span>代理管理</span><span>代理</span>
               {payouts > 0 && <b className="wb-payout-badge" title="待处理提现">{payouts}</b>}
-            </a>
+            </Link>
           </nav>
           <div className="owner-controls">
             <a href={base + "/"} target="_blank" rel="noreferrer">打开商店 <ArrowUpRight size={15} /></a>
-            <button type="button" onClick={onLogout} aria-label="退出" title="退出">
+            <button type="button" disabled={busy} onClick={onLogout} aria-label="退出" title="退出">
               <LogOut size={16} /><span>退出</span>
             </button>
           </div>
         </div>
       </header>
+  );
+}
+
+export function OwnerHeader({ section, onSelect, payouts, sound, onSound, onLogout, offline }: HeaderProps) {
+  return (
+    <>
+      <OwnerTopbar section={section} onSelect={onSelect} payouts={payouts} onLogout={onLogout}/>
       <div className="owner-title">
         <h1>{sections.find(item => item.id === section)?.title}</h1>
         {section === "orders" && <>

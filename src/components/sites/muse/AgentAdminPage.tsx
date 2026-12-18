@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { useWorkspaceView } from "./WorkspaceView";
 import Link from "next/link";
-import { LockKeyhole, LogOut } from "lucide-react";
+import { OwnerTopbar } from "./OwnerNavigation";
+import { LockKeyhole } from "lucide-react";
 import { AgentManagement } from "./AgentManagement";
 import { storeApiUrl } from "./store-api";
 import "./workbench.css";
@@ -21,6 +23,7 @@ async function api(path: string, input?: unknown): Promise<unknown> {
 }
 
 export function AgentAdminPage() {
+  const { view, link } = useWorkspaceView(["agent-list","agent-rules","commission-review","payout-review"] as const);
   const [state, setState] = useState<"loading" | "login" | "ready">("loading");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -45,8 +48,16 @@ export function AgentAdminPage() {
     {state === "loading" ? <p>正在连接工作台…</p> : <><label htmlFor="agent-admin-password">管理密码</label><input id="agent-admin-password" type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/><button className="wb-primary" disabled={busy}>{busy ? "登录中…" : "登录工作台"}</button></>}
     {error && <p role="alert" className="wb-error">{error}</p>}<Link href="/admin/">返回订单工作台</Link>
   </form></main>;
-  return <main className="workbench owner-desk owner-agents"><header className="wb-header"><div><p className="wb-eyebrow">卡密大王 / 管理中心</p><h1>代理管理</h1></div><nav><Link href="/">打开商店</Link><button type="button" disabled={busy} onClick={() => void logout()}><LogOut size={15}/>退出</button></nav></header>
-    <nav className="wb-workspace-nav" aria-label="管理工作台"><a href="/admin/">返回订单</a><a href="#agent-list">代理列表</a><a href="#agent-rules">商品佣金</a><a href="#commission-review">风险管理</a><a href="#payout-review">提现审核{pendingPayouts>0 && <span className="wb-payout-badge">{pendingPayouts}</span>}</a></nav>
-    {error && <p role="alert" className="wb-error">{error}</p>}<AgentManagement api={api}/>
+  return <main className="workbench owner-desk owner-agents">
+    <div className="owner-agent-navigation">
+    <OwnerTopbar section="agents" payouts={pendingPayouts} busy={busy} onLogout={()=>void logout()}/>
+    <nav className="wb-workspace-nav" aria-label="代理管理">
+      <a {...link("agent-list")}>代理列表</a>
+      <a {...link("agent-rules")}>商品佣金</a>
+      <a {...link("commission-review")}>风险管理</a>
+      <a {...link("payout-review")}>提现审核{pendingPayouts>0 && <span className="wb-payout-badge">{pendingPayouts}</span>}</a>
+    </nav>
+    </div>
+    {error && <p role="alert" className="wb-error">{error}</p>}<AgentManagement api={api} view={view}/>
   </main>;
 }
