@@ -6,7 +6,7 @@ import { geminiPro, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPric
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { deliveryEmail } from "./delivery-email";
-import { leadxusListing, leadxusCatalog, LeadxusError, leadxusConfigured, leadxusCostCents, leadxusProduct, leadxusQuote, placeLeadxusOrder, readLeadxusOrder } from "./leadxus";
+import { previousPlusProductId, leadxusListing, leadxusCatalog, LeadxusError, leadxusConfigured, leadxusCostCents, leadxusProduct, leadxusQuote, placeLeadxusOrder, readLeadxusOrder } from "./leadxus";
 import { deriveAgentPassword, payoutDueAt } from "./agent-ledger";
 import { agentBalance, commissionReconciliation, withdrawalReservation } from "./agent-finance";
 
@@ -762,7 +762,7 @@ async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknow
   const id = order.id;
   let task = await readSupplierTask(env, id);
   if (task?.state === "ready") return task;
-  let reviewed: { variantId: string; micros: string };
+  let reviewed: { productId?: string; variantId: string; micros: string };
   if (!task) {
     if (await env.DB.prepare("SELECT orderId FROM delivery_emails WHERE orderId=?").bind(id).first()) {
       throw new HttpError(409, "已有邮件交付记录，请先核查。");
@@ -771,7 +771,7 @@ async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknow
     if (input.expectedGoodsNo !== quote.goodsNo || input.expectedMicros !== quote.micros || input.expectedVariantId !== quote.variantId) {
       throw new HttpError(409, "请重新确认货源和美元报价，未执行采购。");
     }
-    reviewed = { variantId: quote.variantId, micros: quote.micros };
+    reviewed = { productId: product.id, variantId: quote.variantId, micros: quote.micros };
     const claim = await env.DB.prepare(`INSERT OR IGNORE INTO supplier_fulfillment(orderId,state,instruction,updatedAt)
       SELECT id,'awaiting',?,? FROM orders WHERE id=? AND status='processing' AND paidAt IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=orders.id)`).bind(JSON.stringify(reviewed), Date.now(), id).run();
@@ -782,16 +782,17 @@ async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknow
     reviewed = JSON.parse(task.instruction) as typeof reviewed;
   }
 
+  const reviewedProductId = reviewed.productId ?? (order.supplierPlan === "vietnamPlus30" ? previousPlusProductId : product.id);
   let tradeNo = task.tradeNo;
   if (!tradeNo) {
     // After a timeout the same reference and body are replayed, never a new charge.
-    const current = await quoteLeadxusOrder(env, order, key, product.id);
+    const current = await quoteLeadxusOrder(env, order, key, reviewedProductId);
     if (current.micros !== reviewed.micros || current.variantId !== reviewed.variantId) {
       throw new HttpError(409, "货源报价或规格已变化，请先核查已有采购记录。");
     }
     let placed: Awaited<ReturnType<typeof placeLeadxusOrder>>;
     try {
-      placed = await placeLeadxusOrder(key, product.id, reviewed.variantId, id, order.quantity);
+      placed = await placeLeadxusOrder(key, reviewedProductId, reviewed.variantId, id, order.quantity);
     } catch (error) {
       const code = error instanceof LeadxusError ? error.code : "";
       if (code === "INSUFFICIENT_BALANCE") throw new HttpError(409, "货源钱包余额不足，请补充后重试。");
@@ -802,7 +803,7 @@ async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknow
       if (code === "INSUFFICIENT_PERMISSIONS" || code === "INVALID_API_KEY") throw new HttpError(503, "请检查货源的正式采购权限。");
       throw new HttpError(502, "采购未确认，重试会使用同一个采购订单号。");
     }
-    if (!placed.order_id || placed.client_order_id !== id || placed.product?.id !== product.id ||
+    if (!placed.order_id || placed.client_order_id !== id || placed.product?.id !== reviewedProductId ||
         placed.product?.variant_id !== reviewed.variantId || placed.quantity !== order.quantity) {
       await env.DB.prepare("UPDATE supplier_fulfillment SET state='purchase_unknown',updatedAt=? WHERE orderId=? AND state='awaiting' AND tradeNo IS NULL").bind(Date.now(), id).run();
       throw new HttpError(502, "货源订单信息不匹配，请人工核查。");
@@ -817,7 +818,7 @@ async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknow
   } catch {
     throw new HttpError(502, "暂未查到采购结果，请稍后查询，系统不会重复采购。");
   }
-  if (purchase.order_id !== tradeNo || purchase.client_order_id !== id || purchase.product?.id !== product.id ||
+  if (purchase.order_id !== tradeNo || purchase.client_order_id !== id || purchase.product?.id !== reviewedProductId ||
       purchase.product?.variant_id !== reviewed.variantId || purchase.quantity !== order.quantity ||
       ["failed", "cancelled", "refunded"].includes(purchase.status)) {
     await env.DB.prepare("UPDATE supplier_fulfillment SET state='purchase_unknown',updatedAt=? WHERE orderId=? AND state='awaiting' AND tradeNo=?").bind(Date.now(), id, tradeNo).run();
@@ -834,7 +835,7 @@ async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknow
     env.DB.prepare("UPDATE supplier_fulfillment SET state='ready',card=?,instruction=?,updatedAt=? WHERE orderId=? AND state='awaiting' AND tradeNo=?")
       .bind(card, product.instructions, now, id, tradeNo),
     env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) SELECT ?,?, 'Leadxus',?, 'supplier',? WHERE changes()=1")
-      .bind(id, product.id, costCents, now),
+      .bind(id, reviewedProductId, costCents, now),
     env.DB.prepare("UPDATE orders SET stockIssue=0 WHERE id=? AND status='processing'").bind(id),
   ]);
   if (!saved.meta.changes) throw new HttpError(409, "订单正在处理，请刷新。");
@@ -1151,7 +1152,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const resellerProduct = leadxusProduct(key);
     if (resellerProduct) {
       const credential = env.LEADXUS_RESELLER_API_KEY;
-      const entry = { goodsNo: resellerProduct.id, quoteQuantity: 1, name: "Leadxus", priority: "待核实", unitPrice: null as number | null, total: null as number | null, stock: null as number | null, available: false, usd: null as string | null, quoteMessage: "" };
+      const entry = { goodsNo: resellerProduct.id, quoteQuantity: 1, name: "label" in resellerProduct ? "Leadxus · " + resellerProduct.label : "Leadxus", priority: "待核实", unitPrice: null as number | null, total: null as number | null, stock: null as number | null, available: false, usd: null as string | null, quoteMessage: "" };
       if (!leadxusConfigured(credential)) return json({ quantity: 1, items: [{ ...entry, quoteMessage: "货源凭证尚未配置" }] });
       try {
         const quote = await leadxusListing(credential, resellerProduct.id);
