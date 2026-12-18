@@ -353,7 +353,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       : env.DB.prepare(insert + " VALUES(" + placeholders + ")").bind(...values);
     const [result] = await env.DB.batch([
       orderInsert,
-      env.DB.prepare("INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt) SELECT ?,a.id,?,COALESCE(r.amountCents,0),COALESCE(r.updatedAt,0),? FROM agents a LEFT JOIN agent_commission_rules r ON r.productKey=? WHERE a.referralCode=? AND a.status='active' AND changes()=1").bind(id,productKey,now,productKey,referralCode),
+      env.DB.prepare("INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt) SELECT ?,a.id,?,COALESCE(CAST((? * s.rateBps + 5000) / 10000 AS INTEGER),r.amountCents,0),COALESCE(s.updatedAt,r.updatedAt,0),? FROM agents a LEFT JOIN agent_rates s ON s.agentId=a.id LEFT JOIN agent_commission_rules r ON r.productKey=? WHERE a.referralCode=? AND a.status='active' AND changes()=1").bind(id,productKey,amount,now,productKey,referralCode),
       trafficOrderStatement(env.DB,id,requestHash,input.trafficId,now),
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
@@ -440,6 +440,13 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   }
   if (path === "/api/agent/me" && request.method === "GET") return json({id:agent.id,name:agent.name,referralCode:agent.referralCode});
   if (path === "/api/agent/prices" && request.method === "GET") {
+    const rate = await env.DB.prepare("SELECT rateBps FROM agent_rates WHERE agentId=?").bind(agent.id).first<{rateBps:number}>();
+    if (rate) {
+      const items = agentProducts().map(p => ({
+        ...p, rateBps: rate.rateBps, commissionCents: Math.round(p.priceCents * rate.rateBps / 10000),
+      }));
+      return json({items},200,{"Cache-Control":"no-store"});
+    }
     const rules=await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules").all<{productKey:string;amountCents:number}>();
     const items=agentProducts().map(p=>{const rule=rules.results.find(r=>r.productKey===p.productKey);return {...p,commissionCents:rule?.amountCents ?? null};});
     return json({items},200,{"Cache-Control":"no-store"});
@@ -996,7 +1003,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({id,ok:true});
   }
   if (path === "/api/admin/agents" && request.method === "GET") {
-    const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id GROUP BY a.id ORDER BY a.createdAt DESC LIMIT 200").all();
+    const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,(SELECT rateBps FROM agent_rates WHERE agentId=a.id) AS rateBps,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id GROUP BY a.id ORDER BY a.createdAt DESC LIMIT 200").all();
     const rules = await env.DB.prepare("SELECT productKey,amountCents,updatedAt FROM agent_commission_rules ORDER BY productKey").all();
     return json({agents:agents.results,rules:rules.results,products:agentProducts()});
   }
@@ -1015,7 +1022,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       FROM agent_order_attribution a JOIN orders o ON o.id=a.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE a.agentId=? ORDER BY o.createdAt DESC,o.id DESC LIMIT 51 OFFSET ?`).bind(Date.now(),agentId,page*50).all();
     return json({orders:rows.results.slice(0,50),hasMore:rows.results.length>50,page},200,{"Cache-Control":"no-store"});
   }
-  if (["/api/admin/agent-create","/api/admin/agent-status","/api/admin/agent-rule"].includes(path) && request.method === "POST" && !await hasOwnerSession(env,request,adminSession(request))) throw new HttpError(401,"请先完成店主认证");
+  if (["/api/admin/agent-create","/api/admin/agent-status","/api/admin/agent-rule","/api/admin/agent-rate"].includes(path) && request.method === "POST" && !await hasOwnerSession(env,request,adminSession(request))) throw new HttpError(401,"请先完成店主认证");
   if (path === "/api/admin/agent-create" && request.method === "POST") {
     const input=await body(request), name=str(input.name,80), password=typeof input.password === "string" ? input.password : "";
     if (!name || password.length < 12 || password.length > 256) throw new HttpError(400,"请填写代理名称和至少 12 位密码");
@@ -1033,6 +1040,23 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT ?,id,? FROM agents WHERE id=?").bind(status,Date.now(),id),
     ]);
     if (!result[0].meta.changes) throw new HttpError(404,"代理不存在");
+    return json({ok:true});
+  }
+  if (path === "/api/admin/agent-rate" && request.method === "POST") {
+    const input = await body(request);
+    const id = str(input.id,64), rate = input.rateBps;
+    if (rate !== null && (typeof rate !== "number" || !Number.isSafeInteger(rate) || rate < 0 || rate > 10000)) {
+      throw new HttpError(400,"佣金比例应为 0% 至 100%，最多两位小数");
+    }
+    const now = Date.now();
+    const [audit] = await env.DB.batch([
+      env.DB.prepare("INSERT INTO agent_audit(action,agentId,rateBps,createdAt) SELECT ?,id,?,? FROM agents WHERE id=?")
+        .bind(rate === null ? "rate_reset" : "rate_set",rate,now,id),
+      rate === null
+        ? env.DB.prepare("DELETE FROM agent_rates WHERE agentId=?").bind(id)
+        : env.DB.prepare("INSERT INTO agent_rates(agentId,rateBps,updatedAt) SELECT id,?,? FROM agents WHERE id=? ON CONFLICT(agentId) DO UPDATE SET rateBps=excluded.rateBps,updatedAt=excluded.updatedAt").bind(rate,now,id),
+    ]);
+    if (!audit.meta.changes) throw new HttpError(404,"代理不存在");
     return json({ok:true});
   }
   if (path === "/api/admin/agent-rule" && request.method === "POST") {

@@ -70,7 +70,7 @@ function recoverWithdrawal(agentId: string): PendingWithdrawal | null {
 const withdrawalStatus: Record<string, string> = { pending: "待店主审核", approved: "已批准，等待人工打款", paying: "打款处理中", paid: "已打款", rejected: "已拒绝", unknown: "待店主核实" };
 
 
-type AgentPrice = { productKey: string; name: string; priceCents: number; category: string; commissionCents: number | null };
+type AgentPrice = { rateBps?: number; productKey: string; name: string; priceCents: number; category: string; commissionCents: number | null };
 
 function PushGuide() {
   return <details className="agent-push-guide">
@@ -194,7 +194,7 @@ function AgentCatalog() {
       <h2><Tags/>商品价格与佣金</h2>
       <label className="agent-search"><Search/><input type="search" aria-label="搜索推广商品" value={query} onChange={event => setQuery(event.target.value)} placeholder="输入商品名或分类"/></label>
     </div>
-    <p className="agent-hint">佣金按客户下单时的规则计算。价格与佣金每 10 秒更新一次。</p>
+    <p className="agent-hint">{prices?.[0]?.rateBps != null ? `所有商品按订单成交总额的 ${prices[0].rateBps / 100}% 分佣，以下按单件售价估算。` : "佣金按客户下单时的规则计算。"}价格与佣金每 10 秒更新一次。</p>
     {failed && <p className="agent-error" role="alert">暂时无法更新商品信息，系统将自动重试。</p>}
     {!prices && !failed && <p role="status">正在读取商品…</p>}
     {prices && !matching.length && <div className="agent-empty">{prices.length ? "没有匹配的商品" : "暂无推广商品"}</div>}
@@ -203,7 +203,7 @@ function AgentCatalog() {
       <div className="agent-price-grid">{items.map(item => <article key={item.productKey}>
         <strong>{item.name}</strong>
         <span>售价 {money(item.priceCents)}</span>
-        <span>每单佣金 <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></span>
+        <span>{item.rateBps != null ? "单件预估佣金" : "每单佣金"} <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></span>
       </article>)}</div>
     </div>)}
   </section>;

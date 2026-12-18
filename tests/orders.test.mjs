@@ -968,6 +968,28 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_ledger WHERE orderId=?").bind(preRefund.id).first()).n,0);
     await call("/api/admin/agent-rule",{productKey:"museAccount",amountCents:400},ownerSession);
     assert.equal((await db.prepare("SELECT commissionCents FROM agent_order_attribution WHERE orderId=?").bind(orders[0].data.id).first()).commissionCents,200);
+    await db.prepare("DELETE FROM rate_limits").run();
+    const setRate = (rateBps, auth=ownerSession, id=created.data.id) => call("/api/admin/agent-rate",{id,rateBps},auth);
+    assert.equal((await setRate(1250,session)).status,401);
+    for (const bad of [-1,10001,0.5,"10",undefined]) assert.equal((await setRate(bad)).status,400);
+    assert.equal((await setRate(500,ownerSession,"missing")).status,404);
+    assert.equal((await setRate(1234)).status,200);
+    const price = (await call("/api/agent/prices",undefined,login.cookie)).data.items[0];
+    assert.equal(price.rateBps,1234);
+    assert.equal(price.commissionCents,Math.round(price.priceCents*1234/10000));
+    const multi = {...checkout,quantity:3,requestId:randomUUID()};
+    const snapshot = async input => {
+      const placed = await call("/api/orders",input);
+      return db.prepare("SELECT commissionCents,ruleVersion FROM agent_order_attribution WHERE orderId=?").bind(placed.data.id).first();
+    };
+    assert.equal((await snapshot(multi)).commissionCents,444);
+    assert.equal((await setRate(0)).status,200);
+    const zero = await snapshot({...checkout,requestId:randomUUID()});
+    assert.equal(zero.commissionCents,0);
+    assert.ok(zero.ruleVersion>0);
+    assert.equal((await setRate(null)).status,200);
+    assert.equal((await snapshot(multi)).commissionCents,444);
+    assert.equal((await snapshot({...checkout,requestId:randomUUID()})).commissionCents,400);
     assert.equal((await call("/api/admin/agent-status",{id:created.data.id,status:"disabled"},ownerSession)).status,200);
     assert.equal((await call(`/api/referral?code=${created.data.referralCode}`)).data.valid,false);
     const disabledOrder=(await call("/api/orders",{...checkout,requestId:randomUUID()})).data;

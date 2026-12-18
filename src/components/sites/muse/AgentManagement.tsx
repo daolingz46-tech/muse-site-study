@@ -6,7 +6,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { formatMoney } from "./catalog";
 import { storeApiUrl } from "./store-api";
 
-type Agent = { id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
+type Agent = { rateBps?: number | null; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
 type Rule = { productKey: string; amountCents: number; updatedAt: number };
 type Product = { productKey: string; name: string; priceCents: number; category: string };
 type AgentData = { agents: Agent[]; rules: Rule[]; products: Product[] };
@@ -161,6 +161,31 @@ function moneyCents(input: string): number | null {
   return Number.isSafeInteger(cents) ? cents : null;
 }
 
+function AgentRate({ agent, busy, save }: {
+  agent: Agent;
+  busy: boolean;
+  save: (agent: Agent, rate: number | null) => Promise<void>;
+}) {
+  const [value, setValue] = useState(agent.rateBps == null ? "" : String(agent.rateBps / 100));
+  const rate = moneyCents(value.trim());
+  const valid = rate !== null && rate <= 10000;
+  return <details className="wb-agent-orders">
+    <summary>分佣设置 · {agent.rateBps == null ? "按商品固定佣金" : `成交额的 ${agent.rateBps / 100}%`}</summary>
+    <p>适用于该代理所有商品的新订单，按整单成交额计算，四舍五入到分。设为 0% 将不产生佣金。</p>
+    <form onSubmit={event => {
+      event.preventDefault();
+      if (valid) void save(agent, rate);
+    }}>
+      <label>专属分佣比例（%）<input inputMode="decimal" value={value} placeholder="例如 12.5" onChange={event => setValue(event.target.value)} disabled={busy}/></label>
+      {valid ? <p>成交 ¥100.00，佣金 ¥{formatMoney(rate)}</p> : <p>请输入 0 到 100，最多两位小数。</p>}
+      <div className="wb-agent-card-actions">
+        <button className="wb-action" disabled={busy || !valid || rate === agent.rateBps}>保存比例</button>
+        {agent.rateBps != null && <button type="button" className="wb-action" disabled={busy} onClick={() => void save(agent, null)}>恢复商品固定佣金</button>}
+      </div>
+    </form>
+  </details>;
+}
+
 function RuleEditor({ product, rule, disabled, save }: { product: Product; rule?: Rule; disabled: boolean; save: (productKey: string, cents: number) => Promise<void> }) {
   const [value, setValue] = useState(rule ? formatMoney(rule.amountCents) : "");
   const [error, setError] = useState("");
@@ -210,6 +235,19 @@ export function AgentManagement({ api }: { api: Api }) {
     catch (cause) { await load(); setError(agentActionError(cause, "状态更新结果未确认，请刷新后核对。")); }
     finally { setBusy(false); }
   }
+  async function saveRate(agent: Agent, rateBps: number | null) {
+    const description = rateBps === null ? "恢复商品固定佣金" : `按成交额的 ${rateBps / 100}% 分佣`;
+    if (busy || !window.confirm(`确认对「${agent.name}」的全部新订单${description}？`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await api("agent-rate", { id: agent.id, rateBps });
+      setNotice(`${agent.name} 已${description}，历史订单不变。`);
+      await load();
+    } catch (cause) {
+      await load();
+      setError(agentActionError(cause, "保存结果未确认，请刷新核对代理比例。"));
+    } finally { setBusy(false); }
+  }
   async function saveRule(productKey: string, amountCents: number) {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
@@ -245,10 +283,10 @@ export function AgentManagement({ api }: { api: Api }) {
       {!agents.length ? <p className="wb-agent-help">还没有代理，点击“创建代理”开始。</p> : <div className="wb-agent-list">{visibleAgents.map(agent => {
         const link = `https://musetoken.store/?ref=${encodeURIComponent(agent.referralCode)}`;
         return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><button className="wb-action" type="button" disabled={busy} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用" : "启用"}</button></div>
-          <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button><details><summary>查看代理登录账号</summary><code>{agent.referralCode}</code></details></div><AgentOrders agent={agent} api={api}/></article>;
+          <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button><details><summary>查看代理登录账号</summary><code>{agent.referralCode}</code></details></div><AgentRate key={agent.rateBps ?? "default"} agent={agent} busy={busy} save={saveRate}/><AgentOrders agent={agent} api={api}/></article>;
       })}</div>}
       <WithdrawalManagement/>
-      <div className="wb-agent-section-title"><h3 id="agent-rules">商品佣金设置</h3><span>统一规则 · 每笔订单</span></div>
+      <div className="wb-agent-section-title"><h3 id="agent-rules">商品佣金设置</h3><span>默认规则 · 仅适用于未设置专属比例的代理</span></div>
       <p className="wb-agent-help">未配置的商品暂按 0 元记录；修改只影响之后的新订单，不会更改历史订单。</p>
       {!data.products?.length && <p className="wb-error" role="alert">无法获取商品列表，请刷新后重试。</p>}
       {Array.from(new Set((data.products || []).map(p => p.category))).map(category => <div className="wb-agent-category" key={category}><h4>{category}</h4>{data.products.filter(p => p.category === category).map(product => {
