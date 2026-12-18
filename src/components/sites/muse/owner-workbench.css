@@ -133,7 +133,9 @@ button.owner-summary:hover,button.owner-summary[aria-pressed=true] { border-colo
   .owner-desk .wb-table-scroll tr { padding:14px; }
 }
 
-.owner-desk.owner-agents { padding-top:26px; }
+.owner-agent-navigation { position:sticky; top:0; z-index:12; background:#f5f7fc; padding-bottom:12px; }
+.owner-agent-navigation .wb-workspace-nav { margin:12px 0 0; }
+.owner-agent-navigation .owner-header { position:static; }
 .owner-agents .wb-workspace-nav { display:flex; flex-wrap:wrap; max-width:100%; background:white; border:1px solid var(--owner-border); padding:5px; }
 .owner-agents .wb-workspace-nav a:hover, .owner-agents .wb-workspace-nav a:focus-visible { background:#ecf3ff; color:var(--owner-blue); }
 .owner-agents .wb-agent-explainer a { text-decoration:underline; color:#1944bd; }
@@ -142,7 +144,7 @@ button.owner-summary:hover,button.owner-summary[aria-pressed=true] { border-colo
 .owner-agents .wb-agent-summary > div { background:#f5f8fe; border-color:var(--owner-border); }
 @media(max-width:660px){
   .owner-agents .wb-workspace-nav a { display:flex; align-items:center; font-size:12px; padding:7px 4px; justify-content:center; min-height:38px; }
-  .owner-agents .wb-workspace-nav a:first-child { grid-column:1 / -1; background:#f4f7fc; }
+  .owner-agents .wb-agent-section-title { flex-wrap:wrap; }
   .owner-agents .wb-workspace-nav a:last-child { gap:2px; }
   .owner-agents .wb-payout-badge { min-width:16px; margin:0; padding:1px 3px; font-size:10px; }
   .owner-agents .wb-workspace-nav { width:100%; display:grid; grid-template-columns:repeat(3,1fr) 1.3fr; gap:2px; }

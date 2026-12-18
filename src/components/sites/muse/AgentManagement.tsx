@@ -1,4 +1,5 @@
 "use client";
+import { WorkspaceView } from "./WorkspaceView";
 import Image from "next/image";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -128,7 +129,6 @@ function WithdrawalManagement() {
     <p className="wb-agent-help">批准后的北京时间次日，先锁定提现，再线下人工转账；确认成功后填写真实转账流水号。系统不会自动转账。</p>
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-agent-success" role="status">{notice}</p>}
     {loadState === "loading" && <p>正在读取提现申请…</p>}
-    <CommissionControls/>
     {loadState === "ready" && (rows.length ? <div className="wb-withdrawal-list">{rows.map(row => <article className="wb-withdrawal-card" key={row.id}>
       <div className="wb-agent-card-heading"><strong>{row.agentName}</strong><strong>¥{formatMoney(row.amountCents)}</strong></div>
       <p>收款方式：{row.payoutMethod === "alipay" ? "支付宝" : row.payoutMethod === "wechat" ? "微信" : "旧申请未提供，请联系代理"}</p>{row.payoutCodeId && <details><summary>查看收款码</summary><Image unoptimized width={240} height={240} src={storeApiUrl(`/api/admin/owner-payout-code?withdrawalId=${encodeURIComponent(row.id)}`)} alt={`${row.agentName}的收款码`} className="wb-payout-preview"/></details>}<p>状态：{withdrawalStatus[row.status] || row.status}</p><p>申请：{ownerDate(row.requestedAt)} · 批准：{ownerDate(row.approvedAt)} · 可安排打款：{ownerDate(row.dueAt)}（北京时间）</p>{row.paidAt && <p>打款记录：{ownerDate(row.paidAt)}</p>}
@@ -211,11 +211,13 @@ function RuleEditor({ product, rule, disabled, save }: { product: Product; rule?
   </form>;
 }
 
-export function AgentManagement({ api }: { api: Api }) {
+export function AgentManagement({ api, view }: { api: Api; view: string }) {
   const [data, setData] = useState<AgentData | null>(null);
   const [name, setName] = useState(""), [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  const [noticeView, setNoticeView] = useState(view);
+  if (view !== noticeView) { setNoticeView(view); setNotice(""); }
   const [createOpen, setCreateOpen] = useState(false);
   const load = useCallback(async () => {
     try { setData(await api("agents") as AgentData); setError(""); }
@@ -270,14 +272,17 @@ export function AgentManagement({ api }: { api: Api }) {
   const [search, setSearch] = useState("");
   const agents = data?.agents || [];
   const visibleAgents = agents.filter(agent => agent.name.toLowerCase().includes(search.trim().toLowerCase()));
-  return <section className="wb-visitors wb-agents" id="agent-management" aria-labelledby="agent-heading">
+  return <section className="wb-visitors wb-agents" id="agent-management" aria-label="代理管理">
+    <WorkspaceView active={view==="commission-review"}><CommissionControls/><RefundedOrders api={api}/></WorkspaceView>
+    <WorkspaceView active={view==="payout-review"}><WithdrawalManagement/></WorkspaceView>
+    {view==="agent-list" && <>
     <div className="wb-visitor-heading"><div><h2 id="agent-heading">代理概览</h2><p>管理代理、推广链接与每个商品的佣金规则。</p></div><button className="wb-action" type="button" onClick={() => void load()} disabled={busy}>刷新</button></div>
-
+    </>}
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-agent-success" role="status">{notice}</p>}
     {!data && !error && <p>正在加载代理信息…</p>}
     {data && <>
+      <WorkspaceView active={view==="agent-list"}>
       <div className="wb-agent-summary"><div><span>代理总数</span><strong>{agents.length}</strong></div><div><span>已启用</span><strong>{agents.filter(a => a.status === "active").length}</strong></div><div><span>代理订单</span><strong>{agents.reduce((sum,a) => sum + (a.orderCount || 0), 0)}</strong></div><div><span>已完成（未冲正）</span><strong>{agents.reduce((sum,a) => sum + (a.completedOrderCount || 0), 0)}</strong></div><div><span>已冲正</span><strong>{agents.reduce((sum,a)=>sum+(a.refundedOrderCount || 0),0)}</strong></div></div>
-      <RefundedOrders api={api}/>
       <p className="wb-agent-help">统计只包含当前列表中的代理，最多显示 200 位；订单数量不代表可提现金额。</p>
       <div className="wb-agent-section-title"><h3 id="agent-list">代理列表</h3><button className="wb-primary" type="button" onClick={() => { setCreateOpen(!createOpen); setShowPassword(false); setError(""); }} disabled={busy}>{createOpen ? "取消创建" : "创建代理"}</button></div>
       {createOpen && <form className="wb-agent-create" onSubmit={create}>
@@ -293,7 +298,8 @@ export function AgentManagement({ api }: { api: Api }) {
         return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><button className="wb-action" type="button" disabled={busy} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用" : "启用"}</button></div>
           <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button><details><summary>查看代理登录账号</summary><code>{agent.referralCode}</code></details></div><AgentRate data={data} agent={agent} busy={busy} save={saveRate}/><AgentOrders agent={agent} api={api}/></article>;
       })}</div>}
-      <WithdrawalManagement/>
+      </WorkspaceView>
+      <WorkspaceView active={view==="agent-rules"}>
       <div className="wb-agent-section-title"><h3 id="agent-rules">商品佣金设置</h3><span>未单独设置比例的代理和商品使用以下默认规则</span></div>
       <p className="wb-agent-help">未配置的商品暂按 0 元记录；修改只影响之后的新订单，不会更改历史订单。</p>
       {!data.products?.length && <p className="wb-error" role="alert">无法获取商品列表，请刷新后重试。</p>}
@@ -301,6 +307,7 @@ export function AgentManagement({ api }: { api: Api }) {
         const rule = data.rules.find(r => r.productKey === product.productKey);
         return <RuleEditor key={`${product.productKey}:${rule?.updatedAt ?? "new"}`} product={product} rule={rule} disabled={busy} save={saveRule}/>;
       })}</div>)}
+      </WorkspaceView>
     </>}
   </section>;
 }

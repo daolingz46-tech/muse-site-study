@@ -8,7 +8,8 @@ import { storeApiUrl } from "./store-api";
 import "./workbench.css";
 import {TrafficPanel,OrderTraffic} from "./TrafficPanel";
 import dynamic from "next/dynamic";
-import { OrderOverview, OwnerHeader, type OwnerSection, type OrderSummary } from "./OwnerNavigation";
+import { useWorkspaceView, WorkspaceView } from "./WorkspaceView";
+import { OrderOverview, OwnerHeader, type OrderSummary } from "./OwnerNavigation";
 import { AnnouncementEditor } from "./AnnouncementEditor";
 import { defaultAnnouncement, normalizeAnnouncement, type SiteAnnouncement } from "@/lib/announcement";
 import "./owner-workbench.css";
@@ -67,14 +68,7 @@ async function api(path: string, input?: unknown, timeoutMs = ["send-delivery", 
 export function Workbench() {
   const [auth, setAuth] = useState<"loading" | "login" | "ready">("loading");
   const [password, setPassword] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  const [section, setSection] = useState<OwnerSection>("orders");
-  const [statsOpened, setStatsOpened] = useState(false);
-  const [goodsOpened, setGoodsOpened] = useState(false);
-  function showSection(next: OwnerSection) {
-    setSection(next);
-    if (next === "stats") setStatsOpened(true);
-    if (next === "goods") setGoodsOpened(true);
-  }
+  const {view:section,navigate:showSection}=useWorkspaceView(["orders","goods","stats","settings"] as const);
   function filterOrders(value: string) {
     setTelegramRef("");
     setStatus(value);
@@ -98,7 +92,6 @@ export function Workbench() {
         setTelegramRef("");
         setStatus(orderStatus);
       } else return;
-      setSection("orders");
       setQuery("");
       setSearch("");
       setPage(0);
@@ -762,11 +755,11 @@ export function Workbench() {
         </div>;
       })}
     </section>
-    {goodsOpened && <>
+    <WorkspaceView active={section==="goods"}>
       <ProductManager api={api}/>
       <InventoryManager version={inventoryVersion} onChange={() => setInventoryVersion(v => v + 1)}/>
       <GeminiInventoryImport onChange={() => setInventoryVersion(v => v + 1)}/>
-    </>}
+    </WorkspaceView>
     </div>
     <div hidden={section !== "stats"}>
       <section className="owner-figures" aria-label="经营数据">
@@ -775,7 +768,7 @@ export function Workbench() {
         <div><span>累计订单</span><strong>{result.summary.total}</strong></div>
         <div><span>已完成</span><strong>{result.summary.completed}</strong></div>
       </section>
-      {statsOpened && <TrafficPanel />}
+      <WorkspaceView active={section==="stats"}><TrafficPanel /></WorkspaceView>
     <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2><p>匿名统计访问次数，不记录访客姓名、联系方式或完整来源网址。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map(visit => <div className="wb-visit-row" key={visit.id}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{visitSourceLabels[visit.source] || "其他网站"}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
     </div>
     <div hidden={section !== "settings"}>
