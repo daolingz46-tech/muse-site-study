@@ -32,4 +32,9 @@ export const retiredTokenPlans = [
 ] as const;
 export const accountPriceCents = 1200;
 export const gptPlusPriceCents = 9000;
+export const codexPhone = {
+  id: "codexPhone",
+  title: "Codex Verify Phone · Codex 接码",
+  priceCents: 590,
+} as const;
 export const accountTitle = "Muse AI · 成品账号 + 10亿 Token";

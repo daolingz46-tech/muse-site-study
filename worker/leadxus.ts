@@ -10,6 +10,11 @@ export const leadxusProducts = {
     label: "VVIP · CHAT GPT PLUS 1 month - full warranty",
     instructions: "请在 https://chatgpt.com/ 使用邮件中的独享账号登录。遇到双重验证时，将 2FA 密钥添加到你自己的验证器中生成验证码。如遇封号或订阅异常，请凭订单号联系店主。",
   },
+  codexPhone: {
+    id: "bbcbbd53-c7a6-49b5-ac39-1c5894ab4c86",
+    label: "Codex Verify Phone",
+    instructions: "请妥善保管交付凭据，仅用于本人获授权的操作。请勿向他人提供账号密码或短信验证码。如有问题请凭订单号联系店主。",
+  },
   geminiPro3m: {
     id: "d800571c-94b6-4aa1-9a02-900f8e46b7f1",
     instructions: "兑换地址 https://bullshit.services/g3m\n请在兑换页面按提示为符合条件的 Google 个人账号开通 3 个月订阅，无需绑卡。请勿向他人提供密码、验证码或备用代码。兑换后请登录 Gemini 和 Antigravity 核对权益。如遇维护或排队，请保留卡密并稍后重试，遇到问题请及时联系店主。",

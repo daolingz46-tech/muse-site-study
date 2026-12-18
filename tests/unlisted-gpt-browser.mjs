@@ -16,6 +16,18 @@ try {
     await expect(plus).toContainText("¥90");
     await expect(plus).toContainText("推荐成品");
     await expect(plans).not.toContainText("35 天质保");
+    const sections = page.getByRole("tablist", { name: "GPT 栏目" });
+    await page.locator("#muse-quantity").selectOption("2");
+    await sections.getByRole("tab", {name:/接码/}).click();
+    await expect(page.locator("#muse-checkout-title")).toHaveText("Codex 接码");
+    await expect(page.locator(".muse-offer")).toHaveCount(1);
+    await expect(page.locator(".muse-offer")).toContainText("Codex Verify Phone");
+    await expect(page.locator("#muse-quantity")).toHaveValue("1");
+    await expect(page.locator(".muse-order-total strong")).toContainText("¥5.90");
+    await expect(page.locator("#muse-checkout-form input[type=checkbox]")).not.toBeChecked();
+    await sections.getByRole("tab", {name:/接码/}).press("ArrowLeft");
+    await expect(plus).toBeVisible();
+    await expect(page.locator(".muse-order-total strong")).toContainText("¥90");
     await page.close();
   }
   console.log("PASS: retired GPT products are hidden at mobile and desktop widths");
