@@ -1386,15 +1386,15 @@ body:has(.muse-buy[open]) { overflow: hidden; }
 }
 .muse-subtabs-indicator { transition: transform .3s cubic-bezier(.22, 1, .36, 1); }
 @media (min-width: 651px) {
-  .muse-storefront .muse-product-layout.has-subtabs {
-    align-items: start;
-    margin-block: 0 auto;
-  }
-  .has-subtabs .muse-product-stage {
-    position: sticky;
-    top: 24px;
-    padding-top: 12px;
-  }
+  /* Share the same centered footprint across both tabs without limiting longer lists. */
+  .has-subtabs .muse-showcase .muse-offer-meta { align-self: start; }
+  .has-subtabs .muse-token-plans { margin-block: 0; }
+  .has-subtabs .muse-showcase .muse-offer { min-height: clamp(222px, 360px - 10vw, 250px); }
+}
+@media (min-width: 651px) and (max-width: 1100px) {
+  .has-subtabs .muse-showcase { min-height: 420px; }
+  .has-subtabs .muse-showcase .muse-offer { min-height: 192px; }
+  .has-subtabs .muse-showcase > .muse-offer:only-child { min-height: 400px; grid-template-rows: auto 1fr auto auto; }
 }
 
 /* Restrict selection guards to browsing controls, outside the order dialogs. */
