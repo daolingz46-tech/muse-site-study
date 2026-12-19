@@ -122,42 +122,22 @@ async function tabOrder(env: Env) {
   return {tabs: (orderedTabs(row && JSON.parse(row.tabs)) ?? storeTabs).map(t=>t.id)};
 }
 
-async function emailHistory(env:Env, request:Request, input:Record<string,unknown>, ctx:ExecutionContextLike) {
-  const email=str(input.email,254).toLowerCase();
-  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) throw new HttpError(400,"请填写有效的下单邮箱");
-  const now=Date.now(), key=await hash(email);
-  const digest=(id:string,code:string)=>hash(`history:${id}:${key}:${code}`);
-  if (input.action==="send") {
-    await limit(env,request,"history-send",8,3600);
-    if (!hasEmailConfig(env)) throw new HttpError(503,"邮件服务暂不可用，请使用订单编号查询");
-    const id=crypto.randomUUID();
-    const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
-    const issued=await env.DB.prepare(`INSERT INTO order_email_challenges(emailHash,codeHash,issuedAt) VALUES(?,?,?)
-      ON CONFLICT(emailHash) DO UPDATE SET codeHash=excluded.codeHash,issuedAt=excluded.issuedAt,attempts=0
-      WHERE issuedAt<=?`).bind(key,await digest(id,code),now,now-60000).run();
-    if (!issued.meta.changes) throw new HttpError(429,"请等待 60 秒后再获取验证码");
-    // Keep responses identical whether the mailbox has purchases or not.
-    ctx.waitUntil((async()=>{
-      const exists=await env.DB.prepare(`SELECT 1 FROM orders WHERE ${buyerEmailSql}=? LIMIT 1`).bind(email).first();
-      if (!exists) return;
-      const text=`卡密大王订单查询验证码为 ${code}，10 分钟内有效。请勿转发。如非本人操作，请忽略。`;
-      await sendEmail(env,"history:"+id,"卡密大王订单查询验证码","<p>"+text+"</p>",text,email,[],"buyer_delivery");
-    })().catch(()=>console.error("history_mail_failed")));
-    return json({id},200,{"Cache-Control":"no-store"});
-  }
-  await limit(env,request,"history-verify",30,3600);
-  const code=str(input.code,6),id=str(input.id,36);
-  if (input.action!=="verify" || !/^\d{6}$/.test(code) || !/^[a-f0-9-]{36}$/.test(id)) throw new HttpError(400,"请填写 6 位验证码");
-  const expected=await digest(id,code);
-  const verified=await env.DB.prepare(`UPDATE order_email_challenges
-    SET attempts=CASE WHEN codeHash=? THEN 5 ELSE attempts+1 END
-    WHERE emailHash=? AND attempts<5 AND issuedAt>? RETURNING codeHash`)
-    .bind(expected,key,now-600000).first<{codeHash:string}>();
-  if (!verified || !same(verified.codeHash,expected)) throw new HttpError(400,"验证码错误或已失效，请检查最新邮件或重新获取");
-  const orders=await env.DB.prepare(`SELECT id,code,title,amountCents,createdAt,
-    CASE WHEN status='pending' AND expiresAt<=? THEN 'expired' ELSE status END AS status
-    FROM orders WHERE ${buyerEmailSql}=? ORDER BY createdAt DESC LIMIT 100`).bind(now,email).all();
-  return json({orders:orders.results},200,{"Cache-Control":"private,no-store"});
+async function emailHistory(env:Env, request:Request, input:Record<string,unknown>) {
+  await limit(env,request,"history-lookup",30,3600);
+  if (input.action!==undefined) throw new HttpError(400,"请刷新页面，直接输入邮箱查询订单");
+  const email=typeof input.email==="string" ? input.email.trim().toLowerCase() : "";
+  if (email.length>254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) throw new HttpError(400,"请填写有效的下单邮箱");
+  // A full order ID grants access to delivery data. Only expose the short-code summary here.
+  const rows=await env.DB.prepare(`SELECT code,title,amountCents,quantity,createdAt,
+    CASE WHEN status='pending' AND expiresAt<=? THEN 'expired' ELSE status END AS status,
+    (SELECT json_object('wechat',s.wechat,'qq',s.qq,'qrKey',s.qrKey)
+      FROM agent_order_attribution t JOIN active_agent_links a ON a.id=t.memberId OR a.id=t.agentId
+      JOIN agent_support s ON s.agentId=a.id WHERE t.orderId=orders.id
+      ORDER BY a.id=t.memberId DESC LIMIT 1) AS support
+    FROM orders WHERE ${buyerEmailSql}=? ORDER BY createdAt DESC LIMIT 100`)
+    .bind(Date.now(),email).all<{code:string;title:string;amountCents:number;quantity:number;createdAt:number;status:string;support:string|null}>();
+  const orders=rows.results.map(({support,...summary})=>({...summary,support:support?JSON.parse(support):undefined}));
+  return json({orders},200,{"Cache-Control":"private,no-store"});
 }
 
 async function expire(env: Env) {
@@ -2149,7 +2129,7 @@ const worker = {
         if (response.status === 201) syncTelegram();
         return withCors(response);
       }
-      if (path === "/api/orders/email") return withCors(await emailHistory(env,request,input,ctx));
+      if (path === "/api/orders/email") return withCors(await emailHistory(env,request,input));
       if (path === "/api/orders/find") {
         const identifier = str(input.identifier, 64);
         if (!/^\d{4}$/.test(identifier) && !/^M[a-f0-9]{32}$/i.test(identifier)) throw new HttpError(400, "请输入 4 位订单码或完整订单编号");

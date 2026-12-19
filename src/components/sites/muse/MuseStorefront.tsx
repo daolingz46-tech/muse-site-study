@@ -137,67 +137,47 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
   return <ProductView routeProduct={current} />;
 }
 
-type HistoryItem = {id:string;code:string;title:string;amountCents:number;createdAt:number;status:StoreOrder["status"]};
-function EmailOrders({open}:{open:(order:StoreOrder)=>void}) {
+type HistoryItem = Pick<StoreOrder,"code"|"title"|"amountCents"|"createdAt"|"status"|"quantity"|"support">;
+
+function EmailOrders() {
   const [email,setEmail]=useState("");
-  const [id,setId]=useState("");
-  const [code,setCode]=useState("");
-  const [seconds,setSeconds]=useState(0);
   const [items,setItems]=useState<HistoryItem[]|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
-  useEffect(()=>{
-    if (!seconds) return;
-    const timer=setTimeout(()=>setSeconds(seconds-1),1000);
-    return ()=>clearTimeout(timer);
-  },[seconds]);
 
-  async function submit(action:"send"|"verify") {
+  async function submit() {
     if (busy) return;
-    setError(""); setBusy(true);
+    setError("");setBusy(true);setItems(null);
     try {
       const response=await fetch(storeApiUrl("/api/orders/email"),{
-        method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action,email,id,code}),signal:AbortSignal.timeout(15000)
+        method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",
+        body:JSON.stringify({email:email.trim()}),signal:AbortSignal.timeout(15000)
       });
       const result=await response.json();
-      if(!response.ok) throw new Error(result.message || "订单查询失败");
-      if(action==="send"){setId(result.id);setCode("");setSeconds(60);}
-      else setItems(result.orders);
+      if (!response.ok) throw new Error(result.message || "订单查询失败");
+      setItems(result.orders);
     } catch(e) {setError(e instanceof Error?e.message:"暂时无法查询，请稍后重试");}
     finally {setBusy(false);}
   }
-  async function show(item:HistoryItem) {
-    setBusy(true);setError("");
-    try {
-      const found=await findStoreOrder(item.id);
-      if(found.kind==="full") open(found.order);
-    } catch {setError("订单暂时无法打开，请稍后重试");}
-    finally {setBusy(false);}
-  }
   return <>
-    {items ? <div className="muse-saved-orders">
-      <h3>该邮箱最近的订单（最多 100 笔）</h3>
-      {items.map(item=><button type="button" key={item.id} disabled={busy} onClick={()=>void show(item)}>
-        <span>{item.title}　¥{formatMoney(item.amountCents)}<br/>
-          <small>{new Date(item.createdAt).toLocaleDateString("zh-CN")}　{item.code}　{
-            {pending:"待付款",reported:"待核款",processing:"处理中",complete:"已完成",expired:"已超时",cancelled:"已取消"}[item.status]
-          }</small></span><ArrowRight size={16}/>
-      </button>)}
-      {!items.length && <p>该邮箱暂无订单</p>}
-    </div> : <form className="muse-order-lookup email-history" onSubmit={e=>{e.preventDefault();void submit(id?"verify":"send");}}>
+    <form className="muse-order-lookup email-history" onSubmit={e=>{e.preventDefault();void submit();}}>
       <label htmlFor="history-email">下单时填写的收件邮箱</label>
-      <input id="history-email" type="email" autoComplete="email" placeholder="请输入下单邮箱" required maxLength={254} readOnly={!!id || busy}
-        value={email} onChange={e=>setEmail(e.target.value)}/>
-      {id && <>
-        <p role="status">若该邮箱有订单，请查收 6 位验证码，10 分钟内有效。没收到请检查垃圾邮件或确认邮箱。</p>
-        <input aria-label="邮箱验证码" placeholder="输入 6 位验证码" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={e=>setCode(e.target.value)}/>
-        <button type="button" className="history-action" disabled={busy || seconds>0} onClick={()=>void submit("send")}>{seconds?seconds+" 秒后可重发":"重新发送"}</button>
-      </>}
-      <button type="submit" className="muse-primary" disabled={busy}>{busy?"处理中…":id?"验证并查看订单":"获取邮箱验证码"}<ArrowRight size={16}/></button>
-    </form>}
+      <input id="history-email" type="email" autoComplete="email" placeholder="请输入下单邮箱" required maxLength={254} readOnly={busy}
+        value={email} onChange={e=>{setEmail(e.target.value);setItems(null);setError("");}}/>
+      <button type="submit" className="muse-primary" disabled={busy}>{busy?"查询中…":"按邮箱查询订单"}<ArrowRight size={16}/></button>
+    </form>
     {error && <p className="muse-error" role="alert">{error}</p>}
-    {id && <button className="history-action" type="button" disabled={busy} onClick={()=>{setItems(null);setId("");setCode("");setError("");}}>换个邮箱</button>}
+    {items && <div className="muse-saved-orders email-results">
+      <h3 role="status">{items.length ? "最近 "+items.length+" 笔订单" : "该邮箱暂无订单，请检查下单邮箱。"}</h3>
+      {items.length>0 && <small>交付内容请查收发货邮件，或用原订单链接、完整订单编号查看。</small>}
+      {items.map(item=><article key={item.code+"-"+item.createdAt}>
+        <div><strong>{item.title} × {item.quantity ?? 1}</strong>
+          <b>{{pending:"待付款",reported:"待核款",processing:"处理中",complete:"已完成",expired:"已超时",cancelled:"已取消"}[item.status]}</b></div>
+        <div><span>订单码 {item.code}</span><strong>¥{formatMoney(item.amountCents)}</strong></div>
+        <small>{new Date(item.createdAt).toLocaleString("zh-CN")}</small>
+        <details><summary>联系售后</summary>{item.support ? <SupportContact contact={item.support}/> : <p>QQ　{supportQQ}</p>}</details>
+      </article>)}
+    </div>}
   </>;
 }
 
@@ -954,7 +934,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             }}>复制 QQ 号</button></>}
           </> : <>
             <h2 id="muse-dialog-title">邮箱查订单</h2>
-            <EmailOrders open={openOrder}/>
+            <EmailOrders/>
             <details className="history-alt"><summary>用订单码或订单编号查询</summary>
             <form className="muse-order-lookup" onSubmit={queryOrder}>
               <label htmlFor="muse-order-number">4 位订单码 / 订单编号</label>
