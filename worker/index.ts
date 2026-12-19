@@ -1182,6 +1182,18 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
   finally { if (affectsDelivery) syncTelegram(); }
 }
 
+async function customerThreads(env:Env,email:string) {
+  if (!env.GMAIL_SCRIPT_URL || !env.GMAIL_SCRIPT_TOKEN) return {messages:[],mailError:"邮箱读取尚未配置"};
+  let result: {ok?:boolean;message?:string;messages?:Array<{subject:string;[key:string]:unknown}>};
+  try { const response=await fetch(env.GMAIL_SCRIPT_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:env.GMAIL_SCRIPT_TOKEN,purpose:"customer_threads",email}),redirect:"follow",signal:AbortSignal.timeout(15000)}); result=await response.json(); }
+  catch { return {messages:[],mailError:"邮箱读取失败，请检查邮件桥接部署和授权"}; }
+  if (!result.ok || !Array.isArray(result.messages)) {
+    const reasons: Record<string,string> = { unauthorized:"邮件桥接令牌不匹配，请检查脚本属性与线上配置", invalid_id:"线上邮件桥接仍是旧版本，请在原部署选择新版本并部署", invalid_purpose:"线上邮件桥接仍是旧版本，请在原部署选择新版本并部署", invalid_email:"邮箱地址未通过邮件桥接校验", send_failed:"邮件桥接执行失败；请检查 Apps Script 的执行记录及 Gmail 授权" };
+    return {messages:[],mailError:reasons[result.message || ""] || "邮件桥接返回异常，请检查部署和授权"};
+  }
+  return {messages:result.messages,mailError:undefined};
+}
+
 async function authenticatedAdmin(env: Env, request: Request, path: string) {
   if (path === "/api/admin/traffic" && request.method === "GET") {
     const days=Number(new URL(request.url).searchParams.get("days") || "7");
@@ -1340,14 +1352,8 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const email = order?.product === "muse-token" ? order.contactEmail : order?.target;
     if (!order || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400,"订单没有有效联系邮箱");
     const related = await env.DB.prepare("SELECT id,code,title,status,createdAt,paidAt,completedAt FROM orders WHERE lower(CASE WHEN product='muse-token' THEN contactEmail ELSE target END)=lower(?) ORDER BY createdAt DESC LIMIT 100").bind(email).all<{id:string;code:string;title:string;status:string;createdAt:number}>();
-    if (!env.GMAIL_SCRIPT_URL || !env.GMAIL_SCRIPT_TOKEN) return json({email,orders:related.results,messages:[],mailError:"邮箱读取尚未配置"});
-    let result: {ok?:boolean;message?:string;messages?:Array<{subject:string;[key:string]:unknown}>};
-    try { const response=await fetch(env.GMAIL_SCRIPT_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:env.GMAIL_SCRIPT_TOKEN,purpose:"customer_threads",email}),redirect:"follow",signal:AbortSignal.timeout(15000)}); result=await response.json(); }
-    catch { return json({email,orders:related.results,messages:[],mailError:"邮箱读取失败，请检查邮件桥接部署和授权"}); }
-    if (!result.ok || !Array.isArray(result.messages)) {
-      const reasons: Record<string,string> = { unauthorized:"邮件桥接令牌不匹配，请检查脚本属性与线上配置", invalid_id:"线上邮件桥接仍是旧版本，请在原部署选择新版本并部署", invalid_purpose:"线上邮件桥接仍是旧版本，请在原部署选择新版本并部署", invalid_email:"邮箱地址未通过邮件桥接校验", send_failed:"邮件桥接执行失败；请检查 Apps Script 的执行记录及 Gmail 授权" };
-      return json({email,orders:related.results,messages:[],mailError:reasons[result.message || ""] || "邮件桥接返回异常，请检查部署和授权"});
-    }
+    const result=await customerThreads(env,email);
+    if(result.mailError) return json({email,orders:related.results,...result});
     const messages=result.messages.map(message=>{const matches=related.results.filter(o=>new RegExp(`(?:订单\\s*)${o.code}(?!\\d)`).test(message.subject || ""));return {...message,matchedOrder:matches.length===1?matches[0].code:null};});
     return json({email,orders:related.results,messages});
   }
@@ -1370,9 +1376,15 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (!hasEmailConfig(env) || !await hasBuyerDelivery(env)) throw new HttpError(503, "买家邮件服务尚未启用");
     const text = `订单 ${order.code} · ${order.title}\n\n${message}\n\nMuse 商店`;
     const html = `<div style="font-family:Arial;line-height:1.8"><h2>Muse 商店订单消息</h2><p>订单 ${escapeHtml(order.code)} · ${escapeHtml(order.title)}</p><p style="white-space:pre-wrap">${escapeHtml(message)}</p></div>`;
-    try { await sendEmail(env, `contact:${crypto.randomUUID()}`, `Muse 商店订单消息 · ${order.code}`, html, text, recipient, [], "buyer_delivery"); }
+    const mailId=crypto.randomUUID(), createdAt=Date.now();
+    await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'contact_pending',?)")
+      .bind(mailId,id,text,createdAt).run();
+    try { await sendEmail(env, `contact:${mailId}`, `Muse 商店订单消息 · ${order.code}`, html, text, recipient, [], "buyer_delivery"); }
     catch { throw new HttpError(502, "邮件发送结果不明，请先检查发件箱后再重试"); }
-    await env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,'contact_buyer',?)").bind(id, Date.now()).run();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE delivery_history SET state='contact_sent' WHERE id=?").bind(mailId),
+      env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,'contact_buyer',?)").bind(id,createdAt),
+    ]);
     return json({ ok: true });
   }
   if (path === "/api/admin/order-cost" && request.method === "POST") {
@@ -1544,7 +1556,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       (status === "delivery" ? " AND id IN (SELECT id FROM telegram_order_status WHERE status='processing' AND stage NOT IN ('purchase_unknown','mail_unknown','stock_issue'))" : "");
     const values = [search, search, search, `%${search.replace(/[\\%_]/g, "\\$&")}%`, specialStage ? "" : status, status];
     if (telegramRef !== null) values.push(/^[0-9a-f]{32}$/.test(telegramRef) ? telegramRef : "");
-    const rows = await env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(contactedAt) FROM telegram_order_messages WHERE orderId=orders.id) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50).all();
+    const rows = await env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50).all();
     const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values).first();
     const summary = await env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000).first();
     return json({ orders: rows.results, count, summary, page });
@@ -1701,9 +1713,29 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   }
   if (path === "/api/admin/delivery-history" && request.method === "GET") {
     const id = str(new URL(request.url).searchParams.get("orderId"), 64);
-    const rows = await env.DB.prepare("SELECT text,state,createdAt FROM delivery_history WHERE orderId=? ORDER BY createdAt DESC LIMIT 20").bind(id).all();
-    const old = rows.results.length ? null : await env.DB.prepare("SELECT card,instruction,state,tradeNo FROM supplier_fulfillment WHERE orderId=? AND card IS NOT NULL").bind(id).first();
-    return json({ history: rows.results, legacy: old });
+    const rows = await env.DB.prepare("SELECT text,state,createdAt FROM delivery_history WHERE orderId=? ORDER BY createdAt DESC LIMIT 100")
+      .bind(id).all<{text:string;state:string;createdAt:number}>();
+    const old = rows.results.some(r=>r.state==="sent") ? null : await env.DB.prepare("SELECT card,instruction,state,tradeNo FROM supplier_fulfillment WHERE orderId=? AND card IS NOT NULL").bind(id).first();
+    const missing=await env.DB.prepare(`SELECT a.createdAt FROM audit a WHERE a.orderId=? AND a.action='contact_buyer'
+      AND NOT EXISTS(SELECT 1 FROM delivery_history h WHERE h.orderId=a.orderId AND h.createdAt=a.createdAt AND h.state='contact_sent')
+      ORDER BY a.createdAt DESC LIMIT 100`).bind(id).all<{createdAt:number}>();
+    let mailError;
+    if (missing.results.length) {
+      const order=await env.DB.prepare("SELECT code,CASE WHEN product='muse-token' THEN contactEmail ELSE target END AS email FROM orders WHERE id=?")
+        .bind(id).first<{code:string;email:string}>();
+      const mailbox=order?.email ? await customerThreads(env,order.email) : null;
+      const recovered=(mailbox?.messages ?? []).flatMap(m=>{
+        if (m.direction!=="sent" || m.subject!==`Muse 商店订单消息 · ${order?.code}` ||
+          typeof m.text!=="string" || !m.text.trim() || typeof m.date!=="number") return [];
+        const createdAt=m.date;
+        if (!missing.results.some(a=>Math.abs(a.createdAt-createdAt)<300000)) return [];
+        return [{createdAt,text:m.text,state:"contact_archive"}];
+      });
+      rows.results.push(...recovered);
+      rows.results.sort((a,b)=>b.createdAt-a.createdAt);
+      if (recovered.length<missing.results.length) mailError=mailbox?.mailError || "部分旧沟通邮件未匹配到正文，请在客户邮件与订单或发件箱中按订单码核查。";
+    }
+    return json({ history: rows.results, legacy: old, mailError },200,{"Cache-Control":"no-store"});
   }
   if ((path === "/api/admin/token-quote" || path === "/api/admin/token-purchase") && request.method === "POST") {
     const id = str((await body(request)).id, 64);
@@ -1919,7 +1951,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const now = Date.now();
     // Share the same order-level lock as manual mail and supplier purchasing.
     const result = await env.DB.batch([
-      env.DB.prepare("INSERT OR IGNORE INTO delivery_emails(orderId,status,createdAt) SELECT id,'external',? FROM orders WHERE id=? AND product='gpt' AND status='processing' AND paidAt IS NOT NULL AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id) AND NOT EXISTS (SELECT 1 FROM delivery_history WHERE orderId=orders.id AND state IN ('sending','unknown'))").bind(now, id),
+      env.DB.prepare("INSERT OR IGNORE INTO delivery_emails(orderId,status,createdAt) SELECT id,'external',? FROM orders WHERE id=? AND (product IN ('gpt','muse') OR (product='muse-token' AND title='Muse Token · 300亿 Token' AND contactEmail IS NOT NULL)) AND status='processing' AND paidAt IS NOT NULL AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id) AND NOT EXISTS (SELECT 1 FROM delivery_history WHERE orderId=orders.id AND state IN ('sending','unknown'))").bind(now, id),
       env.DB.prepare("UPDATE orders SET status='complete',completedAt=?,delivery=?,stockIssue=0,updatedAt=? WHERE id=? AND status='processing' AND changes()=1").bind(now, JSON.stringify({ method: "manual", confirmedAt: now }), now, id),
       env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,'external_delivery_confirmed',? WHERE changes()=1").bind(id, now),
       env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) SELECT ?,?,?,'confirmed',? WHERE changes()=1").bind(crypto.randomUUID(), id, `店主确认已通过邮件交付。核查备注：${note}`, now),
