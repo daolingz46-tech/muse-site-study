@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import "./goods-panel.css";
-import { LayoutGrid, Boxes, Coins, Bot, Sparkles, Package, Store, Warehouse, PackagePlus, ShoppingCart, KeyRound, SlidersHorizontal, ChevronRight, ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
+import { ProductStockDialog } from "./ProductStockDialog";
+import { BookOpen, LayoutGrid, Boxes, Coins, Bot, Sparkles, Package, Store, Warehouse, PackagePlus, ShoppingCart, KeyRound, SlidersHorizontal, ChevronRight, ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { formatMoney, storeName } from "./catalog";
@@ -205,6 +206,7 @@ export function Workbench() {
   const [stockBusy,setStockBusy] = useState(false);
   const [stockCheckedAt,setStockCheckedAt] = useState<number|null>(null);
   const stockRunning=useRef(false);
+  const refreshPending=useRef(false);
   const pendingQuotes = useRef(new Map<string, Promise<CatalogQuotes>>());
   const loadCatalogQuotes = useCallback((key: string) => {
     const pending = pendingQuotes.current.get(key);
@@ -215,8 +217,8 @@ export function Workbench() {
     pendingQuotes.current.set(key, request);
     return request;
   }, []);
-  const refreshStock = useCallback(async () => {
-    if (stockRunning.current) return;
+  const refreshStock = useCallback(async function reload() {
+    if (stockRunning.current) { refreshPending.current=true; return; }
     stockRunning.current=true; setStockBusy(true);
     try {
       const data: {products:CatalogProduct[]; otherBatches:StockBatch[]} = await api("catalog");
@@ -228,7 +230,7 @@ export function Workbench() {
       }));
       setStockResults(Object.fromEntries(entries)); setStockCheckedAt(Date.now());
     } catch { setCatalog([]); setOtherBatches([]); setStockResults({}); setStockCheckedAt(null); }
-    finally { stockRunning.current=false; setStockBusy(false); }
+    finally { stockRunning.current=false; setStockBusy(false); if (refreshPending.current) { refreshPending.current=false; void reload(); } }
   }, [loadCatalogQuotes]);
   useEffect(() => {
     if (auth !== "ready" || section !== "goods") return;
@@ -445,19 +447,19 @@ export function Workbench() {
     catch (e) { setAlert(e instanceof Error ? e.message : "测试邮件发送失败"); }
     finally { setEmailTestBusy(false); }
   }
-  async function supplierDeliver(order: AdminOrder, directPurchase = false) {
+  async function supplierDeliver(order: AdminOrder, directPurchase = false, stockOnly = false) {
     if (supplierBusy) return;
     setSupplierFeedback(null);
     setSupplierBusy(order.id);
     try {
       let quote: {goodsNo:string;supplierName:string;total:number;unitPrice?:number;quantity?:number;inventory?:boolean; usd?:string; micros?:string; variantId?:string}|undefined;
-      if (!order.supplierState) quote=await api("supplier-preview",{id:order.id, directPurchase});
-      const description=quote?.inventory ? `本次优先使用已导入库存\n货源商：${quote.supplierName}\n货源商品编号：${quote.goodsNo || "待核实"}\n如果库存发生变化，系统将停止并要求重新确认。\n确认向 ${order.target} 发货 ${order.quantity ?? 1} 份？` : quote ? `货源商：${quote.supplierName}\n货源商品编号：${quote.goodsNo}\n采购总价：${quote.usd ? `$${quote.usd}（参考约 ¥${quote.total.toFixed(2)}）` : `¥${quote.total.toFixed(2)}（含手续费）`}${quote.quantity === 3 && (order.quantity || 1) === 1 ? "\n将采购 3 件：本单发 1 件，其余 2 件入库。" : ""}\n本单发货：${order.quantity ?? 1} 份\n确认已核实收款并向 ${order.product === "muse-token" ? order.contactEmail : order.target} 发货？` : `该订单已有采购记录，将继续查询或发送已采购卡密。确认向 ${order.target} 发货？`;
+      if (!order.supplierState) quote=await api("supplier-preview",{id:order.id, directPurchase,stockOnly});
+      const description=quote?.inventory ? `本次优先使用已导入库存\n货源商：${quote.supplierName}\n货源商品编号：${quote.goodsNo || "待核实"}\n如果库存发生变化，系统将停止并要求重新确认。\n确认向 ${order.product==="muse-token"?order.contactEmail:order.target} 发货 ${order.quantity ?? 1} 份？` : quote ? `货源商：${quote.supplierName}\n货源商品编号：${quote.goodsNo}\n采购总价：${quote.usd ? `$${quote.usd}（参考约 ¥${quote.total.toFixed(2)}）` : `¥${quote.total.toFixed(2)}（含手续费）`}${quote.quantity === 3 && (order.quantity || 1) === 1 ? "\n将采购 3 件：本单发 1 件，其余 2 件入库。" : ""}\n本单发货：${order.quantity ?? 1} 份\n确认已核实收款并向 ${order.product === "muse-token" ? order.contactEmail : order.target} 发货？` : `该订单已有采购记录，将继续查询或发送已采购卡密。确认向 ${order.target} 发货？`;
       const reminder = order.supplierPlan === "geminiPro3m" && quote?.usd
         ? "\n兑换入口可能维护或排队，请先确认买家能接受等待。"
         : "";
       if (!window.confirm(description + reminder)) return;
-      await api("supplier-deliver", { id: order.id, directPurchase, ...(quote?.inventory ? {expectedInventory:true,expectedGoodsNo:quote.goodsNo} : quote ? {expectedGoodsNo:quote.goodsNo,expectedCents:Math.round(quote.total*100),expectedMicros:quote.micros,expectedVariantId:quote.variantId} : {}) }); setSupplierFeedback({ orderId: order.id, kind: "success", message: "卡密邮件已提交发送。" }); await load();
+      await api("supplier-deliver", { id: order.id, directPurchase,stockOnly, ...(quote?.inventory ? {expectedInventory:true,expectedGoodsNo:quote.goodsNo} : quote ? {expectedGoodsNo:quote.goodsNo,expectedCents:Math.round(quote.total*100),expectedMicros:quote.micros,expectedVariantId:quote.variantId} : {}) }); setSupplierFeedback({ orderId: order.id, kind: "success", message: "卡密邮件已提交发送。" }); await load();
     }
     catch (cause) { setSupplierFeedback({ orderId: order.id, kind: "error", message: cause instanceof ApiError ? cause.message : "连接中断，发货结果不明。请先刷新订单并核查采购记录，不要重复采购。" }); await load(); }
     finally { setSupplierBusy(""); }
@@ -700,6 +702,8 @@ export function Workbench() {
                     {fromLeadxus && <small>采购渠道：Leadxus</small>}
                     <div className="wb-order-actions">
                       {!["processing", "complete", "cancelled"].includes(order.status) && <button className="wb-action wb-verify" onClick={() => open(order)}><ShieldCheck size={14}/>核实收款</button>}
+                      {(customItem || (order.product==="muse-token" && !supplierToken && order.contactEmail)) && (canStartDelivery || canResumeDelivery) &&
+                        <button type="button" className="wb-action wb-send" disabled={!!supplierBusy} onClick={()=>void supplierDeliver(order,false,true)}>使用库存发货</button>}
                       {supplierItem && (canStartDelivery || canResumeDelivery) && <button
                         type="button" className="wb-action wb-send" disabled={!!supplierBusy}
                         onClick={() => void supplierDeliver(order)}>
@@ -906,15 +910,16 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
   const [tab, setTab] = useState("sale");
   const [filter, setFilter] = useState("");
   const [query, setQuery] = useState("");
+  const [entry,setEntry] = useState<{item:CatalogProduct;editing:boolean} | null>(null);
   const [selection, select] = useState<{title:string; batches:StockBatch[]; index:number} | null>(null);
   const category = (p: CatalogProduct) => p.key.startsWith("custom:") ? "自建商品"
     : ["Gmail","Mail.com"].includes(p.category) ? "邮箱" : p.category === "GPT 接码" ? "GPT" : p.category;
   const groups = ["Muse","Muse Token","GPT","Gemini","邮箱","自建商品"];
   const icons = [Boxes, Coins, Bot, Sparkles, Mail, Package];
-  const stock = products.filter(p => p.inventory?.available);
+  const stock = products.filter(p => p.batches.length);
   const term = query.trim().toLowerCase();
   const extras = other.filter(b => !term || [b.tradeNo,b.product].some(v=>v.toLowerCase().includes(term)));
-  const visible = products.filter(p => (!filter || (filter === "stock" ? p.inventory?.available : category(p) === filter))
+  const visible = products.filter(p => (!filter || (filter === "stock" ? p.batches.length : category(p) === filter))
     && [p.title,p.supplier,p.category,...p.batches.map(b=>b.tradeNo)].some(text=>text?.toLowerCase().includes(term)));
   function open(title: string, batches: StockBatch[]) {
     select({ title, batches, index: Math.max(0,batches.findIndex(b=>b.tradeNo.toLowerCase().includes(term))) });
@@ -953,16 +958,23 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
             const state=quote ? stockState(quote) : "unknown";
             const online=p.fulfillment==="leadxus";
             const logo=p.key.startsWith("custom:") ? undefined : catalogIcons[p.category];
-            const method=p.key==="muse310"?"库存账号 + 采购 CDK":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
+            const method=p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"库存账号 + 采购 CDK":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
             return <article key={p.key} className="goods-line">
               <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
                 <div><strong>{p.title}</strong><small>{method}{p.key.startsWith("custom:") && " · "+p.category}</small></div>
               </div>
               <div className="goods-money">{p.priceCents!=null ? "¥"+formatMoney(p.priceCents):"—"}</div>
               <div className="goods-sales">{p.sales}</div>
-              <div className="goods-stock">{local?.available ?
-                <button type="button" onClick={()=>open(p.title,p.batches)}><KeyRound size={15}/><b>{local.available} 份</b>查看卡密<ChevronRight size={15}/></button>
-                :<small>{p.fulfillment==="inventory"?"暂时缺货":p.fulfillment==="recharge"?"无需库存":"未入库"}</small>}</div>
+              <div className="goods-stock">
+                <button type="button" disabled={!p.batches.length} onClick={()=>open(p.title,p.batches)}>
+                  <KeyRound size={15}/><b>{local?.available ?? 0} 份</b>查看卡密<ChevronRight size={15}/>
+                </button>
+                <div className="goods-entry-actions">
+                  <button type="button" onClick={()=>setEntry({item:p,editing:false})}><PackagePlus size={14}/>卡密入库</button>
+                  <button type="button" onClick={()=>setEntry({item:p,editing:true})}><BookOpen size={14}/>教程</button>
+                </div>
+                {p.batches.some(b=>b.expired) && <small className="goods-expired">教程过期 · {p.batches.filter(b=>b.expired).reduce((sum,b)=>sum+b.available,0)} 份暂停</small>}
+              </div>
               <div className="goods-price">
                 {online && <button type="button" title="查看货源" onClick={()=>inspect(p.key)}>
                   <b>{quote?.usd?"$"+quote.usd:busy?"询价中":"查看货源"}</b>
@@ -984,13 +996,14 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
     </section>}
     <div hidden={tab!=="import"}><InventoryManager onChange={refresh}/><GeminiInventoryImport onChange={refresh}/></div>
     {tab==="manage" && <><ProductManager api={api}/><NavigationEditor/></>}
+    {entry && <ProductStockDialog item={entry.item} editing={entry.editing} api={api} refresh={refresh} close={()=>setEntry(null)}/>}
     {selection && <StockCards key={selection.index} batch={selection.batches[selection.index]} title={selection.title}
       batches={selection.batches} switchBatch={index=>select({...selection,index})} close={()=>select(null)}/>}
   </div>;
 }
 
 
-type StockBatch = { product:string; tradeNo:string; available:number };
+type StockBatch = { expired:boolean; expiresOn:string|null; product:string; tradeNo:string; available:number };
 type StockCard = { id: string; card: string };
 
 function StockCards({ batch, title, batches, switchBatch, close }: {
@@ -1028,8 +1041,8 @@ function StockCards({ batch, title, batches, switchBatch, close }: {
     </header>
     <div className="wb-stock-meta">采购单 {batches.length===1 ? batch.tradeNo || "未记录" :
       <select aria-label="切换采购批次" value={batches.indexOf(batch)} onChange={e=>switchBatch(Number(e.target.value))}>
-        {batches.map((b,i)=><option key={i} value={i}>{b.tradeNo} · {b.available} 份</option>)}
-      </select>} · {cards ? `可用 ${cards.length} 份` : "库存明细"}</div>
+        {batches.map((b,i)=><option key={i} value={i}>{b.expired && "已暂停 · "}{b.tradeNo} · {b.available} 份</option>)}
+      </select>} · {cards ? `${batch.expired?"教程已过期，暂停发货":"可用"} ${cards.length} 份` : "库存明细"}</div>
     {error ? <p role="alert">{error}</p> : !cards ? <p role="status">正在读取卡密…</p> : <>
       <label><Search size={16}/><input type="search" placeholder="搜索账号或卡密" aria-label="搜索账号或卡密"
         autoComplete="off" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}/>

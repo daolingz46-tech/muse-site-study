@@ -67,3 +67,30 @@
   .goods-sheet h3 { padding-inline:14px }
   .goods-stock button { padding:8px 6px; gap:4px }
 }
+
+.goods-stock>button:disabled { color:#63758d; background:#f4f6f9; cursor:default }
+.goods-entry-actions { display:flex; align-items:center; gap:10px; margin-top:5px }
+.goods-entry-actions button { padding:4px 2px; background:transparent; font-size:12px; gap:4px; color:#2457b8 }
+.goods-stock .goods-expired,.goods-entry [role=alert] { color:#ae400d }
+.goods-entry { scroll-padding:110px 0 95px; margin:auto; width:min(550px,94vw); max-height:90dvh; border:none; padding:0; border-radius:18px; color:#19345a; box-shadow:0 14px 60px #14295233; overflow:auto; overscroll-behavior:contain }
+.goods-entry::backdrop { background:#0d204666 }
+.goods-entry header,.goods-entry footer,.goods-entry h2,.goods-entry label span { display:flex; gap:10px; align-items:center }
+.goods-entry header,.goods-entry footer { position:sticky; background:white; padding:16px 22px; z-index:1 }
+.goods-entry header { top:0; justify-content:space-between; border-bottom:1px solid #e1e9f4 }
+.goods-entry h2 { margin:0; font-size:18px }
+.goods-entry header p,.goods-entry small { display:block; font-weight:400; color:#61738b; font-size:13px; margin:5px 0 0; line-height:1.55; overflow-wrap:anywhere }
+.goods-entry button { cursor:pointer; padding:8px 12px; border-radius:9px; font-size:14px }
+.goods-entry button:disabled { opacity:.55; cursor:default }
+.goods-entry footer { bottom:0; justify-content:flex-end; border-top:1px solid #e1e9f4 }
+.goods-entry fieldset,.goods-entry>p,.goods-entry .entry-result { padding:18px 22px; min-width:0; border:none }
+.goods-entry fieldset { display:grid; gap:15px; grid-template-columns:minmax(0,1fr) }
+.goods-entry label { font-size:14px; font-weight:600; min-width:0 }
+.goods-entry :is(input,textarea,select) { display:block; width:100%; font-size:14px; background:white; border:1px solid #cbd9ec; padding:10px; margin-top:6px; border-radius:9px; font-weight:400; line-height:1.5; min-width:0 }
+.goods-entry textarea { resize:vertical }
+.goods-entry [role=alert] { padding:0 22px 12px }
+.goods-entry .entry-result p { margin-bottom:15px }
+@media(max-width:480px) {
+  .goods-entry :is(input,textarea,select) { font-size:16px }
+  .goods-entry fieldset,.goods-entry header,.goods-entry footer { padding:14px }
+  .goods-entry footer { position:static }
+}

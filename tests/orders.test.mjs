@@ -1754,6 +1754,47 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call(url,{tabs},session)).status,200);
     assert.deepEqual((await call("/api/navigation")).data.tabs,tabs);
   });
+  await t.test("按商品入库、教程过期暂停、更新后仅按原库存交付一次", async () => {
+    const cookie=(await call("/api/admin/login",{password})).cookie;
+    const path="/api/admin/product-stock",key="gmailAccount";
+    const stock=(args)=>call(path,{key,...args},cookie);
+    const item={action:"import",content:"旧版教程",cards:"GUIDE-FIXTURE-1\nGUIDE-FIXTURE-1",expiresOn:"2099-01-01"};
+    assert.equal((await call(path,{key,...item})).status,401);
+    for (const invalid of [{content:""},{content:"<b>invalid</b>"},{expiresOn:"2000-01-01"},{key:"muse310"},{key:"geminiPro3m"},{key:"unknown"}]) {
+      assert.equal((await stock({...item,...invalid})).status,400);
+    }
+    assert.deepEqual((await stock(item)).data,{added:1,skipped:1});
+    assert.deepEqual((await stock(item)).data,{added:0,skipped:2});
+    const list=(await stock({action:"list"})).data;
+    assert.ok(!JSON.stringify(list).includes("GUIDE-FIXTURE"));
+    const batch=list.batches.find(b=>b.content===item.content);
+    assert.ok(batch);
+    const update={action:"update",product:batch.product,tradeNo:batch.tradeNo,updatedAt:batch.updatedAt,content:"更新后的使用教程 https://example.com/help"};
+    assert.equal((await stock({...update,key:"codexPhone"})).status,400);
+    const email="stock-guide@example.com";
+    const {id}=(await call("/api/orders",{product:"gpt",planId:key,email,method:"wechat",acceptedTerms:true,requestId:randomUUID()})).data;
+    const preview=()=>call("/api/admin/supplier-preview",{id},cookie);
+    const deliver=()=>call("/api/admin/supplier-deliver",{id,expectedGoodsNo:batch.product,expectedInventory:true},cookie);
+    assert.equal((await deliver()).status,409);
+    assert.equal((await call("/api/admin/update",{id,action:"confirm"},cookie)).status,200);
+    assert.equal((await preview()).data.goodsNo,batch.product);
+    await db.prepare("UPDATE inventory_guides SET expiresOn='2000-01-01' WHERE tradeNo=?").bind(batch.tradeNo).run();
+    assert.equal((await preview()).status,409);
+    assert.equal((await deliver()).status,409);
+    assert.equal(leadxusOrders.has(id),false);
+    const held=(await call("/api/admin/catalog",undefined,cookie)).data.products.find(p=>p.key===key);
+    assert.ok(held.batches.some(b=>b.tradeNo===batch.tradeNo && b.expired));
+    assert.equal((await stock(update)).status,200);
+    assert.equal((await stock(update)).status,409);
+    assert.equal((await deliver()).status,200);
+    assert.equal((await deliver()).status,409);
+    const mails=sentMessages.filter(m=>m.purpose==="buyer_delivery" && m.to===email);
+    assert.equal(mails.length,1);
+    assert.match(mails[0].text,/GUIDE-FIXTURE-1/);
+    assert.match(mails[0].text,/更新后的使用教程/);
+    assert.doesNotMatch(mails[0].text,/旧版教程/);
+    assert.equal(leadxusOrders.has(id),false);
+  });
   await t.test("Muse 绝版号核款后发库存，缺货、重复核款和邮件超时均不补购", async () => {
     const cookie = (await call("/api/admin/login", { password })).cookie;
     const before = supplierPurchases;
@@ -1788,7 +1829,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.doesNotMatch(mail.html,/never-show/);
     for (const n of [3,4]) {
       const card = "fixture" + n + "@example.com----https://example.com/otp/" + n;
-      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt) VALUES(?,'muse310',?,?,?,?)").bind(randomUUID(),card,card,"fixture",n).run();
+      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt) VALUES(?,'muse310',?,?,?,?)").bind(randomUUID(),card,card,"fixture-"+n,n).run();
     }
     const {id} = (await call("/api/orders",{...input,product:"muse",planId:"muse310",quantity:2,email:"pair@example.com",requestId:randomUUID()})).data;
     const retry = () => call("/api/admin/supplier-deliver",{id},cookie);
@@ -1801,6 +1842,14 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.match(JSON.stringify(held.data), /等待配置兑换网址/);
     assert.ok(!sentMessages.some(m=>m.to==="pair@example.com" && m.purpose==="buyer_delivery"));
     const postsBeforeRetry = motherPosts;
+    const edit = payload => call("/api/admin/product-stock",{key:"muse310",...payload},cookie);
+    const reserved = (await edit({action:"list"})).data.batches.find(b=>b.held===1 && b.tradeNo==="fixture-3");
+    assert.ok(reserved);
+    await db.prepare("INSERT INTO inventory_guides(product,tradeNo,content,expiresOn,updatedAt) VALUES(?,?,'暂停教程','2000-01-01',1)").bind(reserved.product,reserved.tradeNo).run();
+    const paused = await retry();
+    assert.equal(paused.status,409);
+    assert.match(JSON.stringify(paused.data),/教程已过期/);
+    assert.equal((await edit({action:"update",product:reserved.product,tradeNo:reserved.tradeNo,updatedAt:1,content:"本批使用新版教程"})).status,200);
     await mf.setOptions(options("http://example.com/insecure"));
     assert.equal((await retry()).status,409);
     await mf.setOptions(options("https://example.com/fixed"));
@@ -1808,7 +1857,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const deliveries = sentMessages.filter(m=>m.to==="pair@example.com" && m.purpose==="buyer_delivery");
     assert.equal(deliveries.length,1);
     assert.ok(deliveries[0].text.includes("https://example.com/fixed"));
-    assert.doesNotMatch(deliveries[0].html,/supplier has fulfilled/);
+    assert.match(deliveries[0].text,/本批使用新版教程/);
+    assert.doesNotMatch(deliveries[0].html,/supplier has fulfilled|暂停教程/);
     assert.equal((await retry()).status,409);
     assert.equal(motherPosts,postsBeforeRetry);
     const pairs = await (await mf.getD1Database("DB")).prepare("SELECT cdk,card FROM muse310_pairs JOIN inventory_cards ON inventoryId=id WHERE muse310_pairs.orderId=? ORDER BY position").bind(id).all();
