@@ -225,6 +225,21 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [prevProduct, setPrevProduct] = useState<Product>(product);
   const [topDirection, setTopDirection] = useState<"next" | "prev">("next");
   const [dialog, setDialog] = useState<Dialog>(null);
+  const press = useRef<{ x: number; y: number } | null>(null);
+  const browseEvents = {
+    onMouseDownCapture(event: React.MouseEvent) {
+      press.current = { x: event.clientX, y: event.clientY };
+    },
+    onClickCapture(event: React.MouseEvent) {
+      const start = press.current;
+      press.current = null;
+      if (start && event.detail && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    onDragStart(event: React.DragEvent) { event.preventDefault(); },
+  };
   const checkoutRef = useRef<HTMLDialogElement>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [step, setStep] = useState<Step>("details");
@@ -639,12 +654,12 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           <Image src={assetBase + "/sites/muse/store-logo.png"} width={34} height={34} alt="" draggable={false} />
           <span>{storeName}</span>
         </Link>
-        <div className="muse-switch" role="tablist" aria-label="商品">
+        <div className="muse-switch" {...browseEvents} role="tablist" aria-label="商品">
           <span className="muse-switch-indicator" style={{ transform: `translateX(${activeTopIndex * 100}%)` }} />
           {productTabs.map(({ id, label, logo }) => {
             const selectedTop = activeTopTab === id;
             return (
-              <a key={id} id={`tab-${id}`} href={assetBase + productPaths[id]} role="tab"
+              <a draggable={false} key={id} id={`tab-${id}`} href={assetBase + productPaths[id]} role="tab"
                 aria-selected={selectedTop} aria-label={label} aria-controls="muse-product-panel"
                 tabIndex={selectedTop ? 0 : -1}
                 onKeyDown={event => {
@@ -688,7 +703,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         </section>
 
         <section className="muse-checkout-card" aria-label="下单信息">
-          <div key={activeTopTab} className={`muse-panel-motion is-dir-${topDirection}`}>
+          <div key={activeTopTab} {...browseEvents} className={`muse-panel-motion is-dir-${topDirection}`}>
             {product === "gpt" && <div className="muse-subtabs" role="tablist" aria-label="GPT 栏目">
               <span className="muse-subtabs-indicator" style={{ transform: `translateX(${isPhone ? 100 : 0}%)` }} />
               {[["GPT", "账号与代充"], ["Codex", "接码"]].map(([title, label], index) => (
@@ -714,7 +729,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 const subSelected = product === sub.id;
                 return (
                   <a
-                    key={sub.id}
+                    key={sub.id} draggable={false}
                     id={`subtab-${sub.id}`}
                     href={assetBase + productPaths[sub.id]}
                     role="tab"

@@ -1396,3 +1396,19 @@ body:has(.muse-buy[open]) { overflow: hidden; }
     padding-top: 12px;
   }
 }
+
+/* Restrict selection guards to browsing controls, outside the order dialogs. */
+.muse-switch,
+.muse-subtabs,
+.muse-panel-motion .muse-checkout-heading,
+.muse-showcase .muse-offer,
+.muse-showcase .custom-category-title {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.muse-switch a,
+.muse-subtabs a,
+.muse-showcase .muse-offer img {
+  -webkit-user-drag: none;
+}
