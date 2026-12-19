@@ -1474,3 +1474,16 @@ body:has(.muse-buy[open]) { overflow: hidden; }
 .muse-showcase .muse-offer img {
   -webkit-user-drag: none;
 }
+
+/* Only secondary switches change the panel's vertical anchoring. */
+.muse-storefront:has(.has-anchored-tabs) { overflow-anchor: none; }
+@media (min-width: 651px) {
+  .muse-product-layout.has-anchored-tabs { margin-block: var(--layout-offset) auto; }
+  .has-anchored-tabs .muse-checkout-card { align-self: start; margin-top: var(--card-offset); }
+  .has-anchored-tabs .muse-product-stage { align-self: start; margin-top: var(--stage-offset); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .has-anchored-tabs .muse-subpanel-frame {
+    transition: height 370ms cubic-bezier(.25, .8, .25, 1);
+  }
+}
