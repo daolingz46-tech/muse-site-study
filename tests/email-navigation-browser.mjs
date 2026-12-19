@@ -14,11 +14,12 @@ try {
       const data={
         email:{orders:[{quantity:2,title:"测试商品",code:"1234",createdAt:Date.now(),amountCents:1200,status:"complete"}]},
         navigation:{tabs},visits:{summary:{total:0,today:0,last7Days:0},recent:[]},tutorial:{title:"教程",blocks:[],updatedAt:null},"email-status":{configured:true},orders:{orders:[],count:{total:0},summary:{total:0,awaiting:0,processing:0,completed:0,revenueCents:0,todayCents:0}},
-        inventory:{available:0,basicAvailable:0,gpt:[]},catalog:{products:[]},"custom-products":{items:[]},
+        inventory:{available:0,basicAvailable:0,gpt:[]},catalog:{products:[],otherBatches:[]},"custom-products":{items:[]},
       };
       return route.fulfill({json:data[endpoint]||{}});
     });
     await page.goto(base+"/admin/?view=goods");
+    await page.getByRole("button",{name:"商品设置"}).click({timeout:6000});
     await page.getByRole("button",{name:"GPT左移"}).click({timeout:6000});
     await page.getByText("保存顺序",{exact:true}).click();
     await expect(page.getByText(/刷新商城即可/)).toBeVisible();

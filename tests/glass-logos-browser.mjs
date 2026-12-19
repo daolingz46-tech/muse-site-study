@@ -16,8 +16,9 @@ try {
     for (const tab of ["muse", "gpt", "mail", "gmail", "gemini"]) {
       await page.locator("#tab-" + tab).click();
       const stage = page.locator(".muse-product-stage.is-" + tab);
-      const logos = stage.locator('.muse-logo-composition img[src*="/glass/"]');
+      const logos = stage.locator('.muse-logo-composition img');
       await expect(logos).toHaveCount(tab === "gemini" ? 2 : 1);
+      if (tab === "gmail") await expect(logos).toHaveAttribute("src", /gmail-glass\.svg$/);
       await expect(stage.locator(".muse-trust-line")).toBeVisible();
       await logos.evaluateAll(images => Promise.all(images.map(img => img.decode())));
       const floating = stage.locator(".muse-logo-inner, .gemini-floating-logo");

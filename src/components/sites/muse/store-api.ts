@@ -3,6 +3,11 @@ import type { StoreOrder } from "./OrderFlow";
 
 const storeApiBase = (process.env.NEXT_PUBLIC_STORE_API_BASE_URL || "").replace(/\/+$/, "");
 export function storeApiUrl(path: string) {
+  if (process.env.NEXT_PUBLIC_CATALOG_PREVIEW === "1") {
+    const fixture = path.replace(/^\/api\//, "").replaceAll("/", "-");
+    return ["announcement", "availability", "catalog-custom", "catalog-gemini", "catalog-sales"].includes(fixture)
+      ? "/fixtures/" + fixture + ".json" : "/fixtures/unavailable.json";
+  }
   return storeApiBase ? `${storeApiBase}${path.startsWith("/") ? path : `/${path}`}` : path;
 }
 

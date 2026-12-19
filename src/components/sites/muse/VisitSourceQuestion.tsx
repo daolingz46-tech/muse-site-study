@@ -28,7 +28,7 @@ function subscribeToVisibility(check: () => void) {
 }
 
 function shouldShowQuestion() {
-  return location.hostname === "musetoken.store" && !hasAnswered();
+  return (location.hostname === "musetoken.store" || process.env.NEXT_PUBLIC_CATALOG_PREVIEW === "1") && !hasAnswered();
 }
 
 function rememberAnswer() {
@@ -45,6 +45,7 @@ export function VisitSourceQuestion() {
 
   async function answer(source: ReportedSource) {
     if (hasAnswered() || saving) return;
+    if (process.env.NEXT_PUBLIC_CATALOG_PREVIEW === "1") { rememberAnswer(); return; }
     setSaving(true);
     setError("");
     try {
