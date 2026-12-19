@@ -111,7 +111,66 @@
 }
 .muse-logo-composition { position: relative; perspective: 1000px; width: 340px; max-width: 100%; height: 340px; margin: 6px 0 21px; }
 .muse-logo-inner { position: absolute; inset: 8px 8px 4px; }
-.muse-logo-composition img { filter: drop-shadow(0 16px 14px #284e8726) drop-shadow(0 4px 4px #284e8712); }
+.muse-logo-composition img { filter: drop-shadow(0 15px 15px #2778db1a) drop-shadow(0 4px 5px #214a850d); }
+/* Ambient movement stays separate from the tab transition on the outer frame. */
+@media (prefers-reduced-motion: no-preference) {
+  .muse-logo-inner { animation: muse-float 7.5s ease-in-out infinite; }
+  .gemini-floating-logo { animation: gemini-float 7.5s ease-in-out infinite; }
+
+  .muse-logo-composition { --mote: #458cf1; --mote-size: 1px; }
+  @media (max-width: 650px) {
+    .muse-logo-composition { --mote-size: .7px; }
+  }
+  .is-group-gpt .muse-logo-composition { --mote: #38a88e; }
+  .is-group-gmail .muse-logo-composition { --mote: #ed9468; }
+  .is-group-gemini .muse-logo-composition { --mote: #8c83fa; }
+  .muse-logo-composition::before,
+  .muse-logo-composition::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    inset: 0 max(-15%, (100% - 95vw) / 2);
+    color: var(--mote);
+    --small: currentColor var(--mote-size), transparent calc(1.9 * var(--mote-size));
+    --large: currentColor calc(1.45 * var(--mote-size)), transparent calc(2.6 * var(--mote-size));
+    background:
+      radial-gradient(circle at 7% 46%, var(--small)),
+      radial-gradient(circle at 15% 67%, var(--large)),
+      radial-gradient(circle at 21% 21%, var(--large)),
+      radial-gradient(circle at 31% 88%, var(--small)),
+      radial-gradient(circle at 45% 12%, var(--small)),
+      radial-gradient(circle at 70% 92%, var(--large)),
+      radial-gradient(circle at 77% 17%, var(--small)),
+      radial-gradient(circle at 88% 35%, var(--small)),
+      radial-gradient(circle at 95% 64%, var(--large));
+    animation: muse-motes 6.8s ease-in-out -.8s infinite;
+  }
+  .muse-logo-composition::after {
+    background:
+      radial-gradient(circle at 10% 31%, var(--large)),
+      radial-gradient(circle at 24% 75%, var(--small)),
+      radial-gradient(circle at 56% 83%, var(--small)),
+      radial-gradient(circle at 36% 9%, var(--small)),
+      radial-gradient(circle at 65% 23%, var(--large)),
+      radial-gradient(circle at 92% 44%, var(--small)),
+      radial-gradient(circle at 82% 79%, var(--large));
+    animation: muse-motes 8.4s ease-in-out -4.3s infinite;
+  }
+}
+@keyframes muse-float {
+  0%, 100% { transform: translateY(4px) rotate(-2.5deg) scale(.98); }
+  50% { transform: translateY(-10px) rotate(2.5deg) scale(1.02); }
+}
+@keyframes gemini-float {
+  0%, 100% { transform: translateY(4px) rotate(-2deg); }
+  50% { transform: translateY(-9px) rotate(1.5deg); }
+}
+@keyframes muse-motes {
+  0% { opacity: 0; transform: translate(-4px, 6%); }
+  45% { opacity: .35; }
+  100% { opacity: 0; transform: translate(5px, -9%); }
+}
 .muse-trust-line {
   display: flex;
   justify-content: center;
@@ -645,7 +704,7 @@
   border: 1px solid #e4e9f4;
   border-radius: 32px;
   background: linear-gradient(145deg, #fff, #f8faff);
-  box-shadow: 0 26px 66px #21479419, 0 6px 18px #2245940d;
+  box-shadow: 0 26px 66px #4d64db12, 0 6px 18px #3738ad08;
 }
 .gemini-floating-logo span {
   display: grid;

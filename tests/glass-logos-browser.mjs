@@ -20,7 +20,19 @@ try {
       await expect(logos).toHaveCount(tab === "gemini" ? 2 : 1);
       await expect(stage.locator(".muse-trust-line")).toBeVisible();
       await logos.evaluateAll(images => Promise.all(images.map(img => img.decode())));
-      await stage.screenshot({ path: "temp/" + tab + width + ".png", animations: "disabled" });
+      const floating = stage.locator(".muse-logo-inner, .gemini-floating-logo");
+      await expect(floating).toHaveCSS("animation-name", tab === "gemini" ? "gemini-float" : "muse-float");
+      await expect(floating).toHaveCSS("animation-duration", "7.5s");
+      const frame = stage.locator(".muse-logo-composition");
+      expect(await frame.evaluate(el => getComputedStyle(el, "::before").animationName)).toBe("muse-motes");
+      // Freeze only the idle motion so pointer input can be tested independently.
+      await frame.evaluate(el => {
+        for (const animation of el.getAnimations({ subtree: true })) {
+          animation.pause();
+          animation.currentTime = 1000;
+        }
+      });
+      await stage.screenshot({ path: "temp/" + tab + width + ".png" });
       for (const logo of await logos.all()) {
         const box = await logo.boundingBox();
         const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -31,7 +43,11 @@ try {
         expect(await logo.boundingBox()).toEqual(box);
         await page.mouse.up();
       }
-      console.log(width, tab, "static");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(floating).toHaveCSS("animation-name", "none");
+      expect(await frame.evaluate(el => getComputedStyle(el, "::before").animationName)).toBe("none");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      console.log(width, tab, "ambient motion, no drag, reduced motion OK");
     }
     await page.close();
   }
