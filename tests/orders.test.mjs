@@ -423,8 +423,9 @@ test("订单、收款核实和交付的数据库流程", async t => {
   await t.test("新商品使用指定美元货源，核款询价后才采购，失败可安全重试", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     const catalog = (await call("/api/admin/catalog", undefined, session)).data.products;
-    assert.equal(catalog.filter(item => item.category === "Muse").length, 1);
+    assert.equal(catalog.filter(item => item.category === "Muse").length, 2);
     for (const [key, price, stockId] of [
+      ["muse310", 5500, "muse310"],
       ["museWarranty", 1200, leadxusProducts.museWarranty.id],
       ["vietnamPlus30", 9000, leadxusProducts.vietnamPlus30.id],
       ["gmailAccount", 1580, leadxusProducts.gmailAccount.id],
@@ -436,7 +437,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const item = catalog.find(item => item.key === key);
       assert.equal(item.priceCents, price);
       assert.equal(item.supplier, stockId);
-      assert.equal(item.fulfillment, key === "mailCom" ? "inventory" : key.startsWith("token:") ? "recharge"
+      assert.equal(item.fulfillment, key === "muse310" || key === "mailCom" ? "inventory" : key.startsWith("token:") ? "recharge"
         : key === "philippinesTopup" ? "manual" : "leadxus");
     }
     assert.ok(!catalog.some(item => ["museBasic", "halfPriceTopup", "halfPriceAccountOneMonth"].includes(item.key)));
@@ -1715,5 +1716,33 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call(url,{tabs:[...tabs.slice(1),"mail"]},session)).status,400);
     assert.equal((await call(url,{tabs},session)).status,200);
     assert.deepEqual((await call("/api/navigation")).data.tabs,tabs);
+  });
+  await t.test("Muse 绝版号核款后发库存，缺货、重复核款和邮件超时均不补购", async () => {
+    const cookie = (await call("/api/admin/login", { password })).cookie;
+    const before = supplierPurchases;
+    const create = () => call("/api/orders", { ...input, product: "muse", planId: "muse310", email: "limited@example.com", requestId: randomUUID() });
+    for (const serial of [1, 2]) {
+      assert.equal((await create()).status, 409);
+      const card = "fixture" + serial + "@example.com----http://example.com/otp/" + serial;
+      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt) VALUES(?,'muse310',?,?,?,?)").bind(randomUUID(),card,card,"fixture",Date.now()).run();
+      const { id, amountCents, title } = (await create()).data;
+      assert.equal(amountCents, 5500);
+      assert.match(title, /绝版号.*5 天质保/);
+      assert.equal((await call("/api/admin/supplier-deliver",{id},cookie)).status,409);
+      const confirm = () => call("/api/admin/update",{id,action:"confirm"},cookie);
+      deliveryFailure = serial === 2;
+      try { assert.equal((await confirm()).status, serial === 1 ? 200 : 502); }
+      finally { deliveryFailure = false; }
+      assert.equal((await confirm()).status,409);
+      assert.equal((await call("/api/admin/supplier-deliver",{id},cookie)).status,409);
+      const task = await db.prepare("SELECT state,card FROM supplier_fulfillment WHERE orderId=?").bind(id).first();
+      assert.deepEqual(task,{state:serial === 1 ? "sent" : "mail_unknown",card});
+    }
+    const mail = sentMessages.find(m => m.purpose === "buyer_delivery" && m.to === "limited@example.com");
+    assert.match(mail.text,/邀请码.*店主.*300 亿/);
+    assert.match(mail.text,/fixture1@example.com/);
+    assert.match(mail.text,/http:\/\/example.com\/otp\/1/);
+    assert.doesNotMatch(mail.text,/7 天/);
+    assert.equal(supplierPurchases,before);
   });
 });
