@@ -5,6 +5,7 @@ import { useWorkspaceView, WorkspaceView } from "./WorkspaceView";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
 import Image from "next/image";
+import { qrUrl, type Contact } from "./SupportContact";
 import {
   ArrowRight, Bell, Check, ChevronDown, CircleCheck, Clock3, Copy, Download, Eye, EyeOff,
   FileImage, HandCoins, Link2, LogOut, MessageCircle, ReceiptText, RefreshCw, Search,
@@ -14,7 +15,7 @@ import { memberShare, type EarningsEstimate, type ShareMode } from "@/lib/agent-
 import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
 
-type Agent = { role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
+type Agent = { support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
 type AgentOrder = { memberId?:string;amountCents?:number; memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 type Withdrawal = { id: string; amountCents: number; status: string; requestedAt: number; dueAt: number | null };
@@ -42,7 +43,7 @@ async function agentRequest(path: string, body?: object): Promise<unknown> {
 
 function readAgent(value: unknown): Agent {
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !("name" in value) || typeof value.name !== "string" || !("referralCode" in value) || typeof value.referralCode !== "string" || !/^[a-f0-9]{32}$/.test(value.referralCode)) throw new Error("代理资料读取失败，请稍后重试");
-  return { role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
+  return { support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
 }
 function readOrders(value: unknown, agentId: string): AgentOrder[] {
   if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("orders" in value) || !Array.isArray(value.orders)) throw new Error("代理账号状态已变化，请重新登录");
@@ -263,6 +264,58 @@ function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview}:{
 }
 
 const teamLogin="https://musetoken.store/agent/";
+
+function SupportSettings({agent}:{agent:Agent}) {
+  const [wechat,setWechat]=useState(agent.support?.wechat ?? "");
+  const [qq,setQQ]=useState(agent.support?.qq ?? "");
+  const [key,setKey]=useState(agent.support?.qrKey);
+  const [qr,setQr]=useState<string|null>();
+  const [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState("");
+  const preview=qr || (qr===undefined && key ? qrUrl(key) : "");
+  async function choose(file:File) {
+    setBusy(true);setNotice("");
+    try {
+      if (file.size>10000000 || !["image/jpeg","image/png","image/webp"].includes(file.type)) throw new Error();
+      const image=await createImageBitmap(file);
+      const canvas=document.createElement("canvas");
+      const scale=Math.min(1,720/Math.max(image.width,image.height));
+      canvas.width=Math.round(image.width*scale);
+      canvas.height=Math.round(image.height*scale);
+      const ctx=canvas.getContext("2d")!;
+      ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(image,0,0,canvas.width,canvas.height);image.close();
+      const url=canvas.toDataURL("image/jpeg",0.9);
+      if (url.length>340000 || !url.startsWith("data:image/jpeg;base64,")) throw new Error();
+      setQr(url);
+    } catch {setNotice("请选择清晰的微信二维码图片，建议先裁剪多余背景。");}
+    finally {setBusy(false);}
+  }
+  return <details className="agent-card support-settings">
+    <summary>售后联系方式 · {key || wechat || qq ? "查看与修改" : "点击设置"}</summary>
+    <p className="agent-hint">选填。保存后，所填内容会公开在推广页、订单和发货邮件中。全部留空由{agent.role==="member"?"一级代理或店主":"店主"}接待。</p>
+    <form onChange={()=>setNotice("")} onSubmit={async e=>{
+      e.preventDefault();setBusy(true);setNotice("");
+      try {
+        const result=await agentRequest("/api/agent/support",{expectedAgentId:agent.id,wechat:wechat.trim(),qq:qq.trim(),qr:qr?.split(",")[1] ?? qr}) as Contact;
+        setWechat(result.wechat);setQQ(result.qq);setKey(result.qrKey);setQr(undefined);setNotice("售后联系方式已保存");
+      } catch (error) {setNotice(errorMessage(error));}
+      finally {setBusy(false);}
+    }}>
+      <fieldset disabled={busy}>
+        <label>微信号<input value={wechat} onChange={e=>setWechat(e.target.value)} maxLength={32} placeholder="选填"/></label>
+        <label>QQ 号<input value={qq} onChange={e=>setQQ(e.target.value)} inputMode="numeric" maxLength={12} placeholder="选填"/></label>
+        <label>微信二维码（请勿上传收款码）<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{
+          const file=e.target.files?.[0];if(file) void choose(file);e.target.value="";
+        }}/></label>
+        {preview && <div><Image unoptimized src={preview} alt="微信二维码预览" width={138} height={138}/>
+          <button type="button" className="agent-secondary" onClick={()=>{setQr(null);setNotice("");}}>移除二维码</button></div>}
+        <button className="agent-primary">保存联系方式</button>
+        {notice && <p role="status">{notice}</p>}
+      </fieldset>
+    </form>
+  </details>;
+}
 
 function TeamManager({agentId}:{agentId:string}) {
   const estimates=useEstimates(agentId,true);
@@ -725,6 +778,7 @@ export function AgentWorkbench() {
         <button type="button" aria-label="关闭提示" onClick={() => { setError(""); setNotice(""); }}>×</button>
       </div>}
       <WorkspaceView active={view==="agent-share"}>
+        <SupportSettings key={agent.id} agent={agent}/>
         <Promotion key={agent.referralCode} link={`https://musetoken.store/?ref=${agent.referralCode}`}/>
       </WorkspaceView>
       {agent.role==="partner" && <WorkspaceView active={view==="agent-team"}>

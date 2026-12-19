@@ -243,3 +243,9 @@
 .team-login .team-choice { margin:12px 0 0; }
 .team-issued { background:#edf9f4; padding:10px; border-radius:8px; }
 .team-panel h3 { font-weight:700; }
+.support-settings summary { cursor:pointer; font-weight:600; color:#204ca6; }
+.support-settings fieldset { display:grid; gap:14px; margin-top:12px; min-width:0; }
+.support-settings label { display:grid; gap:6px; min-width:0; }
+.support-settings input { padding:10px; border-radius:9px; border:1px solid #cbd9f1; width:100%; min-width:0; }
+.support-settings input::file-selector-button { cursor:pointer; color:#194da8; margin-right:10px; }
+.support-settings img { height:auto; }

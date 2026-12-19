@@ -84,7 +84,7 @@ export function reportStorePayment(id: string, token: string) {
   return requestOrder("/api/orders/report", { id, token, remarkConfirmed: true });
 }
 
-export type OrderSummary = { kind: "summary"; code: string; title: string; amountCents: number; status: StoreOrder["status"] };
+export type OrderSummary = { support?:StoreOrder["support"]; kind: "summary"; code: string; title: string; amountCents: number; status: StoreOrder["status"] };
 export async function findStoreOrder(identifier: string): Promise<OrderSummary | { kind: "full"; order: StoreOrder }> {
   const response = await fetch(storeApiUrl("/api/orders/find"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ identifier }), cache: "no-store", signal: AbortSignal.timeout(15000) });
   const value: unknown = await response.json().catch(() => null);

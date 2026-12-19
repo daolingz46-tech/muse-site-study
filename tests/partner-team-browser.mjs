@@ -12,6 +12,14 @@ try {
       requests.push(path);
       const send=data=>route.fulfill({json:{agentId:role,...data}});
       if(path==="me")return send({id:role,name:role,role,referralCode:"a".repeat(32)});
+      if(path==="support"){
+        const input=route.request().postDataJSON();
+        expect(input.expectedAgentId).toBe(role);
+        expect(input.wechat).toBe("test_user");
+        expect(input.qq).toBe("1234567");
+        expect(input.qr.startsWith("/9j/")).toBe(true);
+        return send({...input,qrKey:"test"});
+      }
       if(path==="team"){
         if(route.request().method()==="POST"){
           const input=route.request().postDataJSON();
@@ -35,6 +43,17 @@ try {
     });
     await page.goto("http://127.0.0.1:18935/agent/");
     await expect(page.locator("#agent-orders")).toContainText("5.69");
+    await page.getByRole("link",{name:"推广链接"}).click();
+    const support=page.locator(".support-settings");
+    await support.locator("summary").click();
+    await support.getByLabel("微信号").fill("test_user");
+    await support.getByLabel("QQ 号").fill("1234567");
+    const picture=await page.screenshot({clip:{x:0,y:0,width:100,height:100}});
+    await support.locator("input[type=file]").setInputFiles({name:"demo.png",mimeType:"image/png",buffer:picture});
+    await expect(support.locator("img")).toBeVisible();
+    await support.getByText("保存联系方式").click();
+    await expect(support).toContainText("售后联系方式已保存");
+    await page.getByRole("link",{name:"最近订单"}).click();
     if(role==="member"){
       await page.getByRole("link",{name:"商品佣金"}).click();
       await expect(page.locator("#agent-catalog")).toContainText("一级佣金的 50%");

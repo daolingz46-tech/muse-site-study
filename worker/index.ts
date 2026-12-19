@@ -312,9 +312,26 @@ async function sendOrderPushes(env: Env) {
     }
   }
 }
-function publicOrder(row: Row, token: string) {
+type Support = { wechat:string; qq:string; qrKey:string|null };
+
+async function orderSupport(env:Env, orderId:string) {
+  // Use the original referral, even when the customer opens a different link.
+  return await env.DB.prepare(`SELECT s.wechat,s.qq,s.qrKey FROM agent_order_attribution t
+    JOIN active_agent_links a ON a.id=t.memberId OR a.id=t.agentId
+    JOIN agent_support s ON s.agentId=a.id WHERE t.orderId=?
+    ORDER BY a.id=t.memberId DESC LIMIT 1`).bind(orderId).first<Support>() ?? undefined;
+}
+
+async function emailSupport(env:Env, id:string) {
+  const contact=await orderSupport(env,id);
+  return contact ? ["售后联系",contact.wechat && "微信 "+contact.wechat,contact.qq && "QQ "+contact.qq,
+    contact.qrKey && "微信二维码 https://musetoken.store/api/support-qr?key="+contact.qrKey].filter(Boolean).join("　") : undefined;
+}
+
+async function publicOrder(env:Env, row: Row, token: string) {
+  const support=await orderSupport(env,row.id);
   const status = row.status === "pending" && row.expiresAt <= Date.now() ? "expired" : row.status;
-  return { id: row.id, token, code: row.code, product: row.product, title: row.title,
+  return { support, id: row.id, token, code: row.code, product: row.product, title: row.title,
     ...(row.supplierPlan === geminiPro.id || row.supplierPlan === codexPhone.id ? { planId: row.supplierPlan } : {}),
     amountCents: row.amountCents, quantity: row.quantity, feeCents: 0, method: row.method, status,
     createdAt: row.createdAt, expiresAt: row.expiresAt, reportedAt: row.reportedAt, stockIssue: row.stockIssue === 1,
@@ -377,7 +394,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     return row.inputHash === original || row.inputHash === legacy || row.inputHash === oldTopup;
   };
   const existing = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
-  if (existing) { if (!await matchesInput(existing)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, existing, "created", ctx); return json(publicOrder(existing, token)); }
+  if (existing) { if (!await matchesInput(existing)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, existing, "created", ctx); return json(await publicOrder(env, existing, token)); }
   if (input.product === "gpt" && typeof input.planId === "string" && unlistedGptPlans.has(input.planId)) throw new HttpError(410, "该商品已下架，请重新选择商品。");
   if (input.product === "muse-token" && retiredTokenPlans.some(plan => plan.id === input.planId)) {
     throw new HttpError(410, "该充值档位已下架，请重新选择。");
@@ -416,7 +433,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       trafficOrderStatement(env.DB,id,requestHash,input.trafficId,now),
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
-    if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(publicOrder(row, token), result.meta.changes ? 201 : 200); }
+    if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(await publicOrder(env, row, token), result.meta.changes ? 201 : 200); }
     if (gemini) {
       const offer = await getGeminiOffer(env.DB, now);
       const currentUnitPrice = offer.earlyRemaining >= quantity ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents;
@@ -554,6 +571,27 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   const session=request.headers.get("Cookie")?.match(/(?:^|;\s*)agent_session=([a-f0-9]{64})(?:;|$)/)?.[1] || "";
   const agent=session && await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.partnerId,a.isPartner FROM agent_sessions s JOIN active_agent_links a ON a.id=s.agentId WHERE s.hash=? AND s.expiresAt>?").bind(await hash(session),Date.now()).first<{id:string;name:string;referralCode:string;partnerId:string|null;isPartner:number}>();
   if (!agent) throw new HttpError(401,"请登录代理工作台");
+  if (path === "/api/agent/support" && request.method==="POST") {
+    await limit(env,request,"agent-support-"+agent.id,30,3600);
+    const data=await body(request,360000);
+    if (data.expectedAgentId!==agent.id) throw new HttpError(409,"账号已变化，请刷新");
+    const {wechat,qq,qr}=data;
+    if (typeof wechat!=="string" || (wechat && !/^[a-zA-Z0-9_-]{5,32}$/.test(wechat)) ||
+        typeof qq!=="string" || (qq && !/^[1-9]\d{4,11}$/.test(qq))) throw new HttpError(400,"请检查微信号或 QQ 号");
+    const previous=await env.DB.prepare("SELECT qrKey,qrData FROM agent_support WHERE agentId=?").bind(agent.id).first<{qrKey:string;qrData:string}>();
+    let qrKey=previous?.qrKey ?? null, qrData=previous?.qrData ?? null;
+    if (qr===null) {qrKey=null;qrData=null;}
+    else if (qr!==undefined) {
+      if (typeof qr!=="string" || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(qr) || qr.length%4 || !atob(qr).endsWith("\xff\xd9"))
+        throw new HttpError(400,"请重新选择微信二维码");
+      qrData=qr;
+      qrKey=crypto.randomUUID();
+    }
+    if (!wechat && !qq && !qrKey) await env.DB.prepare("DELETE FROM agent_support WHERE agentId=?").bind(agent.id).run();
+    else await env.DB.prepare("INSERT OR REPLACE INTO agent_support(agentId,wechat,qq,qrKey,qrData) VALUES(?,?,?,?,?)")
+      .bind(agent.id,wechat,qq,qrKey,qrData).run();
+    return json({wechat,qq,qrKey});
+  }
   if (path === "/api/agent/estimates" && request.method === "GET") {
     if (!agent.isPartner && !agent.partnerId) throw new HttpError(403,"该账号使用商品佣金表");
     await limit(env,request,"earnings-"+agent.id,12,60);
@@ -644,7 +682,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     let sub:PushSubscription|null=null;try{sub=pushSubscription(JSON.parse(row.subscription));}catch{} if(!sub)throw new HttpError(409,"推送订阅无效，请重新开启");
     try{const res=await deliverPush(env,sub,"代理工作台测试提醒","手机推送已连接。",`agent-test:${Date.now()}`);if(!res.ok)throw new Error("push_failed");}catch{throw new HttpError(502,"测试推送未送达，请检查网络或通知设置");}return json({ok:true});
   }
-  if (path === "/api/agent/me" && request.method === "GET") return json({id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"});
+  if (path === "/api/agent/me" && request.method === "GET") return json({support:await env.DB.prepare("SELECT wechat,qq,qrKey FROM agent_support WHERE agentId=?").bind(agent.id).first(),id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"});
   if (path === "/api/agent/prices" && request.method === "GET") {
     if (agent.partnerId) {
       const rules=await env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")
@@ -878,7 +916,8 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
     ? `<p style="white-space:pre-wrap">${escapeHtml(block.content)}</p>`
     : `<figure style="margin:18px 0"><img src="${block.url}" alt="${escapeHtml(block.caption || "教程图片")}" style="max-width:100%;height:auto;border-radius:8px"><figcaption>${escapeHtml(block.caption)}</figcaption></figure>`).join("");
   const tutorialText = blocks.map(block => block.type === "text" ? block.content : `${block.caption || "教程图片"}：${block.url}`).join("\n\n");
-  const { html, text } = deliveryEmail({ title: order.title, code: order.code, card: card || "请查看下方教程或附件。", preserveCard: order.quantity > 1, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份。` : "", instructions].filter(Boolean).join("\n"), extraHtml: tutorial && blocks.length ? `<h3>${escapeHtml(tutorial.title)}</h3>${tutorialHtml}` : "", extraText: tutorial && blocks.length ? `${tutorial.title}\n${tutorialText}` : "" });
+  const support=await emailSupport(env,order.id);
+  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: card || "请查看下方教程或附件。", preserveCard: order.quantity > 1, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份。` : "", support ? instructions.replaceAll("联系店主","联系售后") : instructions].filter(Boolean).join("\n"), extraHtml: tutorial && blocks.length ? `<h3>${escapeHtml(tutorial.title)}</h3>${tutorialHtml}` : "", extraText: tutorial && blocks.length ? `${tutorial.title}\n${tutorialText}` : "" });
   const previous = await env.DB.prepare("SELECT status FROM delivery_emails WHERE orderId=?").bind(order.id).first<{ status: string }>();
   const claimed = resend && previous
     ? await env.DB.prepare("UPDATE delivery_emails SET status='sending' WHERE orderId=? AND status IN ('sent','external','unknown')").bind(order.id).run()
@@ -1103,11 +1142,12 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
   if (task.instruction?.includes("（兑换说明未提供）")) throw new HttpError(409,"库存卡密缺少兑换说明，请核查教程后再发货，勿重复采购。");
   const needsSupplierSupport = order.supplierPlan === "plusAccount" || order.supplierPlan === "plus15Day";
   if (needsSupplierSupport && !task.tradeNo?.trim()) throw new HttpError(409, "缺少源头订单编号，请核查采购记录后再发货");
+  const support=await emailSupport(env,id);
   const claim = await env.DB.prepare("UPDATE supplier_fulfillment SET state='sending',updatedAt=? WHERE orderId=? AND state='ready'").bind(Date.now(), id).run();
   if (!claim.meta.changes) throw new HttpError(409, "邮件正在发送，请刷新订单");
   const loginGuide = order.supplierPlan === "plus15Day" ? "登录步骤：\n1. 打开 ChatGPT 登录页面，输入邮件中的账号和密码。\n2. 将邮件中的 2FA 密钥输入 https://2fa.fun/ 或 https://2fa.live/，获取一次性验证码。\n3. 在登录页面输入验证码。请勿换绑、修改密码或 2FA，否则供货商不再提供质保。" : "";
   const basicMuse = order.product === "muse" && order.supplierPlan === "museBasic";
-  const { html, text } = deliveryEmail({ title: order.title, code: order.code, card: task.card, preserveCard: order.quantity > 1 || order.supplierPlan === codexPhone.id || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", task.instruction || "", order.product === "muse" && !basicMuse ? (order.supplierPlan === "museWarranty" ? "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport ? task.tradeNo! : undefined });
+  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: task.card, preserveCard: order.quantity > 1 || order.supplierPlan === codexPhone.id || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", support ? task.instruction?.replaceAll("联系店主","联系售后") : task.instruction || "", order.product === "muse" && !basicMuse ? (order.supplierPlan === "museWarranty" ? "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport && !support ? task.tradeNo! : undefined });
   const historyId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sending',?)").bind(historyId, id, text, Date.now()).run();
   try { await sendEmail(env, `supplier-delivery:${id}`, `${order.title} · 订单 ${order.code}`, html, text, recipient, [], "buyer_delivery"); }
@@ -1989,11 +2029,22 @@ const worker = {
         }
         return withCors(json({counts},200,{"Cache-Control":"no-store"}));
       }
+      if (path === "/api/support-qr" && request.method==="GET") {
+        const row=await env.DB.prepare("SELECT qrData FROM agent_support JOIN active_agent_links ON id=agentId WHERE qrKey=?")
+          .bind(url.searchParams.get("key") || "").first<{qrData:string}>();
+        if (!row) return new Response(null,{status:404});
+        return new Response(Uint8Array.from(atob(row.qrData),c=>c.charCodeAt(0)),{headers:{
+          "Content-Type":"image/jpeg","X-Content-Type-Options":"nosniff","Cache-Control":"no-store","Content-Security-Policy":"default-src 'none'; sandbox"
+        }});
+      }
       if (path === "/api/referral" && request.method === "GET") {
         const code = url.searchParams.get("code") || "";
         if (!/^[a-f0-9]{32}$/.test(code)) return withCors(json({ valid:false }));
         const agent = await env.DB.prepare("SELECT id FROM active_agent_links WHERE referralCode=?").bind(code).first();
-        return withCors(json({ valid: Boolean(agent) },200,{"Cache-Control":"no-store"}));
+        const support=agent ? await env.DB.prepare(`SELECT s.wechat,s.qq,s.qrKey FROM active_agent_links a
+          JOIN agent_support s ON s.agentId=a.id OR s.agentId=a.payeeId
+          WHERE a.referralCode=? ORDER BY s.agentId=a.id DESC LIMIT 1`).bind(code).first<Support>() : null;
+        return withCors(json({ valid: Boolean(agent), support:support ?? undefined },200,{"Cache-Control":"no-store"}));
       }
       if (path === "/api/availability" && request.method === "GET") {
         await limit(env, request, "availability", 90, 60);
@@ -2074,9 +2125,9 @@ const worker = {
         await limit(env, request, short ? "short-code" : "order-id", short ? 20 : 60, 3600);
         const row = await env.DB.prepare(short ? "SELECT * FROM orders WHERE code=?" : "SELECT * FROM orders WHERE id=?").bind(short ? identifier : `M${identifier.slice(1).toLowerCase()}`).first<Row>();
         if (!row) throw new HttpError(404, "未找到订单，请检查输入");
-        if (!short) return withCors(json({ kind: "full", order: publicOrder(row, await hash(`order-id-access:${row.id}`)) }));
+        if (!short) return withCors(json({ kind: "full", order: await publicOrder(env, row, await hash(`order-id-access:${row.id}`)) }));
         const status = row.status === "pending" && row.expiresAt <= Date.now() ? "expired" : row.status;
-        return withCors(json({ kind: "summary", code: row.code, title: row.title, amountCents: row.amountCents, status }));
+        return withCors(json({ kind: "summary", support:await orderSupport(env,row.id), code: row.code, title: row.title, amountCents: row.amountCents, status }));
       }
       if (path === "/api/orders/lookup" || path === "/api/orders/report") {
         await limit(env, request, "lookup", 180, 60);
@@ -2093,9 +2144,9 @@ const worker = {
           }
           const updated = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>();
           await queueOrderEmail(env, updated!, "reported", ctx);
-          return withCors(json(publicOrder(updated!, token)));
+          return withCors(json(await publicOrder(env, updated!, token)));
         }
-        return withCors(json(publicOrder(row, token)));
+        return withCors(json(await publicOrder(env, row, token)));
       }
       throw new HttpError(404, "接口不存在");
     } catch (error) {
