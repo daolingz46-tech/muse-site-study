@@ -1737,7 +1737,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt) VALUES(?,'muse310',?,?,?,?)").bind(randomUUID(),card,card,"fixture",Date.now()).run();
       const { id, amountCents, title } = (await create()).data;
       assert.equal(amountCents, 5500);
-      assert.match(title, /绝版号.*5 天质保/);
+      assert.match(title, /绝版号.*无封号记录超稳老号/);
       assert.equal((await call("/api/admin/supplier-deliver",{id},cookie)).status,409);
       const confirm = () => call("/api/admin/update",{id,action:"confirm"},cookie);
       deliveryFailure = serial === 2;

@@ -285,7 +285,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const isLimited = product === "muse" && limited;
   const isToken = product === "muse-token";
   const productTitle = isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? geminiPro.title : product === "gmail" ? "Gmail · 谷歌邮箱成品号" : product === "mail" ? "Mail.com · 邮箱账号" : product === "gpt" ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
-  let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = isLimited ? [{ title: "绝版号 · 5 天质保", body: muse310.guide }] : terms;
+  let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = isLimited ? [{ title: "绝版号 · 无封号记录超稳老号", body: muse310.guide }] : terms;
   if (isPhone) {
     purchaseTerms = [
       { title: "商品内容", body: "Codex Verify Phone 单独销售，不含 GPT 账号或订阅。" },
@@ -822,7 +822,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 scarce
                 logo="muse-logo.svg"
                 amountCents={muse310.priceCents}
-                details={["5 天质保 · 10 亿账号 + 30 次 CDK", "按邮件链接自助兑换 300 亿"]}
+                details={["无封号记录超稳老号 · 10 亿账号 + 30 次 CDK", "按邮件链接自助兑换 300 亿"]}
                 limited onChoose={() => { setLimited(true); setError(""); }}
               />
               </>}
@@ -840,7 +840,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             {step === "details" ? <>
               <div className={isLimited ? "muse-buy-head is-limited" : "muse-buy-head"}>
                 <button type="button" aria-label="关闭下单窗口" onClick={closeCheckout}><X size={19}/></button>
-                <span>{isLimited ? "确认订单 · 5 天质保" : "确认订单"}</span>
+                <span>{isLimited ? "确认订单 · 无封号记录超稳老号" : "确认订单"}</span>
                 <h2>{isLimited ? "Muse 310 亿 Token" : productTitle}{isLimited && <span className="muse-offer-badge is-scarce">绝版号</span>}</h2>
               </div>
               <form className="muse-checkout-viewport" onSubmit={submitDetails} noValidate>
