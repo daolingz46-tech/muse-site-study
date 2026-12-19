@@ -1,8 +1,6 @@
 "use client";
 
 import { Component, createRef, type ReactNode, useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { ElasticLogo } from "./ElasticLogo";
-import "./elastic-logo.css";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -93,9 +91,9 @@ function ProductOfferCard({ title, logo, amountCents, priceLabel, details, statu
 
 function GeminiFloatingLogo() {
   return <div className="gemini-floating-logo" role="img" aria-label="Gemini × Antigravity">
-    <span><ElasticLogo src={assetBase + "/sites/muse/gemini.svg"}><Image src={assetBase + "/sites/muse/gemini.svg"} width={92} height={92} alt="" draggable={false} /></ElasticLogo>Gemini</span>
+    <span><Image src={assetBase + "/sites/muse/glass/gemini.webp"} width={92} height={92} alt="" draggable={false} />Gemini</span>
     <b aria-hidden="true">×</b>
-    <span><ElasticLogo src={assetBase + "/sites/muse/antigravity.svg"}><Image src={assetBase + "/sites/muse/antigravity.svg"} width={92} height={92} alt="" draggable={false} /></ElasticLogo>Antigravity</span>
+    <span><Image src={assetBase + "/sites/muse/glass/antigravity.webp"} width={92} height={92} alt="" draggable={false} />Antigravity</span>
   </div>;
 }
 type Dialog = "terms" | "orders" | "support" | "request" | null;
@@ -645,7 +643,9 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const activeTopTab = topTabForProduct(product);
   const activeTopIndex = Math.max(0, productTabs.findIndex(tab => tab.id === activeTopTab));
   const isMuseGroup = activeTopTab === "muse";
-  const stageLogo = assetBase + (product === "gmail" ? "/sites/muse/gmail-mark.png" : product === "mail" ? "/sites/muse/mail-com.svg" : product === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg");
+  const mark = product === "gmail" ? "gmail-mark" : product === "mail" ? "mail-com" :
+    product === "gpt" ? "openai-mark" : "muse-logo";
+  const stageLogo = `${assetBase}/sites/muse/glass/${mark}.webp`;
   const logoAlt = product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志";
 
   return (
@@ -696,7 +696,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
           <div key={`logo-${activeTopTab}`} className={`muse-logo-composition is-dir-${topDirection}`}>
-            {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><ElasticLogo src={stageLogo}><Image src={stageLogo} width={product === "mail" ? 300 : product === "gpt" ? 151 : product === "gmail" ? 96 : 100} height={product === "mail" ? 80 : product === "gpt" ? 150 : product === "gmail" ? 96 : 100} sizes="(max-width: 650px) 158px, 354px" alt={logoAlt} loading="eager" draggable={false} /></ElasticLogo></span>}
+            {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><Image src={stageLogo} width={768} height={768} sizes="(max-width: 650px) 158px, 354px" alt={logoAlt} loading="eager" draggable={false} /></span>}
           </div>
           <div className="muse-pagination" aria-hidden="true" hidden={isGemini || !isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
           <p className="muse-trust-line">核款发货 <span aria-hidden="true">·</span> 邮箱交付 <span aria-hidden="true">·</span> 售后支持</p>

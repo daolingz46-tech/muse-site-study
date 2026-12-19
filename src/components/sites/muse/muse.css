@@ -111,7 +111,7 @@
 }
 .muse-logo-composition { position: relative; perspective: 1000px; width: 340px; max-width: 100%; height: 340px; margin: 6px 0 21px; }
 .muse-logo-inner { position: absolute; inset: 8px 8px 4px; }
-.muse-logo-composition img { filter: drop-shadow(0 20px 35px #436ba518); animation: muse-float 7.5s ease-in-out infinite; }
+.muse-logo-composition img { filter: drop-shadow(0 16px 14px #284e8726) drop-shadow(0 4px 4px #284e8712); }
 .muse-trust-line {
   display: flex;
   justify-content: center;
@@ -349,7 +349,6 @@
 .muse-product-stage { user-select: none; -webkit-touch-callout: none; }
 .muse-logo-composition { user-select: none; }
 .muse-logo-composition img { -webkit-user-drag: none; }
-@keyframes muse-float { 0%, 100% { transform: translateY(4px) rotate(-2.5deg) scale(.98); } 50% { transform: translateY(-10px) rotate(2.5deg) scale(1.02); } }
 @keyframes muse-halo { 0%, 100% { opacity: .55; scale: .94; } 50% { opacity: .9; scale: 1.06; } }
 @keyframes muse-arrive { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes muse-caption { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
@@ -425,14 +424,14 @@
 
 
 
-.muse-product-stage.is-mail .muse-logo-inner img,#tab-mail img{filter:brightness(0) saturate(100%) invert(25%) sepia(39%) saturate(1772%) hue-rotate(182deg) brightness(89%)}
+#tab-mail img{filter:brightness(0) saturate(100%) invert(25%) sepia(39%) saturate(1772%) hue-rotate(182deg) brightness(89%)}
 
 
 
 .custom-category-title{font-size:16px;margin:20px 0 10px;color:#253b5e}
 
 /* Keep the Gmail icon independent from the Mail.com colour filter. */
-.muse-product-stage.is-gmail .muse-logo-inner img{filter:none}
+.muse-product-stage.is-mail .muse-logo-inner img { filter: drop-shadow(0 8px 8px #15418025); }
 
 .muse-sales{display:inline-block;color:#65738a;font-size:11px;line-height:1.4;font-weight:500}
 
@@ -647,7 +646,6 @@
   border-radius: 32px;
   background: linear-gradient(145deg, #fff, #f8faff);
   box-shadow: 0 26px 66px #21479419, 0 6px 18px #2245940d;
-  animation: gemini-float 7.5s ease-in-out infinite;
 }
 .gemini-floating-logo span {
   display: grid;
@@ -661,13 +659,9 @@
   width: 82px;
   height: 82px;
   object-fit: contain;
-  animation: none;
+  filter: drop-shadow(0 6px 5px #22459424);
 }
 .gemini-floating-logo b { color: #8390aa; font-size: 23px; font-weight: 400; }
-@keyframes gemini-float {
-  0%, 100% { transform: translateY(4px) rotate(-2deg); }
-  50% { transform: translateY(-9px) rotate(1.5deg); }
-}
 .is-gemini [hidden] { display: none; }
 .muse-payment-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 16px 0; font-size: 13px; }
 .muse-payment-row > strong,
