@@ -1103,6 +1103,15 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(splits.filter(r=>r.memberId===member.id && r.mode==="percent" && r.value===2500).length,productKeys.length);
       assert.equal((await manage(rule)).status,200);
       assert.deepEqual((await call("/api/agent/orders",undefined,child.cookie)).data.orders.map(o=>o.commissionCents).sort((a,b)=>a-b),[80,240,320]);
+      const replacement=randomUUID();
+      const reset={action:"resetPassword",memberId:member.id,password:replacement};
+      assert.equal((await manage({...reset,memberId:parent})).status,403);
+      assert.equal((await manage({...reset,password:""})).status,400);
+      assert.equal((await manage(reset)).status,200);
+      assert.equal((await call("/api/agent/me",undefined,child.cookie)).status,401);
+      assert.equal((await call("/api/agent/login",{code:member.referralCode,password:key})).status,401);
+      const renewed=await call("/api/agent/login",{code:member.referralCode,password:replacement});
+      assert.equal((await call("/api/agent/me",undefined,renewed.cookie)).data.role,"member");
       assert.equal((await manage({action:"status",memberId:member.id,status:"disabled"})).status,200);
       assert.equal((await call("/api/agent/me",undefined,child.cookie)).status,401);
       assert.equal((await call("/api/referral?code="+member.referralCode)).data.valid,false);

@@ -231,3 +231,15 @@
   .team-panel form.team-bulk input { flex:1 0 64px; padding:8px; }
   .team-bulk label { font-size:13px; }
 }
+.team-roster { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:8px; margin:16px 0; max-height:260px; overflow:auto; }
+.team-roster button { display:grid; grid-template-columns:1fr auto; gap:5px; text-align:left; padding:13px; border-radius:12px; border:1px solid #c7d6ee; background:white; cursor:pointer; }
+.team-roster button[aria-pressed=true] { background:#eef4ff; border-color:#2558d3; box-shadow:inset 0 0 0 1px #2558d3; }
+.team-roster button[aria-pressed=true] strong::before { content:"✓ "; color:#2558d3; }
+.team-roster small { grid-column:1/-1; color:#506580; }
+.team-roster span { font-size:13px; color:#2251a1; }
+.team-login { padding:14px; border:1px solid var(--line); border-radius:14px; margin-bottom:16px; }
+.team-login p { font-size:14px; margin:9px 0; color:#415672; }
+.team-login code { font-size:13px; color:#152e55; user-select:all; }
+.team-login .team-choice { margin:12px 0 0; }
+.team-issued { background:#edf9f4; padding:10px; border-radius:8px; }
+.team-panel h3 { font-weight:700; }

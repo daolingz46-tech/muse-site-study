@@ -546,7 +546,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     const candidate=await deriveAgentPassword(password,agent?.salt || "0".repeat(32),agent?.iterations || 100000);
     if (!agent || !same(candidate,agent.passwordHash)) throw new HttpError(401,"代理账号或密码不正确");
     const session=await hash(crypto.randomUUID()+crypto.randomUUID());
-    const inserted=await env.DB.prepare("INSERT INTO agent_sessions(hash,agentId,expiresAt) SELECT ?,id,? FROM agents WHERE id=? AND status='active'").bind(await hash(session),Date.now()+8*3600000,agent.id).run();
+    const inserted=await env.DB.prepare("INSERT INTO agent_sessions(hash,agentId,expiresAt) SELECT ?,id,? FROM agents WHERE id=? AND status='active' AND EXISTS(SELECT 1 FROM agent_credentials WHERE agentId=agents.id AND salt=?)").bind(await hash(session),Date.now()+8*3600000,agent.id,agent.salt).run();
     if (!inserted.meta.changes) throw new HttpError(401,"代理账号或密码不正确");
     const secure=new URL(request.url).protocol === "https:";
     return json({ok:true},200,{"Set-Cookie":`agent_session=${session}; HttpOnly; SameSite=${secure?"None":"Lax"}; Path=/api/agent; Max-Age=28800${secure?"; Secure":""}`});
@@ -587,6 +587,20 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     }
     const id=str(data.memberId,64);
     if (!await env.DB.prepare("SELECT 1 FROM agent_team WHERE memberId=? AND partnerId=?").bind(id,agent.id).first()) throw new HttpError(403,"无权管理该账号");
+    if (data.action === "resetPassword") {
+      await limit(env,request,"team-reset-"+agent.id,20,3600);
+      const password=data.password;
+      if (typeof password!=="string" || password.trim().length<12 || password.length>256)
+        throw new HttpError(400,"密码需为 12 至 256 位");
+      const salt=crypto.randomUUID().replaceAll("-","");
+      const digest=await deriveAgentPassword(password,salt);
+      await env.DB.batch([
+        env.DB.prepare("UPDATE agent_credentials SET salt=?,passwordHash=?,iterations=100000 WHERE agentId=?").bind(salt,digest,id),
+        env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
+        env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('team_password_reset',?,?)").bind(id,now),
+      ]);
+      return json({ok:true});
+    }
     if (data.action === "status" && (data.status === "active" || data.status === "disabled")) {
       await env.DB.batch([
         env.DB.prepare("UPDATE agents SET status=? WHERE id=?").bind(data.status,id),
