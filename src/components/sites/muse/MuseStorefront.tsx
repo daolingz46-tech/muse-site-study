@@ -643,7 +643,6 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           <Mail size={17} /> <span>邮箱查订单</span>
         </button>
       </header>
-      <VisitSourceQuestion />
 
       <main className="muse-product-layout" id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
         <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
@@ -830,6 +829,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             </div>
             </div>
           </div>
+          <VisitSourceQuestion />
           <dialog ref={checkoutRef} className="muse-buy" aria-label="订单与支付"
             onCancel={event => { event.preventDefault(); closeCheckout(); }}
             onClick={event => {
