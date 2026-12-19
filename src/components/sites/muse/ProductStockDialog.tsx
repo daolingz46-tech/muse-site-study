@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { isMuseAccount, parseStockCards } from "@/lib/stock-cards";
+import { useMemo, useEffect, useRef, useState, type FormEvent } from "react";
 import { BookOpen, CalendarDays, PackagePlus, X } from "lucide-react";
 
 type Batch = {
@@ -32,7 +33,9 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
   const current = options?.batches[index];
   const gemini = item.key==="geminiPro3m";
   const limited = item.key==="muse310";
-  const lines=cards.split(/\r?\n/).filter(x=>x.trim()).length;
+  const muse=isMuseAccount(item.key);
+  const parsed=useMemo(()=>parseStockCards(item.key,cards),[item.key,cards]);
+  const lines=parsed.cards.length;
 
   function loadBatch(batch?: Batch) {
     setContent(batch?.content ?? "");
@@ -62,7 +65,7 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
   }
   async function submit(event:FormEvent) {
     event.preventDefault();
-    if (busy || !options || done) return;
+    if (busy || !options || done || parsed.error) return;
     setBusy(true); setError("");
     try {
       const result=await api("product-stock",{
@@ -93,9 +96,12 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
           </select>
           <small>仅影响该批次未发出的卡密，已发送的邮件保持原样。</small>
         </label> : <>
-          <label>{limited?"绝版账号":"卡密内容"} · {lines} / 50 份
-            <textarea required autoComplete="off" spellCheck={false} rows={4} maxLength={28000} value={cards}
-              onChange={e=>setCards(e.target.value)} placeholder={limited?"每行一个账号，格式为 邮箱----取码网址":"每行一份完整卡密，请勿导入已发出的内容"}/>
+          <label>{muse?"Muse 账号":"卡密内容"} · {lines} / {parsed.limit} 份
+            <textarea required autoComplete="off" spellCheck={false} rows={4} maxLength={muse?600000:28000} value={cards}
+              onChange={e=>{setCards(e.target.value);setError("");}} placeholder={muse?"邮箱----接码网址\n或分两行粘贴：\n邮箱\n接码网址":"每行一份完整卡密，请勿导入已发出的内容"}/>
+            {muse && <small>每份含邮箱和接码网址，可同行或相邻两行，支持空格、制表符和分隔线。</small>}
+            {parsed.error ? <small className="entry-invalid" role="alert">{parsed.error}</small> :
+              lines>0 && <small role="status">已识别 {lines} 份{muse?"完整账号":"卡密"}，本次重复 {parsed.count-lines} 份</small>}
             {limited && <small>只入库账号。核款后仍为每份账号采购一张 30 次充值卡。</small>}
           </label>
           {gemini && <label>兑换地址<input required type="url" pattern="https://.+" maxLength={500} placeholder="https://" value={redeemUrl} onChange={e=>setUrl(e.target.value)}/></label>}
@@ -120,7 +126,7 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
       </fieldset>
       {error && <p role="alert">{error}</p>}
       <footer><button type="button" disabled={busy} onClick={close}>取消</button>
-        <button className="wb-primary" disabled={busy || !source || !content.trim() || (!editing && (!lines || lines>50))}>
+        <button className="wb-primary" disabled={busy || !source || !content.trim() || (!editing && (!lines || !!parsed.error))}>
           {busy?"保存中…":editing?"更新本批教程":`确认入库 ${lines} 份`}
         </button>
       </footer>

@@ -1015,7 +1015,7 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
     <div hidden={tab!=="import"}><InventoryManager onChange={refresh}/><GeminiInventoryImport onChange={refresh}/></div>
     {tab==="manage" && <><ProductManager api={api}/><NavigationEditor/></>}
     {entry && <ProductStockDialog item={entry.item} editing={entry.editing} api={api} refresh={refresh} close={()=>setEntry(null)}/>}
-    {selection && <StockCards key={selection.index} batch={selection.batches[selection.index]} title={selection.title}
+    {selection && <StockCards refresh={refresh} key={selection.index} batch={selection.batches[selection.index]} title={selection.title}
       batches={selection.batches} switchBatch={index=>select({...selection,index})} close={()=>select(null)}/>}
   </div>;
 }
@@ -1024,13 +1024,31 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
 type StockBatch = { expired:boolean; expiresOn:string|null; product:string; tradeNo:string; available:number };
 type StockCard = { id: string; card: string };
 
-function StockCards({ batch, title, batches, switchBatch, close }: {
+function StockCards({ batch, title, batches, switchBatch, close, refresh }: {
+  refresh: () => void;
   batch: StockBatch; title: string; batches: StockBatch[]; switchBatch: (index:number)=>void; close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [cards, setCards] = useState<StockCard[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [selected,setSelected]=useState<Set<string>>(new Set());
+  const [deleting,setDeleting]=useState(false);
+  const [notice,setNotice]=useState("");
+  async function remove(ids:string[]) {
+    if (deleting || !ids.length || !window.confirm(`确认删除「${title}」的 ${ids.length} 份库存？\n本次仅删除选中的卡密，删除后无法撤销。`)) return;
+    setDeleting(true);
+    setNotice("");
+    try {
+      const result=await api("inventory-delete",{product:batch.product,tradeNo:batch.tradeNo,ids},45000);
+      const removed=new Set(ids);
+      setCards(previous=>previous?.filter(item=>!removed.has(item.id)) ?? null);
+      setSelected(new Set());
+      setNotice(`已删除 ${result.deleted} 份库存`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "删除结果未确认，请重新打开明细核对。");
+    } finally { setDeleting(false); refresh(); }
+  }
   const [feedback, setFeedback] = useState({ id: "", message: "" });
   useEffect(() => {
     const panel = dialog.current!;
@@ -1052,26 +1070,45 @@ function StockCards({ batch, title, batches, switchBatch, close }: {
   const term = query.trim().toLowerCase();
   const matches = cards?.map((item, index) => ({ ...item, number: index + 1 }))
     .filter(item => item.card.toLowerCase().includes(term));
-  return <dialog className="wb-stock-dialog" ref={dialog} aria-labelledby="stock-title" onCancel={close}>
+  return <dialog className="wb-stock-dialog" ref={dialog} aria-labelledby="stock-title" onCancel={event=>{if(deleting) event.preventDefault();else close();}}>
     <header>
       <h3 id="stock-title">{title}</h3>
-      <button type="button" aria-label="关闭卡密明细" onClick={close}><X size={20}/></button>
+      <button type="button" disabled={deleting} aria-label="关闭卡密明细" onClick={close}><X size={20}/></button>
     </header>
     <div className="wb-stock-meta">采购单 {batches.length===1 ? batch.tradeNo || "未记录" :
-      <select aria-label="切换采购批次" value={batches.indexOf(batch)} onChange={e=>switchBatch(Number(e.target.value))}>
-        {batches.map((b,i)=><option key={i} value={i}>{b.expired && "已暂停 · "}{b.tradeNo} · {b.available} 份</option>)}
+      <select disabled={deleting} aria-label="切换采购批次" value={batches.indexOf(batch)} onChange={e=>switchBatch(Number(e.target.value))}>
+        {batches.map((b,i)=><option key={i} value={i}>{b.expired && "已暂停 · "}{b.tradeNo} · {batch===b && cards?cards.length:b.available} 份</option>)}
       </select>} · {cards ? `${batch.expired?"教程已过期，暂停发货":"可用"} ${cards.length} 份` : "库存明细"}</div>
     {error ? <p role="alert">{error}</p> : !cards ? <p role="status">正在读取卡密…</p> : <>
       <label><Search size={16}/><input type="search" placeholder="搜索账号或卡密" aria-label="搜索账号或卡密"
-        autoComplete="off" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}/>
+        autoComplete="off" spellCheck={false} disabled={deleting} value={query} onChange={event=>{setQuery(event.target.value);setSelected(new Set());}}/>
         <span>{matches?.length} / {cards.length}</span>
       </label>
+      <div className="stock-select">
+        <button type="button" disabled={deleting || !matches?.length} onClick={()=>{
+          setSelected(selected.size ? new Set() : new Set(matches?.slice(0,500).map(item=>item.id)));
+        }}>{selected.size?"取消选择":matches && matches.length>500?"选择前 500 份":term?"全选搜索结果":"全选本批"}</button>
+        <button type="button" className="stock-remove" disabled={deleting || !selected.size}
+          onClick={()=>void remove([...selected])}>{deleting?"删除中…":`删除所选（${selected.size}）`}</button>
+      </div>
+      {notice && <span role="status">{notice}</span>}
       <ol>
         {matches?.map(item => <li key={item.id}>
+          <input type="checkbox" checked={selected.has(item.id)} aria-label={`选择第 ${item.number} 份`}
+            disabled={deleting || (selected.size>=500 && !selected.has(item.id))}
+            onChange={event=>{
+              const next=new Set(selected);
+              if(event.target.checked) next.add(item.id); else next.delete(item.id);
+              setSelected(next);
+            }}/>
           <span>{item.number}</span><code>{item.card}</code>
-          <button type="button" onClick={() => void copy(item)}><Copy size={14}/>
-            {feedback.id === item.id ? feedback.message : "复制"}
-          </button>
+          <div className="stock-row-actions">
+            <button type="button" onClick={() => void copy(item)}><Copy size={14}/>
+              {feedback.id === item.id ? feedback.message : "复制"}
+            </button>
+            <button type="button" disabled={deleting} className="stock-remove" aria-label={`删除第 ${item.number} 份`}
+              onClick={()=>void remove([item.id])}><Trash2 size={14}/>删除</button>
+          </div>
         </li>)}
       </ol>
       {!matches?.length && <p role="status">{cards.length ? "没有匹配的账号或卡密" : "该批次已无可用库存"}</p>}

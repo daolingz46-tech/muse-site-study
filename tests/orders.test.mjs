@@ -1542,7 +1542,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const batch = { product: "gpt:G24433963", tradeNo: "TEST-DETAIL" };
     assert.equal((await call(path,batch)).status,401);
     assert.equal((await call(path,{},session)).status,400);
-    const orderId = (await db.prepare("SELECT id FROM orders LIMIT 1").first()).id;
+    const orderId = (await db.prepare("SELECT id FROM orders WHERE NOT EXISTS (SELECT 1 FROM inventory_cards WHERE orderId=orders.id) LIMIT 1").first()).id;
     for (const [product,tradeNo,assigned,reserved] of [
       ["muse310",batch.tradeNo,null,null], [batch.product,"OTHER",null,null],
       [batch.product,batch.tradeNo,orderId,null], [batch.product,batch.tradeNo,null,orderId],
@@ -1754,6 +1754,39 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call(url,{tabs},session)).status,200);
     assert.deepEqual((await call("/api/navigation")).data.tabs,tabs);
   });
+  await t.test("Muse 同行、跨行、表格批量入库，删除只允许同批未占用卡密",async()=>{
+    const key="museWarranty";
+    const put=(cards,plan=key)=>call("/api/admin/product-stock",{key:plan,action:"import",content:"测试说明",cards},session);
+    const pair=i=>"pair"+i+"@example.com----https://example.com/otp/"+i;
+    const invalid=await put(pair(1)+"\nmissing@example.com");
+    assert.equal(invalid.status,400);
+    assert.match(invalid.data.message,/第 2 行/);
+    assert.equal((await put("https://example.com/otp/2")).status,400);
+    assert.equal((await put(pair(1)+"\n"+pair(1)+"x")).status,400);
+    const sample=[pair(1),"邮箱：pair2@example.com\r\n\r\n接码网址：https://example.com/otp/2","pair3@example.com\thttps://example.com/otp/3","pair4@example.com | https://example.com/otp/4",pair(1)];
+    const cards=sample.concat(Array.from({length:495},(_,i)=>pair(i+5))).join("\n");
+    assert.deepEqual((await put(cards)).data,{added:499,skipped:1});
+    assert.deepEqual((await put("pair2@example.com\nhttps://example.com/otp/2","muse310")).data,{added:0,skipped:1});
+    const product="owner:museWarranty";
+    const {tradeNo}=await db.prepare("SELECT tradeNo FROM inventory_cards WHERE product=? AND card=?").bind(product,pair(1)).first();
+    const list=async()=> (await call("/api/admin/inventory-cards",{product,tradeNo},session)).data.items;
+    const rows=await list();
+    assert.equal(rows.length,499);
+    assert.ok(rows.some(r=>r.card===pair(2)));
+    const ids=rows.map(r=>r.id);
+    const path="/api/admin/inventory-delete";
+    const remove=(selected,extra={})=>call(path,{product,tradeNo,ids:selected,...extra},session);
+    assert.equal((await call(path,{product,tradeNo,ids})).status,401);
+    assert.equal((await remove(ids,{tradeNo:"OTHER"})).status,409);
+    assert.equal((await remove([])).status,400);
+    await db.prepare("UPDATE inventory_cards SET batchOrderId=(SELECT id FROM orders LIMIT 1) WHERE id=?").bind(ids[0]).run();
+    assert.equal((await remove(ids)).status,409);
+    assert.equal((await list()).length,498);
+    await db.prepare("UPDATE inventory_cards SET batchOrderId=NULL WHERE id=?").bind(ids[0]).run();
+    assert.equal((await remove([ids[0]])).data.deleted,1);
+    assert.equal((await remove(ids.slice(1))).data.deleted,498);
+    assert.equal((await list()).length,0);
+  });
   await t.test("按商品入库、教程过期暂停、更新后仅按原库存交付一次", async () => {
     const cookie=(await call("/api/admin/login",{password})).cookie;
     const path="/api/admin/product-stock",key="gmailAccount";
@@ -1806,6 +1839,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
       await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt) VALUES(?,'muse310',?,?,?,?)").bind(randomUUID(),card,card,"fixture",Date.now()).run();
       const { id, amountCents, title } = (await create()).data;
       assert.equal(amountCents, 5500);
+      const available = await db.prepare("SELECT id,tradeNo FROM inventory_cards WHERE product='muse310' AND batchOrderId IS NULL AND orderId IS NULL").first();
+      assert.equal((await call("/api/admin/inventory-delete",{product:"muse310",tradeNo:available.tradeNo,ids:[available.id]},cookie)).status,409);
       assert.match(title, /绝版号.*无封号记录超稳老号/);
       assert.equal((await call("/api/admin/supplier-deliver",{id},cookie)).status,409);
       const confirm = () => call("/api/admin/update",{id,action:"confirm"},cookie);

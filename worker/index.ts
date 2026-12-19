@@ -1,3 +1,4 @@
+import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
 import { muse310 } from "../src/lib/products";
 import { memberShare, type EarningsEstimate, type ShareMode } from "../src/lib/agent-earnings";
 import { secureResponse } from "./security-headers";
@@ -1204,8 +1205,36 @@ async function stockTemplate(env: Env, key: string) {
   throw new HttpError(400,"请选择在售商品");
 }
 
+async function deleteStockCards(env: Env, request: Request) {
+  const { product, tradeNo, ids } = await body(request, 64000);
+  if (typeof product !== "string" || !product || typeof tradeNo !== "string" ||
+      !Array.isArray(ids) || !ids.length || ids.length > 500 || new Set(ids).size !== ids.length ||
+      ids.some(id=>typeof id!=="string" || !id || id.length>100)) {
+    throw new HttpError(400,"请选择同一批次的 1–500 份库存");
+  }
+  // Recheck the entire selection and outstanding limited-account demand in the write statement.
+  const deleted = await env.DB.prepare(`WITH chosen AS MATERIALIZED (
+    SELECT c.id,c.guideExpired FROM guided_inventory c
+    WHERE c.product=? AND c.tradeNo=? AND c.id IN (SELECT value FROM json_each(?))
+      AND c.orderId IS NULL AND c.batchOrderId IS NULL
+      AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE inventoryId=c.id)
+      AND NOT EXISTS (SELECT 1 FROM muse310_pairs WHERE inventoryId=c.id)
+  )
+  DELETE FROM inventory_cards WHERE id IN (SELECT id FROM chosen)
+    AND (SELECT COUNT(*) FROM chosen)=?
+    AND (? <> 'muse310' OR NOT EXISTS(SELECT 1 FROM chosen WHERE guideExpired=0) OR
+      (SELECT COUNT(*) FROM current_inventory WHERE product='muse310' AND orderId IS NULL AND batchOrderId IS NULL)
+        >= (SELECT COUNT(*) FROM chosen WHERE guideExpired=0) +
+          (SELECT COALESCE(SUM(quantity),0) FROM orders WHERE supplierPlan='muse310'
+           AND (status='reported' OR (status='pending' AND expiresAt>?) OR
+             (status='processing' AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id)))))
+  `).bind(product,tradeNo,JSON.stringify(ids),ids.length,product,Date.now()).run();
+  if (!deleted.meta.changes) throw new HttpError(409,"库存已变化或有订单占用，本次未删除。请重新查看库存。");
+  return json({deleted:deleted.meta.changes});
+}
+
 async function manageStock(env: Env, request: Request) {
-  const input = await body(request, 128000);
+  const input = await body(request, 2500000);
   const key = str(input.key,150);
   const template = await stockTemplate(env,key);
   const keys = catalogStockKeys(key);
@@ -1237,25 +1266,34 @@ async function manageStock(env: Env, request: Request) {
     return json({ok:true});
   }
   if (input.action!=="import" || typeof input.cards!=="string") throw new HttpError(400,"请填写卡密");
-  const lines = input.cards.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
-  const cards = [...new Set(lines)];
-  if (!cards.length || lines.length>50 || cards.some(card=>card.length>4000 || /[\x00-\x1f]/.test(card))) throw new HttpError(400,"每批 1–50 行，每行一份完整卡密，最多 4000 字");
-  if (key===muse310.id && cards.some(card=>!/^[^\s@]+@[^\s@]+----https?:\/\/\S+$/.test(card) || !URL.canParse(card.slice(card.indexOf("----")+4)))) {
-    throw new HttpError(400,"绝版号请按 邮箱----取码网址 填写，充值 CDK 仍在核款后采购");
-  }
+  const {cards,count,error}=parseStockCards(key,input.cards);
+  if (error || !cards.length) throw new HttpError(400,error || "请填写完整的卡密");
   const url = str(input.redeemUrl,500);
   if (key===geminiPro.id && (!URL.canParse(url) || new URL(url).protocol!=="https:" || new URL(url).username || new URL(url).password || cards.some(c=>c.length>256))) {
     throw new HttpError(400,"请填写 HTTPS 兑换网址，每张兑换码最多 256 字");
   }
   const product=cardProduct(key), tradeNo="IN-"+crypto.randomUUID();
-  const inserts=await Promise.all(cards.map(async card=>env.DB.prepare(`INSERT OR IGNORE INTO inventory_cards
-    (id,product,tradeNo,card,cardHash,instruction,createdAt)
-    SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE card=?)`)
-    .bind(crypto.randomUUID(),product,tradeNo,card,await hash(card),key===geminiPro.id?url:content,now,card)));
+  const entries=await Promise.all(cards.map(async card=>({
+    id:crypto.randomUUID(),card,hash:await hash(card),
+    email:isMuseAccount(key) ? card.slice(0,card.indexOf("----")).toLowerCase() : null,
+  })));
+  // Use bounded JSON parameters rather than one database query per credential.
+  const inserts=[];
+  for (let i=0;i<entries.length;i+=25) {
+    inserts.push(env.DB.prepare(`INSERT OR IGNORE INTO inventory_cards
+      (id,product,tradeNo,card,cardHash,instruction,createdAt)
+      SELECT j.value->>'id',?,?,j.value->>'card',j.value->>'hash',?,?
+      FROM json_each(?) j
+      WHERE NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE card=(j.value->>'card'))
+      AND ((j.value->>'email') IS NULL OR NOT EXISTS (
+        SELECT 1 FROM inventory_cards c WHERE c.product IN ('muse310','owner:museWarranty','muse-7day')
+        AND lower(substr(c.card,1,instr(c.card,'----')-1))=(j.value->>'email')
+      ))`).bind(product,tradeNo,key===geminiPro.id?url:content,now,JSON.stringify(entries.slice(i,i+25))));
+  }
   const result = await env.DB.batch([...inserts,env.DB.prepare(`INSERT INTO inventory_guides(product,tradeNo,content,expiresOn,updatedAt)
     SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM inventory_cards WHERE product=? AND tradeNo=?)`).bind(product,tradeNo,content,expires,now,product,tradeNo)]);
   const added=result.slice(0,-1).reduce((n,r)=>n+r.meta.changes,0);
-  return json({added,skipped:lines.length-added});
+  return json({added,skipped:count-added});
 }
 
 
@@ -1337,7 +1375,7 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
   if (!claim.meta.changes) throw new HttpError(409, "邮件正在发送，请刷新订单");
   const loginGuide = !hasGuide && order.supplierPlan === "plus15Day" ? "登录步骤：\n1. 打开 ChatGPT 登录页面，输入邮件中的账号和密码。\n2. 将邮件中的 2FA 密钥输入 https://2fa.fun/ 或 https://2fa.live/，获取一次性验证码。\n3. 在登录页面输入验证码。请勿换绑、修改密码或 2FA，否则供货商不再提供质保。" : "";
   const basicMuse = order.product === "muse" && order.supplierPlan === "museBasic";
-  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: task.card, preserveCard: manual || order.supplierPlan === muse310.id || order.quantity > 1 || order.supplierPlan === codexPhone.id || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", support && order.supplierPlan !== muse310.id ? task.instruction?.replaceAll("联系店主","联系售后") : task.instruction || "", order.product === "muse" && !basicMuse && order.supplierPlan !== muse310.id ? (order.supplierPlan === "museWarranty" ? "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport && !support ? task.tradeNo! : undefined });
+  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: task.card, preserveCard: (manual && order.supplierPlan !== "museWarranty") || order.supplierPlan === muse310.id || order.quantity > 1 || order.supplierPlan === codexPhone.id || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", support && order.supplierPlan !== muse310.id ? task.instruction?.replaceAll("联系店主","联系售后") : task.instruction || "", order.product === "muse" && !basicMuse && order.supplierPlan !== muse310.id ? (order.supplierPlan === "museWarranty" ? "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport && !support ? task.tradeNo! : undefined });
   const historyId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sending',?)").bind(historyId, id, text, Date.now()).run();
   try { await sendEmail(env, `supplier-delivery:${id}`, `${order.title} · 订单 ${order.code}`, html, text, recipient, [], "buyer_delivery"); }
@@ -1863,6 +1901,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({ available: count?.available || 0, basicAvailable: basic?.available || 0, gpt:groups.results });
   }
   if (path === "/api/admin/product-stock" && request.method === "POST") return manageStock(env,request);
+  if (path === "/api/admin/inventory-delete" && request.method === "POST") return deleteStockCards(env,request);
   if (path === "/api/admin/inventory-cards" && request.method === "POST") {
     const { product, tradeNo } = await body(request);
     if (typeof product !== "string" || !product || typeof tradeNo !== "string") {
