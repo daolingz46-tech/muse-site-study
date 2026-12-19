@@ -1160,3 +1160,8 @@ label.muse-offer:active { transform: translateY(0) scale(.988); }
 .support-contact a { display:flex; align-items:center; gap:12px; }
 .support-contact img { width:100px; height:auto; }
 .support-open { display:inline-flex; align-items:center; gap:4px; margin-bottom:10px; background:#eef4ff; color:#214cb1; border-radius:20px; padding:7px 12px; cursor:pointer; font-size:13px; font-weight:600; }
+.email-results article { padding:14px; border:1px solid #dbe4f1; border-radius:14px; background:#f8faff; color:#243550; font-size:14px; }
+.email-results article > div { display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:6px; }
+.email-results article b,.email-results summary { color:#2356b6; flex-shrink:0; }
+.email-results summary { margin-top:8px; cursor:pointer; }
+.email-results small { color:#536680; line-height:1.6; }
