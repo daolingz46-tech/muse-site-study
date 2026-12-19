@@ -9,6 +9,7 @@ import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder 
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
+import { SupportContact, type Contact } from "./SupportContact";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
 import { orderedTabs, storeTabs } from "@/lib/store-tabs";
 import "./muse.css";
@@ -107,7 +108,7 @@ const terms = [
   { title: "7 天封号质保", body: "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。有问题请保留订单号和截图联系支持。" },
   { title: "商品内容", body: `${formatMoney(accountPriceCents)} 元包含 1 个 Muse AI 成品账号及该账号的 10 亿 Token，无需另购此额度。` },
   { title: "邮箱交付", body: "店主确认收款后准备成品账号卡密，发送到你填写的邮箱，请核对邮箱地址。" },
-  { title: "首次登录", body: "请按交付邮件登录并检查 Token 额度。如需更改账号安全资料或无法登录，请联系店主。" },
+  { title: "首次登录", body: "请按交付邮件登录并检查 Token 额度。如需更改账号安全资料或无法登录，请联系售后。" },
 ];
 const assetBase = process.env.NEXT_PUBLIC_BASE_PATH || "";
 const canonicalStore = "https://musetoken.store/";
@@ -315,7 +316,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   } else if (product === "gmail") {
     purchaseTerms = [
       { title: "商品内容", body: "Gmail 邮箱成品号，请用手机 Gmail App 登录并检查收件。桌面端登录以实际账号为准。" },
-      { title: "首次登录及售后", body: "请在收到邮件后尽快检查，如有登录或收件问题，请联系店主。" },
+      { title: "首次登录及售后", body: "请在收到邮件后尽快检查，如有登录或收件问题，请联系售后。" },
     ];
   } else if (product === "mail") {
     purchaseTerms = [
@@ -328,7 +329,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       { title: "交付方式", body: "核实收款后通过邮箱交付，请仔细核对收件邮箱。" },
     ] : gptPlanId === "vietnamPlus30" ? [
       { title: "商品内容", body: "个人独享成品号，已开通 1 个月 GPT Plus，无需绑定付款卡。" },
-      { title: "1 个月全程质保", body: "店铺提供 1 个月全程质保。出现问题请凭订单号联系店主。" },
+      { title: "1 个月全程质保", body: "店铺提供 1 个月全程质保。出现问题请凭订单号联系售后。" },
       { title: "首次使用", body: "核实收款后发送账号、密码和 2FA 资料。请妥善保管，登录时如需验证请按邮件操作。" },
     ] : [
       { title: "商品内容", body: "为你的 Free 账号充值，不能覆盖 Go、Plus 或 Pro 等已有订阅。" },
@@ -357,27 +358,36 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const notify = useCallback((message: string) => setNotification(message), []);
   const referralCheck = useRef<Promise<boolean>>(Promise.resolve(true));
   const retryReferralCheck = useRef<(() => Promise<boolean>) | null>(null);
+  const [refContact,setRefContact]=useState<Contact>();
+  const contact=activeOrder ? activeOrder.support : refContact;
   const temporaryReferral = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const code = new URLSearchParams(window.location.search).get("ref");
+    let code = new URLSearchParams(window.location.search).get("ref");
     if (!code) {
       const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
       if (isDirectVisit(navigation?.type, document.referrer, window.location.origin)) {
         try { sessionStorage.removeItem("store-referral"); } catch { /* Storage may be disabled. */ }
+        return;
       }
-      return;
+      try {code=storedReferralCode(sessionStorage) ?? null;} catch {return;}
     }
-    if (!/^[a-f0-9]{32}$/.test(code)) return;
+    if (!code || !/^[a-f0-9]{32}$/.test(code)) return;
+    const sourceCode=code;
     const visitedAt = Date.now();
-    const verify = async () => {
+    const verify = async (code=sourceCode):Promise<boolean> => {
       try {
         const response = await fetch(storeApiUrl(`/api/referral?code=${encodeURIComponent(code)}`), { cache: "no-store", signal: AbortSignal.timeout(8000) });
         if (!response.ok) return false;
         const data: unknown = await response.json();
         if (!data || typeof data !== "object" || !("valid" in data) || typeof data.valid !== "boolean") return false;
         if (data.valid) {
+          setRefContact((data as {support?:Contact}).support);
           try { rememberReferral(sessionStorage, code, visitedAt); }
           catch { temporaryReferral.current = code; }
+        } else {
+          let previous;
+          try {previous=storedReferralCode(sessionStorage);} catch {return true;}
+          if (previous && previous!==code) return verify(previous);
         }
         return true;
       } catch { return false; }
@@ -694,6 +704,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             </div>}
             <div key={isMuseGroup ? product : isPhone ? "phone" : "single"} className={`muse-subpanel-motion ${isMuseGroup && navMotion.scope === "sub" ? `is-dir-${navMotion.dir}` : ""}`}>
             <header className="muse-checkout-heading">
+              {refContact && <button type="button" className="support-open" onClick={()=>setDialog("support")}>联系售后 <ArrowUpRight size={14}/></button>}
               <h1 id="muse-checkout-title">{isPhone ? "Codex 接码" : isGemini ? "Gemini Pro 3 个月" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
               <p className="muse-subtitle">{isPhone ? "独立商品 · 核款后邮件交付" : isGemini ? "兑换码（CDK） · 无需绑定付款卡" : product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 + 10亿 Token"}</p>
             </header>
@@ -896,6 +907,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   </div>
                 </div>
               </div>
+              {refContact && <SupportContact contact={refContact}/>}
               <div className="muse-agreement">
                 <label><input type="checkbox" checked={accepted} onChange={event => { setAccepted(event.target.checked); setError(""); }} />
                   <span className="muse-checkbox-art">{accepted && <Check size={11} strokeWidth={3}/>}</span><span>我已阅读并同意</span></label>
@@ -909,11 +921,11 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
             </div>
-          </div> : step === "notice" ? <PurchaseNotice title={isGemini ? geminiPro.title + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => selectProduct(product)} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </div> : step === "notice" ? <PurchaseNotice support={refContact} title={isGemini ? geminiPro.title + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => selectProduct(product)} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
         </section>
       </main>
 
-      <footer className="muse-footer"><span>© 2026 {storeName}</span><button className="muse-support-link" type="button" onClick={() => { setRequestText(""); setRequestError(""); requestId.current = ""; setDialog("request"); }}>没有想要的？告诉我们</button><button className="muse-support-link" type="button" onClick={() => setDialog("support")}>联系支持 · QQ：{supportQQ} <ArrowUpRight size={12}/></button></footer>
+      <footer className="muse-footer"><span>© 2026 {storeName}</span><button className="muse-support-link" type="button" onClick={() => { setRequestText(""); setRequestError(""); requestId.current = ""; setDialog("request"); }}>没有想要的？告诉我们</button><button className="muse-support-link" type="button" onClick={() => setDialog("support")}>{contact ? "联系售后" : "联系支持 · QQ："+supportQQ} <ArrowUpRight size={12}/></button></footer>
 
       {dialog && <dialog ref={dialogRef} className="muse-dialog" aria-labelledby="muse-dialog-title" onCancel={() => setDialog(null)} onClick={event => {
         if (event.target !== event.currentTarget) return;
@@ -929,16 +941,17 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           </> : dialog === "terms" ? <>
             <h2 id="muse-dialog-title">购买须知</h2>
             <p className="muse-dialog-subtitle">{productTitle}</p>
+            {refContact && <SupportContact contact={refContact}/>}
             <ul className="muse-terms-list">{purchaseTerms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
             <button className="muse-primary" type="button" onClick={() => setDialog(null)}>关闭</button>
           </> : dialog === "support" ? <>
             <h2 id="muse-dialog-title">联系支持</h2>
-            <p className="muse-dialog-subtitle">复制 QQ 号，在 QQ 中搜索添加</p>
+            {contact ? <SupportContact contact={contact}/> : <><p className="muse-dialog-subtitle">复制 QQ 号，在 QQ 中搜索添加</p>
             <p className="muse-support-number">QQ：{supportQQ}</p>
             <button className="muse-primary" type="button" onClick={async () => {
               try { await navigator.clipboard.writeText(supportQQ); setDialog(null); notify("QQ 号已复制"); }
               catch { notify("请选中 QQ 号手动复制"); }
-            }}>复制 QQ 号</button>
+            }}>复制 QQ 号</button></>}
           </> : <>
             <h2 id="muse-dialog-title">邮箱查订单</h2>
             <EmailOrders open={openOrder}/>
@@ -951,7 +964,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             </form>
             </details>
             {orderError && <p className="muse-error" role="alert">{orderError}</p>}
-            {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {{ pending: "待付款", reported: "等待核实到账", processing: "已收款，处理中", complete: "订单已完成", expired: "订单已超时", cancelled: "订单已取消" }[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>成品账号卡密会发到下单邮箱；订单状态可在原下单浏览器或用完整订单编号查询。需要协助请联系 QQ：{supportQQ}。</p></div>}
+            {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {{ pending: "待付款", reported: "等待核实到账", processing: "已收款，处理中", complete: "订单已完成", expired: "订单已超时", cancelled: "订单已取消" }[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>成品账号卡密会发到下单邮箱；订单状态可在原下单浏览器或用完整订单编号查询。{!orderSummary.support && "需要协助请联系 QQ："+supportQQ+"。"}</p>{orderSummary.support && <SupportContact contact={orderSummary.support}/>} </div>}
             {savedOrders.length > 0 ? <div className="muse-saved-orders"><h3>已保存的订单 · 无需复制</h3>{savedOrders.map(saved => <button key={saved.id} type="button" onClick={async () => { try { openOrder(await lookupStoreOrder(saved.id, saved.token)); } catch { setOrderError("订单暂时无法打开，请稍后重试"); } }}><ShoppingBag size={14}/><span>{saved.code} · {saved.title}</span><ArrowRight size={15}/></button>)}</div> : <RecentOrders orders={orders} onOpen={openOrder}/>}
           </>}
       </dialog>}

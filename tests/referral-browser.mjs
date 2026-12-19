@@ -15,7 +15,7 @@ try {
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     if (url.pathname === "/api/referral") return referralServiceDown
       ? route.fulfill({ status: 503, headers, json: {} })
-      : route.fulfill({ headers, json: { valid: url.searchParams.get("code") !== invalidAgent } });
+      : route.fulfill({ headers, json: { valid: url.searchParams.get("code") !== invalidAgent, support:url.searchParams.get("code")===agentA?{wechat:"test_user",qq:"1234567",qrKey:"demo"}:{wechat:"other_user",qq:"",qrKey:null} } });
     if (url.pathname === "/api/availability") return route.fulfill({ headers, json: { stock: {} } });
     if (url.pathname === "/api/visit") return route.fulfill({ headers, json: { ok: true } });
     if (url.pathname === "/api/orders") {
@@ -26,8 +26,16 @@ try {
   });
   await page.goto(`${base}/?ref=${agentA}`);
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("store-referral") || "null")?.code)).toBe(agentA);
+  await page.getByText("联系售后",{exact:true}).first().click();
+  const support=page.locator("dialog .support-contact");
+  await expect(support).toContainText("test_user");
+  await expect(support).toContainText("1234567");
+  await expect(support.locator("img")).toHaveCount(1);
+  await page.keyboard.press("Escape");
   await page.goto(`${base}/?ref=${agentC}`);
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("store-referral") || "null")?.code)).toBe(agentC);
+  await expect(page.locator(".support-contact")).toContainText("other_user");
+  await expect(page.locator(".support-contact img")).toHaveCount(0);
   const invalidResponse = page.waitForResponse(response => response.url().includes("/api/referral"));
   await page.goto(`${base}/?ref=${invalidAgent}`);
   await invalidResponse;

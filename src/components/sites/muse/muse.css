@@ -1153,3 +1153,10 @@ label.muse-offer:active { transform: translateY(0) scale(.988); }
 @media(max-width:600px) {
   .muse-storefront .muse-orders-link { min-height:38px; font-size:13px; padding:0 13px; }
 }
+.support-contact { display:grid; gap:10px; border:1px solid #d9e4fa; border-radius:14px; background:#f6f9ff; color:#1c345c; padding:14px; font-size:14px; margin:12px 0; text-align:left; }
+.support-contact > div { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.support-contact span { overflow-wrap:anywhere; user-select:all; }
+.support-contact button,.support-contact a { color:#214cb1; font-weight:600; cursor:pointer; flex-shrink:0; }
+.support-contact a { display:flex; align-items:center; gap:12px; }
+.support-contact img { width:100px; height:auto; }
+.support-open { display:inline-flex; align-items:center; gap:4px; margin-bottom:10px; background:#eef4ff; color:#214cb1; border-radius:20px; padding:7px 12px; cursor:pointer; font-size:13px; font-weight:600; }
