@@ -262,6 +262,8 @@ function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview}:{
   </form>;
 }
 
+const teamLogin="https://musetoken.store/agent/";
+
 function TeamManager({agentId}:{agentId:string}) {
   const estimates=useEstimates(agentId,true);
   const [data,setData]=useState<TeamData|null>(null);
@@ -284,15 +286,29 @@ function TeamManager({agentId}:{agentId:string}) {
     return ()=>{active=false;};
   },[read]);
   const member=data?.members.find(m=>m.id===selected) ?? data?.members[0];
-  async function save(input:object,form?:HTMLFormElement) {
+  const [issued,setIssued]=useState<{id:string;password:string}|null>(null);
+  const password=issued?.id===member?.id?issued?.password:undefined;
+  useEffect(()=>{
+    if (!issued) return;
+    const timer=setTimeout(()=>setIssued(null),300000);
+    return ()=>clearTimeout(timer);
+  },[issued]);
+  async function copy(text:string,message:string) {
+    try {await navigator.clipboard.writeText(text);setNotice(message);}
+    catch {window.prompt("请手动复制",text);}
+  }
+  async function save(input:object,form?:HTMLFormElement,newPassword?:string) {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const result=await agentRequest("/api/agent/team",{...input,expectedAgentId:agentId}) as {id?:string};
       if (result.id) {setSelected(result.id);setCreating(false);form?.reset();}
+      if (newPassword && (result.id || member)) {
+        setIssued({id:result.id ?? member!.id,password:newPassword});
+      }
       setData(await read());
       if (form) {setBulk("");setRevision(n=>n+1);}
-      setNotice(result.id?"账号已创建，请设置各商品佣金后再分享链接。":"已保存，历史订单不变。");
+      setNotice(newPassword ? "" : "已保存，历史订单不变。");
     } catch(e) {setError(errorMessage(e)+" 如提交结果不明，请先刷新核实。");}
     finally {setBusy(false);}
   }
@@ -304,36 +320,57 @@ function TeamManager({agentId}:{agentId:string}) {
     {data && (!member || creating) && <form onSubmit={e=>{
       e.preventDefault();
       const fields=new FormData(e.currentTarget);
-      void save({action:"create",name:fields.get("name"),password:fields.get("password")},e.currentTarget);
+      const initial=String(fields.get("password") || crypto.randomUUID().replaceAll("-","").slice(0,18));
+      void save({action:"create",name:fields.get("name"),password:initial},e.currentTarget,initial);
     }}>
-      <input name="name" aria-label="二级代理名称" placeholder="二级代理名称" maxLength={80} required/>
-      <input name="password" aria-label="二级登录密码" placeholder="登录密码（至少 12 位）" type="password" autoComplete="new-password" minLength={12} maxLength={256} required/>
+      <input name="name" aria-label="二级代理名称" placeholder="代理名称" maxLength={80} required/>
+      <input name="password" aria-label="二级登录密码" placeholder="留空自动生成密码，或自设至少 12 位" type="password" autoComplete="new-password" minLength={12} maxLength={256}/>
       <button className="agent-primary" disabled={busy}>创建二级账号</button>
     </form>}
     {error && <p role="alert" className="agent-error">{error}</p>}
     {notice && <p role="status" className="agent-notice">{notice}</p>}
     {data && member && <>
-      <div className="team-choice team-member">
-        <strong>当前代理</strong>
-        <select aria-label="选择二级代理" disabled={busy} value={member.id} onChange={e=>{setSelected(e.target.value);setBulk("");setNotice("");setError("");}}>
-          {data.members.map(m=><option key={m.id} value={m.id}>{m.name}（{m.status==="active"?"正常":"停用"}）</option>)}
-        </select>
-        <button className="agent-secondary" disabled={member.status!=="active"} onClick={async()=>{
-          const url="https://musetoken.store/?ref="+member.referralCode;
-          try {await navigator.clipboard.writeText(url);setNotice("已复制二级推广链接");}
-          catch {window.prompt("请手动复制推广链接",url);}
-        }}>复制推广链接</button>
+      <div className="team-roster" aria-label="二级代理列表">
+        {data.members.map(m=>{
+          const count=data.products.filter(p=>data.rules.some(r=>r.memberId===m.id && r.productKey===p.productKey)).length;
+          return <button key={m.id} disabled={busy} aria-pressed={member.id===m.id} onClick={()=>{
+            if (member.id===m.id) return;
+            setSelected(m.id);setIssued(null);setBulk("");setNotice("");setError("");
+          }}>
+            <strong>{m.name}</strong><span>{m.status==="active"?"正常":"已停用"}</span>
+            <small>尾号 {m.referralCode.slice(-4)} · 已设佣金 {count}/{data.products.length} 款</small>
+          </button>;
+        })}
       </div>
-      <details key={member.id} className="team-account">
-        <summary>登录账号与启停管理</summary>
+      <div className="team-login">
+        <div className="team-item"><h3>{member.name} · 后台登录</h3>
+          <button className="agent-secondary" disabled={busy} onClick={()=>{
+            if (member.status==="active" && !confirm("停用后该代理无法登录，推广链接也将失效。确定停用？")) return;
+            void save({action:"status",memberId:member.id,status:member.status==="active"?"disabled":"active"});
+          }}>{member.status==="active"?"停用":"启用"}</button>
+        </div>
+        <p>后台　{teamLogin}</p>
+        <p>账号　<code>{member.referralCode}</code></p>
+        {password ? <div className="team-issued">
+          <strong>新密码　<code>{password}</code></strong>
+          <p>请私下交给本人。5 分钟后、切换代理或刷新后不再显示。</p>
+          <button className="agent-secondary" onClick={()=>setIssued(null)}>我已保存，隐藏密码</button>
+        </div> : <p>密码　已设置，忘记时可重置</p>}
         <div className="team-choice">
-        <code>{member.referralCode}</code>
-        <button className="agent-secondary" disabled={busy} onClick={()=>{
-          if (member.status==="active" && !confirm("停用后该代理无法登录，推广链接也将失效。确定停用？")) return;
-          void save({action:"status",memberId:member.id,status:member.status==="active"?"disabled":"active"});
-        }}>{member.status==="active"?"停用":"启用"}</button>
+          <button className="agent-primary" onClick={()=>void copy("代理后台 "+teamLogin+"\n登录账号 "+member.referralCode+(password?"\n登录密码 "+password:""),"已复制登录信息")}>
+            {password?"复制后台、账号和密码":"复制后台和账号"}
+          </button>
+          <button className="agent-secondary" disabled={busy || member.status!=="active"} onClick={()=>{
+            if (!confirm("确定为「"+member.name+"」生成新密码？旧密码将失效，该代理需要重新登录。")) return;
+            const next=crypto.randomUUID().replaceAll("-","").slice(0,18);
+            void save({action:"resetPassword",memberId:member.id,password:next},undefined,next);
+          }}>重置密码</button>
+        </div>
       </div>
-      </details>
+      <div className="team-item">
+        <h3>客户下单</h3>
+        <button className="agent-secondary" disabled={member.status!=="active"} onClick={()=>void copy("https://musetoken.store/?ref="+member.referralCode,"已复制二级推广链接")}>复制推广链接</button>
+      </div>
       <form className="team-bulk" onSubmit={e=>{
         e.preventDefault();
         if (preview===null || !confirm("确认把「"+member.name+"」当前全部 "+data.products.length+" 款商品改为分给二级 "+preview/100+"% 的佣金？将覆盖原有固定金额和比例，仅影响新订单。")) return;
@@ -642,9 +679,9 @@ export function AgentWorkbench() {
       <span className="agent-brand">卡密大王</span>
       <h1>登录代理工作台</h1>
       {loading ? <p className="agent-hint" role="status">正在连接工作台…</p> : <>
-        <p className="agent-hint">请使用店主提供的代理编号和登录密码。</p>
+        <p className="agent-hint">请输入店主或一级代理提供的账号和密码。</p>
         <form onSubmit={login}>
-          <label htmlFor="agent-code">代理编号</label>
+          <label htmlFor="agent-code">登录账号（代理编号）</label>
           <input id="agent-code" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={code}
             onChange={event => setCode(event.target.value)} placeholder="输入代理编号" maxLength={32}/>
           <label htmlFor="agent-password">登录密码</label>
@@ -665,7 +702,7 @@ export function AgentWorkbench() {
   return <main className="agent-page">
     <div className="agent-shell">
       <header className="agent-header">
-        <div><span className="agent-brand"><Store size={17}/>卡密大王</span><h1>代理工作台</h1></div>
+        <div><span className="agent-brand"><Store size={17}/>卡密大王</span><h1>{agent.role==="member"?"二级代理工作台":"代理工作台"}</h1></div>
         <div className="agent-actions">
           <button type="button" className="agent-secondary" disabled={busy} onClick={() => void refreshOrders()}><RefreshCw/>刷新</button>
           {agent.role!=="member" && <button type="button" className="agent-secondary" disabled={pushBusy} onClick={() => void enablePush()}>

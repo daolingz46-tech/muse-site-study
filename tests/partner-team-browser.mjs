@@ -5,6 +5,7 @@ try {
   for(const role of ["partner","member"]) {
     const page=await browser.newPage({viewport:{width:390,height:844}});
     const requests=[],rules=[];
+    const members=[{id:"member",name:"代理乙",status:"active",referralCode:"b".repeat(32)}];
     const product={productKey:"test",name:"测试商品",priceCents:9000};
     await page.route("**/api/**",route=>{
       const path=new URL(route.request().url()).pathname.split("/").at(-1);
@@ -14,10 +15,16 @@ try {
       if(path==="team"){
         if(route.request().method()==="POST"){
           const input=route.request().postDataJSON();
+          if(input.action==="create"){
+            expect(input.password.length).toBeGreaterThanOrEqual(12);
+            members.push({id:"new",name:input.name,status:"active",referralCode:"c".repeat(32)});
+            return send({id:"new"});
+          }
+          if(input.action==="resetPassword")return send({ok:true});
           rules.splice(0,rules.length,...(input.productKeys ?? [input.productKey]).map(productKey=>({...input,productKey})));
           return send({ok:true});
         }
-        return send({members:[{id:"member",name:"代理乙",status:"active",referralCode:"b".repeat(32)}],rules,products:[product,...Array.from({length:12},(_,i)=>({...product,productKey:"demo"+i,name:"演示商品"+i}))]});
+        return send({members,rules,products:[product,...Array.from({length:12},(_,i)=>({...product,productKey:"demo"+i,name:"演示商品"+i}))]});
       }
       if(path==="estimates")return send({items:[{productKey:"test",priceCents:9000,cents:role==="member"?569:1138,source:"quote"}]});
       if(path==="prices")return send({items:[{...product,category:"测试",splitBps:5000,commissionCents:null}]});
@@ -78,6 +85,16 @@ try {
       await expect(bulk).toHaveValue("");
       expect(rules.length).toBe(13);
       await expect(first).toContainText("已设 25%");
+      await page.getByText("＋ 新建代理").click();
+      await page.getByLabel("二级代理名称").fill("代理丙");
+      await page.getByText("创建二级账号").click();
+      await expect(page.getByText("复制后台、账号和密码")).toBeVisible();
+      await page.locator(".team-roster").getByText("代理乙").click();
+      await expect(page.locator(".team-issued")).toHaveCount(0);
+      page.once("dialog",d=>d.accept());
+      await page.getByText("重置密码").click();
+      await page.getByText("我已保存，隐藏密码").click();
+      await expect(page.locator(".team-issued")).toHaveCount(0);
     }
     for(const width of [390,1440]){
       await page.setViewportSize({width,height:844});
