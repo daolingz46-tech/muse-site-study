@@ -20,6 +20,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
   const leadxusOrders = new Map();
   const fixtureKey = "rsk_live_" + "local-test-only";
   let leadxusTimeout = false, leadxusStatus = "completed", leadxusAvailable = true;
+  const motherId = "422c95b8-aadb-4e1b-83ac-16132c9f884c";
+  let missingLink = false;
   let geminiStockReads = 0;
   let supplierTimeout = false;
   let supplierNoInstructions = false;
@@ -35,7 +37,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     if (url.hostname === "tal.leadxus.org") {
       assert.equal(request.headers.get("authorization"), "Bearer " + fixtureKey);
       const id = url.pathname.split("/").at(-1);
-      const priceByProduct = new Map([[leadxusProducts.museWarranty.id,"600000"], [leadxusProducts.vietnamPlus30.id,"9178000"], [leadxusProducts.gmailAccount.id,"750000"], [leadxusProducts.geminiPro3m.id,"2210000"], [leadxusProducts.codexPhone.id,"400000"]]);
+      const priceByProduct = new Map([[motherId,"550000"],[leadxusProducts.museWarranty.id,"600000"], [leadxusProducts.vietnamPlus30.id,"9178000"], [leadxusProducts.gmailAccount.id,"750000"], [leadxusProducts.geminiPro3m.id,"2210000"], [leadxusProducts.codexPhone.id,"400000"]]);
       if (id === "d800571c-94b6-4aa1-9a02-900f8e46b7f1") {
         assert.equal(request.method, "GET");
         geminiStockReads++;
@@ -44,7 +46,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       if (url.pathname.includes("/products/")) {
         const micros = priceByProduct.get(id);
         assert.ok(micros);
-        return Response.json({success:true,data:{id,type:"instant",available:leadxusAvailable,stock_status:leadxusAvailable?"in_stock":"out_of_stock",variants:[{id:"one",available:leadxusAvailable,price:{micros}}],parameters:[]}});
+        return Response.json({success:true,data:{id,type:"instant",available:leadxusAvailable,stock_status:leadxusAvailable?"in_stock":"out_of_stock",variants:[{id:id === motherId ? "3baf66a4-94ad-4212-93b5-e16e4cadf449" : "one",available:leadxusAvailable,price:{micros}}],parameters:[]}});
       }
       if (request.method === "POST") {
         const input = await request.json();
@@ -60,6 +62,13 @@ test("订单、收款核实和交付的数据库流程", async t => {
       }
       const order = [...leadxusOrders.values()].find(o=>o.order_id===id);
       assert.ok(order);
+      if (order.product.id === motherId) {
+        const items = Array.from({length:order.quantity}, (_,i) => ({
+          credentials: "fixture-" + order.client_order_id + "-" + i,
+          instructions: missingLink ? "" : '<a href="https://example.com/redeem">兑换</a><script>never-show</script>',
+        }));
+        return Response.json({success:true,data:{...order,status:"completed",delivery:{items}}});
+      }
       const credentials = order.product.id === leadxusProducts.codexPhone.id ? "fixture-voucher" : order.product.id === leadxusProducts.geminiPro3m.id ? "CDK-fixture-code" : order.product.id === leadxusProducts.museWarranty.id ? "muse-fixture@example.com----fixture-pass----https://inbox.example.com/otp" : "account-fixture@example.com|fixture-password|fixture-2fa";
       return Response.json({success:true,data:{...order,status:leadxusStatus,delivery:leadxusStatus==="completed"?{items:Array.from({length:order.quantity},(_,index)=>({credentials:index?credentials.replace("fixture","fixture-"+index):credentials,instructions:"<script>upstream-brand</script>"}))}:null}});
     }
@@ -1721,6 +1730,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const cookie = (await call("/api/admin/login", { password })).cookie;
     const before = supplierPurchases;
     const create = () => call("/api/orders", { ...input, product: "muse", planId: "muse310", email: "limited@example.com", requestId: randomUUID() });
+    const initial = leadxusOrders.size;
     for (const serial of [1, 2]) {
       assert.equal((await create()).status, 409);
       const card = "fixture" + serial + "@example.com----http://example.com/otp/" + serial;
@@ -1736,13 +1746,40 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal((await confirm()).status,409);
       assert.equal((await call("/api/admin/supplier-deliver",{id},cookie)).status,409);
       const task = await db.prepare("SELECT state,card FROM supplier_fulfillment WHERE orderId=?").bind(id).first();
-      assert.deepEqual(task,{state:serial === 1 ? "sent" : "mail_unknown",card});
+      assert.equal(task.state,serial === 1 ? "sent" : "mail_unknown");
+      assert.ok(task.card.includes("fixture" + serial + "@example.com"));
+      assert.ok(task.card.includes("fixture-" + id + "-0"));
+      assert.equal(leadxusOrders.get(id).product.id,motherId);
     }
     const mail = sentMessages.find(m => m.purpose === "buyer_delivery" && m.to === "limited@example.com");
-    assert.match(mail.text,/邀请码.*店主.*300 亿/);
+    assert.match(mail.text,/30 次.*兑换链接.*300 亿/);
     assert.match(mail.text,/fixture1@example.com/);
     assert.match(mail.text,/http:\/\/example.com\/otp\/1/);
     assert.doesNotMatch(mail.text,/7 天/);
+    assert.match(mail.text,/兑换链接：https:\/\/example.com\/redeem/);
+    assert.doesNotMatch(mail.html,/never-show/);
+    for (const n of [3,4]) {
+      const card = "fixture" + n + "@example.com----https://example.com/otp/" + n;
+      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt) VALUES(?,'muse310',?,?,?,?)").bind(randomUUID(),card,card,"fixture",n).run();
+    }
+    const {id} = (await call("/api/orders",{...input,product:"muse",planId:"muse310",quantity:2,email:"pair@example.com",requestId:randomUUID()})).data;
+    const retry = () => call("/api/admin/supplier-deliver",{id},cookie);
+    leadxusTimeout = true;
+    assert.equal((await call("/api/admin/update",{id,action:"confirm"},cookie)).status,502);
+    leadxusTimeout = false;
+    missingLink = true;
+    assert.equal((await retry()).status,409);
+    assert.ok(!sentMessages.some(m=>m.to==="pair@example.com" && m.purpose==="buyer_delivery"));
+    missingLink = false;
+    assert.equal((await retry()).status,200);
+    const pairs = await db.prepare("SELECT cdk,card FROM muse310_pairs JOIN inventory_cards ON inventoryId=id WHERE muse310_pairs.orderId=? ORDER BY position").bind(id).all();
+    assert.equal(pairs.results.length,2);
+    pairs.results.forEach(({card,cdk},i)=>{
+      assert.ok(card.startsWith("fixture"+(i+3)+"@"));
+      assert.equal(cdk,"fixture-"+id+"-"+i);
+    });
+    assert.equal(leadxusOrders.size,initial+3);
+    assert.equal(leadxusOrders.get(id).quantity,2);
     assert.equal(supplierPurchases,before);
   });
 });

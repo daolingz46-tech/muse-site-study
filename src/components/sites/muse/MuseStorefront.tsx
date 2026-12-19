@@ -818,7 +818,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 scarce
                 logo="muse-logo.svg"
                 amountCents={muse310.priceCents}
-                details={["5 天质保 · 核款后邮件发放 10 亿账号", "将邀请码发给店主，再充 300 亿"]}
+                details={["5 天质保 · 10 亿账号 + 30 次 CDK", "按邮件链接自助兑换 300 亿"]}
                 option={{ name: "muse-plan", value: muse310.id, checked: limited, onChange: () => { setLimited(true); setError(""); } }}
               />
               <div className="muse-email-field">
@@ -907,7 +907,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </div>
               {error && <p className="muse-error" role="alert">{error}</p>}
               <div className="muse-order-total">
-                <div><span>合计</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || product === "gpt" ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : isLimited ? "绝版号 · 发号后联系店主补 300 亿" : "含成品账号与 10亿 Token"}</small></div>
+                <div><span>合计</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || product === "gpt" ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : isLimited ? "绝版号 · 账号 + 30 次充值 CDK" : "含成品账号与 10亿 Token"}</small></div>
                 <strong><span>¥</span>{formatMoney(amountCents * quantity + feeCents)}</strong>
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
