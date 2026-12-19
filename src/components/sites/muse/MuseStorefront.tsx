@@ -133,7 +133,7 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
   return <ProductView routeProduct={current} />;
 }
 
-type HistoryItem = Pick<StoreOrder,"code"|"title"|"amountCents"|"createdAt"|"status"|"quantity"|"support">;
+type HistoryItem = Pick<StoreOrder,"code"|"title"|"status"> & { date: string };
 
 function EmailOrders() {
   const [email,setEmail]=useState("");
@@ -165,13 +165,11 @@ function EmailOrders() {
     {error && <p className="muse-error" role="alert">{error}</p>}
     {items && <div className="muse-saved-orders email-results">
       <h3 role="status">{items.length ? "最近 "+items.length+" 笔订单" : "该邮箱暂无订单，请检查下单邮箱。"}</h3>
-      {items.length>0 && <small>交付内容请查收发货邮件，或用原订单链接、完整订单编号查看。</small>}
-      {items.map(item=><article key={item.code+"-"+item.createdAt}>
-        <div><strong>{item.title} × {item.quantity ?? 1}</strong>
+      {items.length>0 && <small>请在原下单浏览器查看交付内容，或查收发货邮件。订单编号仅供查询摘要。</small>}
+      {items.map((item,index)=><article key={item.code+"-"+index}>
+        <div><strong>{item.title}</strong>
           <b>{{pending:"待付款",reported:"待核款",processing:"处理中",complete:"已完成",expired:"已超时",cancelled:"已取消"}[item.status]}</b></div>
-        <div><span>订单码 {item.code}</span><strong>¥{formatMoney(item.amountCents)}</strong></div>
-        <small>{new Date(item.createdAt).toLocaleString("zh-CN")}</small>
-        <details><summary>联系售后</summary>{item.support ? <SupportContact contact={item.support}/> : <p>QQ　{supportQQ}</p>}</details>
+        <div><span>订单码 {item.code}</span><small>{item.date}</small></div>
       </article>)}
     </div>}
   </>;
@@ -615,9 +613,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         const identifier = orderNumber.trim();
         const saved = readSavedOrders().find(r => r.code === identifier || r.id === identifier);
         if (saved) { openOrder(await lookupStoreOrder(saved.id, saved.token)); return; }
-        const found = await findStoreOrder(identifier);
-        if (found.kind === "full") openOrder(found.order);
-        else setOrderSummary(found);
+        setOrderSummary(await findStoreOrder(identifier));
       }
       catch (cause) { setOrderError(cause instanceof Error ? cause.message : "订单查询失败，请联系支持。"); }
       finally { setQueryingOrder(false); }

@@ -12,7 +12,7 @@ try {
       if(endpoint==="navigation" && payload) tabs=payload.tabs;
       if(endpoint==="email")expect(payload).toEqual({email:"sample"+"@example.com"});
       const data={
-        email:{orders:[{quantity:2,title:"测试商品",code:"1234",createdAt:Date.now(),amountCents:1200,status:"complete"}]},
+        email:{orders:[{title:"Muse",code:"**34",date:"2026-01-01",status:"complete"}]},
         navigation:{tabs},visits:{summary:{total:0,today:0,last7Days:0},recent:[]},tutorial:{title:"教程",blocks:[],updatedAt:null},"email-status":{configured:true},orders:{orders:[],count:{total:0},summary:{total:0,awaiting:0,processing:0,completed:0,revenueCents:0,todayCents:0}},
         inventory:{available:0,basicAvailable:0,gpt:[]},catalog:{products:[]},"custom-products":{items:[]},
       };
@@ -31,8 +31,8 @@ try {
     await page.locator(".email-history").getByRole("button",{name:"查询订单"}).click();
     await expect(page.getByLabel("邮箱验证码")).toHaveCount(0);
     await expect(page.locator(".email-results")).toContainText("已完成");
-    await expect(page.locator(".email-results")).toContainText("订单码 1234");
-    await expect(page.getByText(/测试商品/)).toBeVisible();
+    await expect(page.locator(".email-results")).toContainText("订单码 **34");
+    await expect(page.locator(".email-results").getByText("Muse",{exact:true})).toBeVisible();
     await page.getByText("用订单码或订单编号查询").click();
     await expect(page.locator("#muse-order-number")).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
