@@ -1,4 +1,3 @@
-import Link from "next/link";
 import Image from "next/image";
 import {
   ArrowUpRight, BarChart3, Box, CheckCheck, ChevronRight, ClipboardList,
@@ -11,6 +10,7 @@ const sections = [
   { id: "goods", icon: Box, label: "商品与库存", short: "商品", title: "商品与库存" },
   { id: "stats", icon: BarChart3, label: "经营统计", short: "统计", title: "经营统计" },
   { id: "settings", icon: Settings2, label: "设置与工具", short: "设置", title: "设置与工具" },
+  { id: "agent-list", icon: Users, label: "代理管理", short: "代理", title: "代理管理" },
 ] as const;
 
 export type OwnerSection = typeof sections[number]["id"];
@@ -24,13 +24,7 @@ type HeaderProps = {
   offline: boolean;
 };
 
-export function OwnerTopbar({ section, onSelect, payouts, onLogout, busy }: {
-  section: OwnerSection | "agents";
-  onSelect?: (section: OwnerSection) => void;
-  payouts: number;
-  onLogout: () => void;
-  busy?: boolean;
-}) {
+function OwnerTopbar({ section, onSelect, payouts, onLogout }: Pick<HeaderProps, "section" | "onSelect" | "payouts" | "onLogout">) {
   const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
   return (
       <header className="owner-header">
@@ -42,24 +36,18 @@ export function OwnerTopbar({ section, onSelect, payouts, onLogout, busy }: {
           </div>
           <nav aria-label="管理工作台" className="owner-nav">
             {sections.map(({ id, icon: Icon, label, short }) => (
-              section === "agents" ? <Link key={id} href={"/admin/?view="+id} aria-label={label}>
+              <button key={id} type="button"
+                aria-label={id === "agent-list" && payouts > 0 ? `代理管理，${payouts} 笔提现` : label}
+                aria-current={section === id ? "page" : undefined} onClick={() => onSelect(id)}>
                 <Icon size={17} aria-hidden="true" />
                 <span>{label}</span><span>{short}</span>
-              </Link> : <button key={id} type="button" aria-label={label}
-                aria-current={section === id ? "page" : undefined} onClick={() => onSelect?.(id)}>
-                <Icon size={17} aria-hidden="true" />
-                <span>{label}</span><span>{short}</span>
+                {id === "agent-list" && payouts > 0 && <b className="wb-payout-badge" title="待处理提现">{payouts}</b>}
               </button>
             ))}
-            <Link href="/admin/agents/" aria-current={section==="agents"?"page":undefined} aria-label={payouts > 0 ? `代理管理，${payouts} 笔提现` : "代理管理"}>
-              <Users size={17} aria-hidden="true" />
-              <span>代理管理</span><span>代理</span>
-              {payouts > 0 && <b className="wb-payout-badge" title="待处理提现">{payouts}</b>}
-            </Link>
           </nav>
           <div className="owner-controls">
             <a href={base + "/"} target="_blank" rel="noreferrer">打开商店 <ArrowUpRight size={15} /></a>
-            <button type="button" disabled={busy} onClick={onLogout} aria-label="退出" title="退出">
+            <button type="button" onClick={onLogout} aria-label="退出" title="退出">
               <LogOut size={16} /><span>退出</span>
             </button>
           </div>

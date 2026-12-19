@@ -17,6 +17,10 @@ import { storeTabs, orderedTabs } from "@/lib/store-tabs";
 import { defaultAnnouncement, normalizeAnnouncement, type SiteAnnouncement } from "@/lib/announcement";
 import "./owner-workbench.css";
 
+const AgentManagement = dynamic(() => import("./AgentManagement").then(mod => mod.AgentManagement), {
+  loading: () => <p role="status">正在读取代理信息…</p>,
+});
+
 const ProductManager = dynamic(() => import("./ProductManager").then(mod => mod.ProductManager), {
   loading: () => <p role="status">正在加载商品管理…</p>,
 });
@@ -117,7 +121,10 @@ function NavigationEditor() {
 export function Workbench() {
   const [auth, setAuth] = useState<"loading" | "login" | "ready">("loading");
   const [password, setPassword] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  const {view:section,navigate:showSection}=useWorkspaceView(["orders","goods","stats","settings"] as const);
+  const { view, navigate: showSection, link } = useWorkspaceView([
+    "orders", "goods", "stats", "settings", "agent-list", "agent-rules", "commission-review", "payout-review",
+  ] as const);
+  const section = view === "agent-rules" || view === "commission-review" || view === "payout-review" ? "agent-list" : view;
   function filterOrders(value: string) {
     setTelegramRef("");
     setStatus(value);
@@ -570,6 +577,17 @@ export function Workbench() {
       sound={soundEnabled} onSound={enableSound} onLogout={logout} offline={Boolean(error)} />
     {alert && <div className="wb-alert" role="status"><span>{alert}</span><button aria-label="关闭提醒" onClick={() => setAlert("")}>×</button></div>}
     {error && <p className="wb-error" role="alert">{error}</p>}
+    <WorkspaceView active={section === "agent-list"}>
+      <div className="owner-agents">
+        <nav className="wb-workspace-nav" aria-label="代理管理">
+          <a {...link("agent-list")}>代理列表</a>
+          <a {...link("agent-rules")}>商品佣金</a>
+          <a {...link("commission-review")}>风险管理</a>
+          <a {...link("payout-review")}>提现审核{pendingPayouts > 0 && <span className="wb-payout-badge">{pendingPayouts}</span>}</a>
+        </nav>
+        <AgentManagement api={api} view={view}/>
+      </div>
+    </WorkspaceView>
     <div hidden={section !== "orders"}>
       <OrderOverview summary={result.summary} filter={search || telegramRef ? "" : status} select={filterOrders} />
       <section className="wb-order-section" aria-busy={refreshing && !error}>

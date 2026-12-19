@@ -197,7 +197,7 @@ async function sendWithdrawalNotices(env: Env) {
       const row=await env.DB.prepare("SELECT a.name,w.amountCents,p.method FROM agent_withdrawals w JOIN agents a ON a.id=w.agentId LEFT JOIN agent_payout_codes p ON p.id=w.payoutCodeId WHERE w.id=?").bind(item.withdrawalId).first<{name:string;amountCents:number;method:string}>(); if (!row) throw new Error("withdrawal_missing");
       const safeName=row.name.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;", "'":"&#39;"}[c]!));
       const method=row.method === "alipay" ? "支付宝" : "微信", amount=(row.amountCents/100).toFixed(2);
-      await sendEmail(env,`withdrawal:${item.withdrawalId}`,`代理提现申请：${row.name}`,`<p>代理：${safeName}</p><p>提现金额：¥${amount}</p><p>收款方式：${method}</p><p><a href="https://musetoken.store/admin/agents/">查看并审核提现</a></p>`,`代理：${row.name}\n提现金额：¥${amount}\n收款方式：${method}\n工作台：https://musetoken.store/admin/agents/`);
+      await sendEmail(env,`withdrawal:${item.withdrawalId}`,`代理提现申请：${row.name}`,`<p>代理：${safeName}</p><p>提现金额：¥${amount}</p><p>收款方式：${method}</p><p><a href="https://musetoken.store/admin/?view=payout-review">查看并审核提现</a></p>`,`代理：${row.name}\n提现金额：¥${amount}\n收款方式：${method}\n工作台：https://musetoken.store/admin/?view=payout-review`);
       await env.DB.prepare("UPDATE withdrawal_notice_outbox SET sentAt=? WHERE withdrawalId=?").bind(Date.now(),item.withdrawalId).run();
     } catch { await env.DB.prepare("UPDATE withdrawal_notice_outbox SET nextAttemptAt=? WHERE withdrawalId=? AND sentAt IS NULL").bind(Date.now()+Math.min(3600000,15000*2**Math.min(item.attempts,8)),item.withdrawalId).run(); }
   }

@@ -133,9 +133,6 @@ button.owner-summary:hover,button.owner-summary[aria-pressed=true] { border-colo
   .owner-desk .wb-table-scroll tr { padding:14px; }
 }
 
-.owner-agent-navigation { position:sticky; top:0; z-index:12; background:#f5f7fc; padding-bottom:12px; }
-.owner-agent-navigation .wb-workspace-nav { margin:12px 0 0; }
-.owner-agent-navigation .owner-header { position:static; }
 .owner-agents .wb-workspace-nav { display:flex; flex-wrap:wrap; max-width:100%; background:white; border:1px solid var(--owner-border); padding:5px; }
 .owner-agents .wb-workspace-nav a:hover, .owner-agents .wb-workspace-nav a:focus-visible { background:#ecf3ff; color:var(--owner-blue); }
 .owner-agents .wb-agent-explainer a { text-decoration:underline; color:#1944bd; }
