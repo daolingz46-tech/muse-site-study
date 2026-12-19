@@ -433,13 +433,48 @@
 .muse-logo-inner > img { width: 100%; height: 100%; object-fit: contain; }
 
 .muse-visit-source {
-  width: min(100% - 32px, 960px);
-  margin: 0 auto 24px;
+  margin-top: 16px;
+  border: 1px solid #d4e5ff;
+  border-radius: 16px;
+  background: linear-gradient(110deg, #e6f1ff, #f5faff);
+  color: #17376d;
+}
+.muse-reward-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 14px 16px;
-  border: 1px solid #dbe6f5;
-  border-radius: 14px;
-  background: #f8faff;
-  color: #233954;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.muse-reward-icon { color: #215ceb; flex: none; }
+.muse-reward-copy { display: grid; gap: 3px; font-size: 12px; line-height: 1.45; color: #49658b; }
+.muse-reward-copy strong { font-size: 15px; color: #164db5; }
+.muse-reward-action {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #1653d7;
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.muse-reward-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.muse-reward-toggle:focus-visible { outline: 2px solid #245ad8; outline-offset: 2px; }
+#muse-source-options { padding: 14px; border-top: 1px solid #d4e5ff; }
+@media (max-width: 480px) {
+  .muse-reward-toggle { gap: 7px; padding: 12px 10px; }
+  .muse-reward-copy { font-size: 11px; }
+  .muse-reward-copy strong { font-size: 13px; }
+  .muse-reward-action { font-size: 12px; gap: 1px; }
+}
+@media (max-width: 360px) {
+  .muse-reward-icon { display: none; }
 }
 .muse-visit-source h2 { margin: 0 0 10px; font-size: 15px; }
 .muse-visit-source-options { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -457,17 +492,7 @@
 .muse-visit-source-options button:focus-visible { outline: 2px solid #315ea8; outline-offset: 2px; }
 .muse-visit-source-options button:disabled { opacity: .6; cursor: wait; }
 .muse-visit-source p { margin: 8px 0 0; font-size: 13px; }
-.muse-visit-source .muse-visit-source-reward {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border: 1px solid #ffd08a;
-  border-radius: 8px;
-  background: #fff1d6;
-  color: #743700;
-  font-size: 14px;
-  font-weight: 600;
-}
-.muse-visit-source-reward strong { font-size: 16px; }
+
 .muse-switch {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   width: 540px;
@@ -501,8 +526,6 @@
 }
 .muse-panel-motion.is-dir-next { animation: muse-panel-next .28s cubic-bezier(.22, 1, .36, 1) both; }
 .muse-panel-motion.is-dir-prev { animation: muse-panel-prev .28s cubic-bezier(.22, 1, .36, 1) both; }
-.muse-subpanel-motion.is-dir-next { animation: muse-subpanel-next .24s cubic-bezier(.22, 1, .36, 1) both; }
-.muse-subpanel-motion.is-dir-prev { animation: muse-subpanel-prev .24s cubic-bezier(.22, 1, .36, 1) both; }
 
 .muse-subtabs {
   position: relative;
@@ -581,8 +604,6 @@
 @keyframes muse-caption-prev { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes muse-panel-next { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes muse-panel-prev { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes muse-subpanel-next { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes muse-subpanel-prev { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes muse-check-pop { from { opacity: .65; transform: scale(.82); } to { opacity: 1; transform: scale(1); } }
 
 .muse-notice-progress {
@@ -1165,3 +1186,229 @@ label.muse-offer:active { transform: translateY(0) scale(.988); }
 .email-results article b,.email-results summary { color:#2356b6; flex-shrink:0; }
 .email-results summary { margin-top:8px; cursor:pointer; }
 .email-results small { color:#536680; line-height:1.6; }
+
+/* Product display and checkout */
+@media (min-width: 1101px) {
+  .muse-product-layout { grid-template-columns: minmax(0, 1fr) 500px; gap: 64px; }
+}
+.muse-showcase { padding-top: 12px; }
+.muse-showcase .muse-token-plans { margin-top: 0; gap: 14px; }
+.muse-showcase .muse-offer {
+  width: 100%;
+  text-align: left;
+  margin: 0;
+  padding: 18px 20px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 6px;
+  background: linear-gradient(115deg, #fff 42%, #edf5ff);
+  border: 1px solid #cfdef9;
+  border-radius: 20px;
+  cursor: pointer;
+}
+.muse-showcase > .muse-offer + .muse-offer { margin-top: 14px; }
+.muse-showcase .muse-offer:hover { border-color: #6596ff; }
+.muse-showcase .muse-offer:focus-visible { outline: 3px solid #7da4ff; outline-offset: 2px; }
+.muse-showcase .muse-offer-brand,
+.muse-showcase .muse-offer-details,
+.muse-showcase .muse-offer-meta { grid-column: 1/-1; }
+.muse-showcase .muse-offer-brand { font-size: 16px; }
+.muse-showcase .muse-offer-brand img { width: 32px; height: 32px; }
+.muse-showcase .muse-offer-details { font-size: 13px; }
+.muse-showcase .muse-offer-price { grid-column: 1; flex-wrap: wrap; color: #1645bf; }
+.muse-showcase .muse-offer-details { grid-row: 2; }
+.muse-showcase .muse-offer-meta { grid-row: 3; }
+.muse-showcase .muse-offer-price, .muse-buy-action { grid-row: 4; }
+.muse-buy-action {
+  grid-column: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  border-radius: 99px;
+  padding: 10px 17px;
+  color: white;
+  background: linear-gradient(110deg, #103fd4, #237aff);
+  box-shadow: 0 5px 12px #164fd526;
+}
+.muse-buy-action svg { transition: transform .22s var(--ease); }
+.muse-offer:hover .muse-buy-action svg { transform: translateX(3px); }
+.muse-showcase .is-limited {
+  background: radial-gradient(ellipse at 100% 0%, #ebdeff, transparent 60%), linear-gradient(115deg, #fff, #f7f3ff);
+  border-color: #d9c6fc;
+}
+.muse-showcase .is-limited:hover { border-color: #9b6bfd; }
+.is-limited .muse-offer-badge.is-scarce {
+  background: linear-gradient(110deg, #6224ca, #993ef0);
+  color: white;
+  position: relative;
+  overflow: hidden;
+  padding: 5px 12px;
+  box-shadow: 0 3px 12px #8f36ef36;
+}
+.is-limited .muse-offer-badge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 25%, #ffffffa6 50%, transparent 75%);
+  animation: muse-rare-glint 3.6s ease-in-out infinite;
+}
+@keyframes muse-rare-glint {
+  0%, 56% { transform: translateX(-110%); }
+  80%, 100% { transform: translateX(110%); }
+}
+body:has(.muse-buy[open]) { overflow: hidden; }
+.muse-buy {
+  margin: auto;
+  padding: 28px;
+  width: min(456px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: none;
+  border-radius: 26px;
+  color: #16223b;
+  background: #fff;
+  box-shadow: 0 32px 100px #132f7045;
+  scrollbar-width: thin;
+}
+.muse-buy[open] { animation: muse-buy-in .42s cubic-bezier(.333,.667,.667,1) both; }
+.muse-buy[data-closing] { animation: muse-buy-out .32s cubic-bezier(.333,0,.667,.333) both; pointer-events: none; }
+.muse-buy::backdrop { background: #0d224348; backdrop-filter: blur(6px); }
+.muse-buy .muse-checkout-viewport { overflow: visible; }
+.muse-buy-head {
+  margin: -28px -28px 20px;
+  padding: 24px 58px 36px 28px;
+  position: relative;
+  color: white;
+  background: linear-gradient(180deg, #093ccd, #1461fa 58%, #7bb8ff 82%, #fff);
+}
+.muse-buy-head::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(#ffffff59 1.2px, transparent 1.3px) 0 3px / 14px 14px;
+  mask-image: linear-gradient(105deg, #0002, #000);
+  pointer-events: none;
+}
+.muse-buy-head > span { font-size: 13px; color: #e2ecff; }
+.muse-buy-head h2 { margin: 6px 0; font-size: 21px; line-height: 1.35; font-weight: 650; text-wrap: balance; }
+.muse-buy-head button {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: #fff;
+  border-radius: 50%;
+  background: #ffffff20;
+  border: 1px solid #ffffff66;
+}
+.muse-buy-head button:hover { background: #ffffff45; }
+@keyframes muse-buy-in { from { transform: translateX(calc(50vw + 51%)); } to { transform: translateX(0); } }
+@keyframes muse-buy-out { from { transform: translateX(0); } to { transform: translateX(calc(-50vw - 51%)); } }
+@media (max-width: 480px) {
+  .muse-showcase .muse-offer { padding: 15px; }
+  .muse-showcase .muse-offer-brand { font-size: 14px; gap: 6px; }
+  .muse-showcase .muse-offer-brand img { width: 26px; height: 26px; }
+  .muse-showcase .muse-offer-price strong { font-size: 27px; }
+  .muse-buy-action { padding: 9px 13px; }
+  .muse-buy { padding: 20px; }
+  .muse-buy-head { margin: -20px -20px 16px; padding-left: 20px; }
+  .muse-buy-head h2 { font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .muse-buy[open], .is-limited .muse-offer-badge::after { animation: none; }
+  .is-limited .muse-offer-badge::after { display: none; }
+}
+
+.muse-buy-head h2 .muse-offer-badge { display: inline-block; vertical-align: middle; margin-left: 8px; }
+.muse-buy .muse-primary:not(:disabled) { background: linear-gradient(105deg, #1140d8, #197aff); font-size: 14px; }
+.muse-buy .muse-primary:hover:not(:disabled) { filter: brightness(.94); }
+@media (min-width: 701px) and (max-height: 830px) {
+  .muse-showcase .muse-offer { padding: 12px 16px; gap: 5px; }
+  .muse-showcase > .muse-offer + .muse-offer { margin-top: 10px; }
+}
+
+/* Desktop catalogs grow with the products. Keep scrolling on the page. */
+@media (min-width: 651px) {
+  .muse-storefront .muse-product-layout,
+  .muse-storefront.has-announcement .muse-product-layout {
+    height: auto;
+    grid-template-rows: auto;
+    align-items: center;
+    padding-block: clamp(12px, 3vh, 36px);
+  }
+  .muse-checkout-card { min-width: 0; }
+  .muse-checkout-viewport.muse-showcase {
+    flex: none;
+    overflow: visible;
+    overscroll-behavior: auto;
+  }
+  .muse-product-stage { padding-bottom: 0; }
+  .muse-logo-composition { width: min(32vw, 38vh, 340px); height: auto; aspect-ratio: 1; }
+}
+@media (min-width: 1101px) {
+  .muse-product-layout.has-subtabs {
+    width: min(1240px, 94%);
+    grid-template-columns: minmax(0, 1fr) clamp(650px, 54vw, 740px);
+    gap: 36px;
+  }
+  .muse-showcase:has(> .is-limited),
+  .muse-showcase .muse-token-plans {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .muse-showcase > .muse-offer + .muse-offer { margin-top: 0; }
+  .muse-showcase .muse-offer { grid-template-rows: auto auto 1fr auto; padding: 20px; }
+  .muse-showcase .muse-offer-brand { font-size: 15px; gap: 6px; }
+  .muse-showcase .muse-offer-brand img { width: 28px; height: 28px; }
+  .muse-showcase .muse-offer-price, .muse-showcase .muse-buy-action { align-self: end; }
+  .muse-showcase .muse-offer-price { min-height: 39px; align-items: center; }
+}
+@media (min-width: 651px) and (max-width: 1100px) and (max-height: 830px) {
+  .muse-product-layout .muse-checkout-card { padding: 16px 20px; }
+  .muse-subtabs { margin-bottom: 10px; }
+  .muse-checkout-heading #muse-showcase-title { font-size: 26px; margin-bottom: 4px; }
+  .muse-checkout-heading:has(#muse-showcase-title) .muse-subtitle { display: none; }
+}
+
+.muse-subpanel-frame {
+  min-width: 0;
+  overflow: clip;
+  overflow-clip-margin: 12px;
+  overflow-anchor: none;
+}
+.muse-subtabs-indicator { transition: transform .3s cubic-bezier(.22, 1, .36, 1); }
+@media (min-width: 651px) {
+  .muse-storefront .muse-product-layout.has-subtabs {
+    align-items: start;
+    margin-block: 0 auto;
+  }
+  .has-subtabs .muse-product-stage {
+    position: sticky;
+    top: 24px;
+    padding-top: 12px;
+  }
+}
+
+/* Restrict selection guards to browsing controls, outside the order dialogs. */
+.muse-switch,
+.muse-subtabs,
+.muse-panel-motion .muse-checkout-heading,
+.muse-showcase .muse-offer,
+.muse-showcase .custom-category-title {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.muse-switch a,
+.muse-subtabs a,
+.muse-showcase .muse-offer img {
+  -webkit-user-drag: none;
+}

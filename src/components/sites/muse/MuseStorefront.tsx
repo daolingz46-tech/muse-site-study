@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Component, createRef, type ReactNode, useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
 import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
+import { muse310 } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
@@ -56,13 +57,13 @@ type ProductOfferCardProps = {
   sales?: string;
   badge?: string;
   scarce?: boolean;
-  selected?: boolean;
-  option?: { name: string; value: string; checked: boolean; onChange: () => void };
+  onBuy: () => void;
+  limited?: boolean;
+  onChoose?: () => void;
 };
 
-function ProductOfferCard({ title, logo, amountCents, priceLabel, details, status, sales, badge, scarce, selected, option }: ProductOfferCardProps) {
-  const isSelected = option ? option.checked : Boolean(selected);
-  const className = `muse-offer${isSelected ? " is-selected" : ""}${option ? " is-selectable" : " is-single"}`;
+function ProductOfferCard({ title, logo, amountCents, priceLabel, details, status, sales, badge, scarce, onBuy, limited, onChoose }: ProductOfferCardProps) {
+  const className = "muse-offer" + (limited ? " is-limited" : "");
   const content = <>
     <span className="muse-offer-spotlight" aria-hidden="true" />
     <span className="muse-offer-brand">
@@ -75,22 +76,17 @@ function ProductOfferCard({ title, logo, amountCents, priceLabel, details, statu
       {priceLabel && <span>{priceLabel}</span>}
     </span>
     <span className="muse-offer-details">{details.map(detail => <span key={detail}>{detail}</span>)}</span>
-    {(status || sales || isSelected || option) && <span className="muse-offer-meta">
-      {status && <span role="status">{status}</span>}
+    {(status || sales) && <span className="muse-offer-meta">
+      {status && <span>{status}</span>}
       {sales && <span className="muse-offer-sales">{sales}</span>}
-      <span className={isSelected ? "muse-offer-select-pill is-checked" : "muse-offer-select-pill"} aria-hidden="true">
-        {isSelected ? <><Check size={12} strokeWidth={3} /><span>已选</span></> : <span className="muse-offer-ring" />}
-      </span>
     </span>}
+    <span className="muse-buy-action">立即下单 <ArrowRight size={15}/></span>
   </>;
-
-  if (!option) {
-    return <div className={className} onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}>{content}</div>;
-  }
-  return <label className={className} onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}>
-    <input type="radio" {...option} aria-label={title} />
+  return <button type="button" className={className} aria-haspopup="dialog"
+    onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}
+    onClick={() => { onChoose?.(); onBuy(); }}>
     {content}
-  </label>;
+  </button>;
 }
 
 function GeminiFloatingLogo() {
@@ -181,6 +177,41 @@ function EmailOrders() {
   </>;
 }
 
+type SubpanelProps = { page: string; forward: boolean; children: ReactNode };
+
+// Capture the visible height before React replaces the list, even midway through a switch.
+class ProductSubpanel extends Component<SubpanelProps> {
+  private frame = createRef<HTMLDivElement>();
+  private resize?: Animation;
+
+  getSnapshotBeforeUpdate(previous: SubpanelProps) {
+    return previous.page === this.props.page ? null : this.frame.current?.getBoundingClientRect().height ?? null;
+  }
+
+  componentDidUpdate(_previous: SubpanelProps, _state: unknown, height: number | null) {
+    const frame = this.frame.current;
+    const content = frame?.firstElementChild;
+    if (height === null || !frame || !content) return;
+    this.resize?.cancel();
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !frame.animate) return;
+    const timing = { duration: 300, easing: "cubic-bezier(.22, 1, .36, 1)" };
+    const target = content.getBoundingClientRect().height;
+    if (Math.abs(target - height) > 1) {
+      this.resize = frame.animate([{ height: height + "px" }, { height: target + "px" }], timing);
+    }
+    content.animate([
+      { opacity: 0.25, transform: "translateX(" + (this.props.forward ? 16 : -16) + "px)" },
+      { opacity: 1, transform: "translateX(0)" },
+    ], timing);
+  }
+
+  render() {
+    return <div className="muse-subpanel-frame" ref={this.frame}>
+      <div className="muse-subpanel-motion" key={this.props.page}>{this.props.children}</div>
+    </div>;
+  }
+}
+
 function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [productTabs,setProductTabs]=useState<readonly typeof storeTabs[number][]>(storeTabs);
   useEffect(()=>{
@@ -192,8 +223,25 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [orderOverride, setOrderOverride] = useState<Product | null>(null);
   const product = orderOverride ?? routeProduct;
   const [prevProduct, setPrevProduct] = useState<Product>(product);
-  const [navMotion, setNavMotion] = useState<{ seq: number; dir: "next" | "prev"; scope: "top" | "sub" }>({ seq: 0, dir: "next", scope: "top" });
+  const [topDirection, setTopDirection] = useState<"next" | "prev">("next");
   const [dialog, setDialog] = useState<Dialog>(null);
+  const press = useRef<{ x: number; y: number } | null>(null);
+  const browseEvents = {
+    onMouseDownCapture(event: React.MouseEvent) {
+      press.current = { x: event.clientX, y: event.clientY };
+    },
+    onClickCapture(event: React.MouseEvent) {
+      const start = press.current;
+      press.current = null;
+      if (start && event.detail && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    onDragStart(event: React.DragEvent) { event.preventDefault(); },
+  };
+  const checkoutRef = useRef<HTMLDialogElement>(null);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [step, setStep] = useState<Step>("details");
   const [email, setEmail] = useState("");
   const [inviteCode, setInviteCode] = useState("");
@@ -204,6 +252,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   useEffect(() => {
     const onPopState = () => {
       if (/(?:order|token)=/.test(window.location.hash)) return;
+      setCheckoutOpen(false);
       setOrderOverride(null);
       setStep("details");
       setActiveOrder(null);
@@ -215,12 +264,9 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   if (prevProduct !== product) {
     const prevTop = productTabs.findIndex(t=>t.id===topTabForProduct(prevProduct));
     const nextTop = productTabs.findIndex(t=>t.id===topTabForProduct(product));
-    const scope = prevTop === nextTop ? "sub" : "top";
-    const dir = scope === "top"
-      ? (nextTop >= prevTop ? "next" : "prev")
-      : (product === "muse-token" ? "next" : "prev");
+    if (prevTop !== nextTop) setTopDirection(nextTop > prevTop ? "next" : "prev");
+    setCheckoutOpen(false);
     setPrevProduct(product);
-    setNavMotion(currentMotion => ({ seq: currentMotion.seq + 1, dir, scope }));
   }
   const isGemini = product === "gemini";
   const [geminiOffer, setGeminiOffer] = useState<GeminiCatalogOffer | null>(null);
@@ -281,9 +327,11 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const customProduct = customProducts.find(item => `custom:${item.id}` === gptPlanId);
   const gptPlan = gptPlans.find(plan => plan.id === gptPlanId) || gptPlans[0];
   const selectedTokenPlan = tokenPlans.find(plan => plan.id === tokenPlanId) || tokenPlans[0];
+  const [limited, setLimited] = useState(false);
+  const isLimited = product === "muse" && limited;
   const isToken = product === "muse-token";
-  const productTitle = isPhone ? codexPhone.title : isGemini ? geminiPro.title : product === "gmail" ? "Gmail · 谷歌邮箱成品号" : product === "mail" ? "Mail.com · 邮箱账号" : product === "gpt" ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
-  let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = terms;
+  const productTitle = isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? geminiPro.title : product === "gmail" ? "Gmail · 谷歌邮箱成品号" : product === "mail" ? "Mail.com · 邮箱账号" : product === "gpt" ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
+  let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = isLimited ? [{ title: "绝版号 · 无封号记录超稳老号", body: muse310.guide }] : terms;
   if (isPhone) {
     purchaseTerms = [
       { title: "商品内容", body: "Codex Verify Phone 单独销售，不含 GPT 账号或订阅。" },
@@ -316,7 +364,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       { title: "交付与售后", body: "核实收款后发送卡密及对应说明。订阅异常可按货源售后规则处理，账号封禁或风控不在售后范围。" },
     ];
   }
-  const amountCents = isPhone ? codexPhone.priceCents : isGemini ? (geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents) : product === "gmail" ? 1580 : product === "mail" ? 500 : product === "gpt" ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
+  const amountCents = isLimited ? muse310.priceCents : isPhone ? codexPhone.priceCents : isGemini ? (geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents) : product === "gmail" ? 1580 : product === "mail" ? 500 : product === "gpt" ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
   const feeCents = 0;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("alipay");
   const [accepted, setAccepted] = useState(false);
@@ -417,6 +465,35 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     dialogRef.current?.showModal();
   }, [dialog]);
 
+  function openCheckout() {
+    setQuantity(1);
+    setAccepted(false);
+    setError("");
+    orderRequestRef.current = "";
+    setCheckoutOpen(true);
+  }
+
+  useEffect(() => {
+    const node = checkoutRef.current;
+    if (!node) return;
+    if (checkoutOpen || step !== "details") {
+      if (!node.open) node.showModal();
+      node.scrollTop = 0;
+      node.querySelector(".muse-checkout-viewport")?.scrollTo(0, 0);
+    } else node.close();
+  }, [checkoutOpen, step]);
+
+  async function closeCheckout() {
+    const node = checkoutRef.current;
+    if (!node || creatingOrder || node.dataset.closing) return;
+    node.dataset.closing = "true";
+    await Promise.allSettled(node.getAnimations().map(animation => animation.finished));
+    delete node.dataset.closing;
+    node.close();
+    setCheckoutOpen(false);
+    if (step !== "details") selectProduct(product);
+  }
+
   function selectGptSection(phone: boolean) {
     if (phone === phoneSelected) return;
     setPhoneSelected(phone);
@@ -487,7 +564,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         if (!referralVerified) throw new Error("推广链接暂时无法验证，请检查网络后重试。");
         let referralCode = temporaryReferral.current;
         if (!referralCode) { try { referralCode = storedReferralCode(sessionStorage); } catch { /* Storage may be disabled. */ } }
-        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" ? "gpt" : product, referralCode, planId: isPhone ? codexPhone.id : isGemini ? geminiPro.id : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : product === "gpt" ? gptPlanId : "warranty",
+        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" ? "gpt" : product, referralCode, planId: isPhone ? codexPhone.id : isGemini ? geminiPro.id : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : product === "gpt" ? gptPlanId : isLimited ? muse310.id : "warranty",
           expectedUnitPriceCents: isGemini ? geminiQuote : undefined,
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
@@ -577,12 +654,12 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           <Image src={assetBase + "/sites/muse/store-logo.png"} width={34} height={34} alt="" draggable={false} />
           <span>{storeName}</span>
         </Link>
-        <div className="muse-switch" role="tablist" aria-label="商品">
+        <div className="muse-switch" {...browseEvents} role="tablist" aria-label="商品">
           <span className="muse-switch-indicator" style={{ transform: `translateX(${activeTopIndex * 100}%)` }} />
           {productTabs.map(({ id, label, logo }) => {
             const selectedTop = activeTopTab === id;
             return (
-              <a key={id} id={`tab-${id}`} href={assetBase + productPaths[id]} role="tab"
+              <a draggable={false} key={id} id={`tab-${id}`} href={assetBase + productPaths[id]} role="tab"
                 aria-selected={selectedTop} aria-label={label} aria-controls="muse-product-panel"
                 tabIndex={selectedTop ? 0 : -1}
                 onKeyDown={event => {
@@ -612,22 +689,21 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           <Mail size={17} /> <span>邮箱查订单</span>
         </button>
       </header>
-      <VisitSourceQuestion />
 
-      <main className="muse-product-layout" id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
+      <main className={isMuseGroup || product === "gpt" ? "muse-product-layout has-subtabs" : "muse-product-layout"} id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
         <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
-          <div key={`logo-${activeTopTab}`} className={`muse-logo-composition is-dir-${navMotion.dir}`}>
+          <div key={`logo-${activeTopTab}`} className={`muse-logo-composition is-dir-${topDirection}`}>
             {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><Image src={assetBase + (product === "gmail" ? "/sites/muse/gmail-mark.png" : product === "mail" ? "/sites/muse/mail-com.svg" : product === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg")} width={product === "mail" ? 300 : product === "gpt" ? 151 : product === "gmail" ? 96 : 100} height={product === "mail" ? 80 : product === "gpt" ? 150 : product === "gmail" ? 96 : 100} sizes="(max-width: 650px) 158px, 354px" alt={logoAlt} loading="eager" draggable={false} /></span>}
           </div>
-          <div className={`muse-stage-caption is-dir-${navMotion.dir}`} key={`caption-${product}`} hidden={isGemini}>
+          <div className={`muse-stage-caption is-dir-${topDirection}`} key={`caption-${product}`} hidden={isGemini}>
             <strong>{stageCaptionLabel}</strong>
           </div>
           <div className="muse-pagination" aria-hidden="true" hidden={isGemini || !isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
         </section>
 
         <section className="muse-checkout-card" aria-label="下单信息">
-          {step === "details" ? <div key={activeTopTab} className={`muse-panel-motion is-dir-${navMotion.dir}`}>
+          <div key={activeTopTab} {...browseEvents} className={`muse-panel-motion is-dir-${topDirection}`}>
             {product === "gpt" && <div className="muse-subtabs" role="tablist" aria-label="GPT 栏目">
               <span className="muse-subtabs-indicator" style={{ transform: `translateX(${isPhone ? 100 : 0}%)` }} />
               {[["GPT", "账号与代充"], ["Codex", "接码"]].map(([title, label], index) => (
@@ -640,7 +716,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     event.preventDefault();
                     const phone = event.key === "End" || (event.key !== "Home" && !isPhone);
                     selectGptSection(phone);
-                    document.getElementById(`gpt-section-${Number(phone)}`)?.focus();
+                    document.getElementById(`gpt-section-${Number(phone)}`)?.focus({ preventScroll: true });
                   }}>
                   <span className="muse-subtab-title">{title}</span>
                   <span className="muse-subtab-tag">{label}</span>
@@ -653,7 +729,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 const subSelected = product === sub.id;
                 return (
                   <a
-                    key={sub.id}
+                    key={sub.id} draggable={false}
                     id={`subtab-${sub.id}`}
                     href={assetBase + productPaths[sub.id]}
                     role="tab"
@@ -682,15 +758,15 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 );
               })}
             </div>}
-            <div key={isMuseGroup ? product : isPhone ? "phone" : "single"} className={`muse-subpanel-motion ${isMuseGroup && navMotion.scope === "sub" ? `is-dir-${navMotion.dir}` : ""}`}>
+            <ProductSubpanel page={isPhone ? "phone" : product} forward={isToken || isPhone}>
             <header className="muse-checkout-heading">
               {refContact && <button type="button" className="support-open" onClick={()=>setDialog("support")}>联系售后 <ArrowUpRight size={14}/></button>}
-              <h1 id="muse-checkout-title">{isPhone ? "Codex 接码" : isGemini ? "Gemini Pro 3 个月" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
-              <p className="muse-subtitle">{isPhone ? "独立商品 · 核款后邮件交付" : isGemini ? "兑换码（CDK） · 无需绑定付款卡" : product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 + 10亿 Token"}</p>
+              <h1 id="muse-showcase-title">{isPhone ? "Codex 接码" : isGemini ? "Gemini Pro 3 个月" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
+              <p className="muse-subtitle">{isPhone ? "独立商品 · 核款后邮件交付" : isGemini ? "兑换码（CDK） · 无需绑定付款卡" : product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 · 选择套餐"}</p>
             </header>
-            <form id="muse-checkout-form" className="muse-checkout-viewport" aria-labelledby="muse-checkout-title" tabIndex={0} onSubmit={submitDetails} noValidate>
+            <div id="muse-checkout-form" className="muse-checkout-viewport muse-showcase">
               {isGemini ? <>
-                <ProductOfferCard
+                <ProductOfferCard onBuy={openCheckout}
                   title="Gemini Pro"
                   logo="gemini.svg"
                   amountCents={amountCents}
@@ -705,43 +781,31 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   ]}
                   status={geminiStatus}
                   scarce
-                  selected
                 />
                 <details className="muse-product-summary">
                   <summary>查看兑换、账号条件与售后</summary>
                   {geminiTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
                   <div><a href="https://antigravity.google/docs/plans/">Google Antigravity 官方权益说明</a></div>
                 </details>
-                <div className="muse-email-field">
-                  <label htmlFor="muse-email">收件邮箱</label>
-                  <div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" maxLength={254} placeholder="you@example.com" value={email} onChange={event => { setEmail(event.target.value); setError(""); }} /></div>
-                  <p className="muse-field-hint">兑换码和兑换地址将发送至此邮箱</p>
-                </div>
               </> : product === "gmail" || product === "mail" ? <>
-                <ProductOfferCard
+                <ProductOfferCard onBuy={openCheckout}
                   title={product === "gmail" ? "Gmail 邮箱成品号" : "Mail.com 邮箱账号"}
                   logo={product === "gmail" ? "gmail-mark.png" : "mail-com.svg"}
                   amountCents={amountCents}
                   details={product === "gmail" ? ["请用手机 Gmail App 登录并检查收件", "桌面端登录以实际账号为准"] : ["交付邮箱和密码"]}
                   status={stock[product === "gmail" ? "gmailAccount" : "mailCom"] === false ? "核款后由店主安排发货" : "核款后邮件交付"}
                   sales={product === "gmail" ? salesLabel("gpt:gmailAccount", "gmail") : salesLabel("gpt:mailCom", "mail")}
-                  selected
                 />
-                <div className="muse-email-field">
-                  <label htmlFor="muse-email">收件邮箱</label>
-                  <div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div>
-                  <p className="muse-field-hint">账号资料将发送至此邮箱，请仔细核对</p>
-                </div>
               </> : product === "gpt" ? <>
-                {isPhone ? <ProductOfferCard title={codexPhone.title} logo="openai-mark.svg"
+                {isPhone ? <ProductOfferCard onBuy={openCheckout} title={codexPhone.title} logo="openai-mark.svg"
                   amountCents={codexPhone.priceCents} priceLabel="接码" badge={stock[codexPhone.id] === true ? "有货" : stock[codexPhone.id] === false ? "缺货" : "库存待确认"}
                   details={["仅含接码商品，不含 GPT 账号或会员", "下单只需填写收件邮箱"]}
                   status={stock[codexPhone.id] === false ? "暂时缺货" : undefined}
-                  sales={salesLabel("gpt:" + codexPhone.id, "current")} selected
+                  sales={salesLabel("gpt:" + codexPhone.id, "current")}
                 /> : <>
                 <fieldset className="muse-token-plans gpt-plan-grid">
                   <legend className="sr-only">选择 GPT 商品</legend>
-                  {displayedGptPlans.map(plan => <ProductOfferCard
+                  {displayedGptPlans.map(plan => <ProductOfferCard onBuy={openCheckout}
                     key={plan.id}
                     title={plan.label}
                     logo="openai-mark.svg"
@@ -750,7 +814,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     details={plan.details}
                     status={stock[plan.id] === false ? "核款后由店主安排发货" : undefined}
                     sales={salesLabel("gpt:" + plan.id, plan.id.startsWith("custom:") ? "current" : "minimum")}
-                    option={{ name: "gpt-plan", value: plan.id, checked: gptPlanId === plan.id, onChange: () => setGptPlanId(plan.id) }}
+                    onChoose={() => setGptPlanId(plan.id)}
                   />)}
                 </fieldset>
                 {Object.entries(otherProducts.reduce<Record<string, typeof customProducts>>((groups, item) => {
@@ -762,28 +826,23 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     <legend className="sr-only">{category}</legend>
                     {items.map(item => {
                       const id = "custom:" + item.id;
-                      return <ProductOfferCard
+                      return <ProductOfferCard onBuy={openCheckout}
                         key={id}
                         title={item.title}
                         logo={categoryLogo(category)}
                         amountCents={item.priceCents}
                         details={[item.description]}
                         sales={salesLabel("gpt:" + id, "current")}
-                        option={{ name: "gpt-plan", value: id, checked: gptPlanId === id, onChange: () => setGptPlanId(id) }}
+                        onChoose={() => setGptPlanId(id)}
                       />;
                     })}
                   </fieldset>
                 </div>)}
                 </>}
-                <details className="muse-product-summary">
-                  <summary>所选商品详情</summary>
-                  {purchaseTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
-                </details>
-                <div className="muse-email-field"><label htmlFor="muse-email">收件邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">卡密和使用说明将发送到此邮箱</p></div>
               </> : isToken ? <>
                 <fieldset className="muse-token-plans">
                   <legend className="sr-only">充值档次</legend>
-                  {tokenPlans.map(plan => <ProductOfferCard
+                  {tokenPlans.map(plan => <ProductOfferCard onBuy={openCheckout}
                     key={plan.id}
                     title={"Muse Token · " + plan.label}
                     logo="muse-logo.svg"
@@ -791,24 +850,59 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     priceLabel={plan.id === "10" ? "手动充值" : "兑换码"}
                     details={plan.id === "10" ? ["按购买份数充值到同一个 Muse 账号"] : ["每份发送一张 300 亿兑换码，可用于不同账号", "充值前请核对账号剩余额度"]}
                     sales={salesLabel("token:" + plan.id, plan.id === "300" ? "exact" : "minimum")}
-                    option={{ name: "token-plan", value: plan.id, checked: tokenPlanId === plan.id, onChange: () => { setTokenPlanId(plan.id); setError(""); } }}
+                    onChoose={() => { setTokenPlanId(plan.id); setError(""); }}
                   />)}
                 </fieldset>
+              </> : <>
+              <ProductOfferCard onBuy={openCheckout}
+                title="Muse AI 成品账号"
+                logo="muse-logo.svg"
+                amountCents={accountPriceCents}
+                details={["含 10 亿 Token · 7 天封号质保", "请在 8 小时内首次登录验证"]}
+                status={stock.museAccount === false ? "核款后由店主安排发货" : undefined}
+                onChoose={() => { setLimited(false); setError(""); }}
+              />
+              <ProductOfferCard onBuy={openCheckout}
+                title="Muse 310 亿 Token"
+                badge="绝版号"
+                scarce
+                logo="muse-logo.svg"
+                amountCents={muse310.priceCents}
+                details={["无封号记录超稳老号 · 10 亿账号 + 30 次 CDK", "按邮件链接自助兑换 300 亿"]}
+                limited onChoose={() => { setLimited(true); setError(""); }}
+              />
+              </>}
+            </div>
+            </ProductSubpanel>
+          </div>
+          <VisitSourceQuestion />
+          <dialog ref={checkoutRef} className="muse-buy" aria-label="订单与支付"
+            onCancel={event => { event.preventDefault(); closeCheckout(); }}
+            onClick={event => {
+              if (event.target !== event.currentTarget) return;
+              const box = event.currentTarget.getBoundingClientRect();
+              if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) closeCheckout();
+            }}>
+            {step === "details" ? <>
+              <div className={isLimited ? "muse-buy-head is-limited" : "muse-buy-head"}>
+                <button type="button" aria-label="关闭下单窗口" onClick={closeCheckout}><X size={19}/></button>
+                <span>{isLimited ? "确认订单 · 无封号记录超稳老号" : "确认订单"}</span>
+                <h2>{isLimited ? "Muse 310 亿 Token" : productTitle}{isLimited && <span className="muse-offer-badge is-scarce">绝版号</span>}</h2>
+              </div>
+              <form className="muse-checkout-viewport" onSubmit={submitDetails} noValidate>
+              {product === "gpt" && !isPhone && <>
+                <details className="muse-product-summary">
+                  <summary>所选商品详情</summary>
+                  {purchaseTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
+                </details>
+              </>}
+              {isToken && <>
                 <div className="muse-email-field muse-invite-field">
                   <label htmlFor="muse-invite-code">账号邀请码 <span className="muse-required-badge">* 必填</span></label>
                   <div className={`muse-input-wrap ${error.includes("邀请码") ? "has-error" : ""}`}><Ticket size={17}/><input id="muse-invite-code" placeholder="必填：请输入需要充值的账号邀请码" required aria-invalid={error.includes("邀请码")} aria-describedby="muse-invite-hint" autoComplete="off" maxLength={128} spellCheck={false} value={inviteCode} onChange={event => { setInviteCode(event.target.value); setError(""); }}/></div>
                   <p className="muse-field-hint" id="muse-invite-hint">请务必填写并核对邀请码，Token 将充值到对应账号</p>
                 </div>
-                <div className="muse-email-field"><label htmlFor="muse-email">联系邮箱</label><div className="muse-input-wrap"><Mail size={17}/><input id="muse-email" type="email" placeholder="you@example.com" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}/></div><p className="muse-field-hint">用于接收卡密、兑换链接和使用说明，请仔细核对</p></div>
-              </> : <>
-              <ProductOfferCard
-                title="Muse AI 成品账号"
-                logo="muse-logo.svg"
-                amountCents={amountCents}
-                details={["含 10 亿 Token · 7 天封号质保", "请在 8 小时内首次登录验证"]}
-                status={stock.museAccount === false ? "核款后由店主安排发货" : "核款后邮件交付"}
-                selected
-              />
+              </>}
               <div className="muse-email-field">
                 <label htmlFor="muse-email">收件邮箱</label>
                 <div className={`muse-input-wrap ${error.includes("邮箱") ? "has-error" : ""}`}>
@@ -816,8 +910,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   <input id="muse-email" type="email" placeholder="you@example.com" autoComplete="off" maxLength={254}
                     value={email} onChange={event => { setEmail(event.target.value); setError(""); }} />
                 </div>
-                  <p className="muse-field-hint">卡密和使用教程将发到此邮箱，请仔细核对</p>
-              </div></>}
+                  <p className="muse-field-hint">{isLimited ? "绝版账号、30 次 CDK 和兑换链接将发到此邮箱" : isGemini ? "兑换码和兑换地址将发送至此邮箱" : "交付资料将发送至此邮箱，请仔细核对"}</p>
+              </div>
               <div className="muse-payment-row">
                 <label htmlFor="muse-quantity">购买数量</label>
                 <div className="muse-qty-stepper">
@@ -895,13 +989,13 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </div>
               {error && <p className="muse-error" role="alert">{error}</p>}
               <div className="muse-order-total">
-                <div><span>合计</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || product === "gpt" ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : "含成品账号与 10亿 Token"}</small></div>
+                <div><span>合计</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || product === "gpt" ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : isLimited ? "绝版号 · 账号 + 30 次充值 CDK" : "含成品账号与 10亿 Token"}</small></div>
                 <strong><span>¥</span>{formatMoney(amountCents * quantity + feeCents)}</strong>
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-            </div>
-          </div> : step === "notice" ? <PurchaseNotice support={refContact} title={isGemini ? geminiPro.title + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={() => selectProduct(product)} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </> : step === "notice" ? <PurchaseNotice support={refContact} title={isGemini ? geminiPro.title + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </dialog>
         </section>
       </main>
 

@@ -38,3 +38,10 @@ export const codexPhone = {
   priceCents: 590,
 } as const;
 export const accountTitle = "Muse AI · 成品账号 + 10亿 Token";
+
+export const muse310 = {
+  id: "muse310",
+  title: "Muse 310 亿 Token【绝版号】· 无封号记录超稳老号",
+  priceCents: 5500,
+  guide: "每份包含自带 10 亿 Token 的绝版账号和一张可用 30 次的充值 CDK。请登录 https://muse.ai/ ，打开邮件中对应的兑换链接，按页面提示为该账号充值。全部兑换后增加 300 亿，合计 310 亿 Token。请妥善保管账号、取码链接和 CDK。",
+} as const;

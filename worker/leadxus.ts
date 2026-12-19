@@ -54,7 +54,11 @@ type Order = {
   quantity: number;
   status: "pending" | "processing" | "completed" | "failed" | "cancelled" | "refunded";
   total_price: Money;
-  delivery?: { items?: { credentials?: string }[] } | null;
+  delivery?: {
+    instructions?: string;
+    redeem_url?: string;
+    items?: { credentials?: string; instructions?: string; redeem_url?: string }[];
+  } | null;
 };
 
 export class LeadxusError extends Error {

@@ -39,6 +39,8 @@ export function cleanInstructions(input: string): string {
 }
 
 function credentialFields(card: string, title: string): Array<{ label: string; value: string }> {
+  const limited = title.startsWith("Muse 310 亿") && card.match(/^([^\s@]+@[^\s@]+)----(https?:\/\/\S+)$/);
+  if (limited) return [{ label: "Muse 登录账号", value: limited[1] }, { label: "邮箱验证码获取地址", value: limited[2] }];
   const museEmailLink = title.startsWith("Muse") && card.match(/^\s*([^\s@]+@[^\s@]+\.[^\s@]+?)\s*----\s*(https\\?:\/\/\S+)\s*$/);
   if (museEmailLink) {
     const address = museEmailLink[2].replace(/^https\\:/, "https:");

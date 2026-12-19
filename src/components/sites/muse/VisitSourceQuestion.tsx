@@ -1,5 +1,6 @@
 "use client";
 
+import { Gift, ChevronDown } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { reportedSources, type ReportedSource } from "../../../lib/traffic";
 import { reportVisitSource } from "./traffic-client";
@@ -38,6 +39,7 @@ function rememberAnswer() {
 
 export function VisitSourceQuestion() {
   const visible = useSyncExternalStore(subscribeToVisibility, shouldShowQuestion, () => false);
+  const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -58,14 +60,24 @@ export function VisitSourceQuestion() {
   if (!visible) return null;
   return (
     <section className="muse-visit-source" aria-label="首次访问来源">
-      <p className="muse-visit-source-reward">下单购买并完成问卷，即可获赠 <strong>10 亿 Muse Token</strong> 额度</p>
-      <h2>你是从哪里知道卡密大王的？</h2>
-      <div className="muse-visit-source-options">
-        {reportedSources.map(([source, label]) => (
-          <button key={source} type="button" disabled={saving} onClick={() => void answer(source)}>{label}</button>
-        ))}
+      <button className="muse-reward-toggle" type="button" aria-expanded={expanded}
+        aria-controls="muse-source-options" onClick={() => setExpanded(value => !value)}>
+        <Gift className="muse-reward-icon" size={23} aria-hidden="true"/>
+        <span className="muse-reward-copy">
+          <strong>赠送 10 亿 Muse Token</strong>
+          <span>下单并完成问卷后即可获赠</span>
+        </span>
+        <span className="muse-reward-action">{expanded ? "收起" : "立即领取"}<ChevronDown size={14} aria-hidden="true"/></span>
+      </button>
+      <div id="muse-source-options" hidden={!expanded}>
+        <h2>你是从哪里知道卡密大王的？</h2>
+        <div className="muse-visit-source-options">
+          {reportedSources.map(([source, label]) => (
+            <button key={source} type="button" disabled={saving} onClick={() => void answer(source)}>{label}</button>
+          ))}
+        </div>
+        {error && <p role="status">{error}</p>}
       </div>
-      {error && <p role="status">{error}</p>}
     </section>
   );
 }
