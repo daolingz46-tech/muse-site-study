@@ -22,6 +22,27 @@ try {
     const list = await viewport.boundingBox();
     expect(list.y).toBeGreaterThanOrEqual(subtitle.y + subtitle.height);
     await viewport.evaluate(el => { el.scrollTop = 0; });
+    const agreement = viewport.locator(".muse-agreement label");
+    await agreement.scrollIntoViewIfNeeded();
+    const positions = () => viewport.evaluate(el => [
+      window.scrollY, el.closest(".muse-storefront").scrollTop, el.scrollTop,
+    ]);
+    const before = await positions();
+    await agreement.getByText("我已阅读并同意").click();
+    await expect(agreement.locator("input")).toBeChecked();
+    expect(await positions()).toEqual(before);
+    await agreement.click({ position: { x: 7, y: 7 } });
+    await expect(agreement.locator("input")).not.toBeChecked();
+    expect(await positions()).toEqual(before);
+    await agreement.getByText("我已阅读并同意").click();
+    const scrollIndex = width > 900 ? 2 : 0;
+    expect(before[scrollIndex]).toBeGreaterThan(0);
+    await page.mouse.wheel(0, -2000);
+    await expect.poll(async () => (await positions())[scrollIndex]).toBe(0);
+    if (width > 900) await expect(plus).toBeInViewport();
+    await page.mouse.wheel(0, 2000);
+    await expect(agreement).toBeInViewport();
+    await expect(agreement.locator("input")).toBeChecked();
     const sections = page.getByRole("tablist", { name: "GPT 栏目" });
     await page.locator("#muse-quantity").selectOption("2");
     await sections.getByRole("tab", {name:/接码/}).click();
