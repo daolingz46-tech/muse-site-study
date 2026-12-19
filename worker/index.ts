@@ -847,7 +847,7 @@ const museToken300RedemptionGuide = `Muse Token 300 亿自助兑换（可分次�
 function isMuseToken300(order: Pick<Row, "product" | "title">) {
   return order.product === "muse-token" && order.title === "Muse Token · 300亿 Token";
 }
-function inventoryProducts(order: Row): string[] {
+function inventoryProducts(order: Pick<Row, "product" | "supplierPlan">): string[] {
   if (order.product === "muse-token") return [];
   if (order.product === "muse") return [order.supplierPlan === "museWarranty" ? "muse-7day" : order.supplierPlan === "museBasic" ? "muse-basic-66668406" : "muse", ...(order.supplierPlan === "museBasic" ? ["muse-basic-43844575"] : [])];
   const plan=GPT_SUPPLIER_PRODUCTS[order.supplierPlan as keyof typeof GPT_SUPPLIER_PRODUCTS];
@@ -1495,9 +1495,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       ...activeGptProducts().map(([key,p]) => ({ key, category: key === "mailCom" ? "Mail.com" : key === "gmailAccount" ? "Gmail" : "GPT", title: p.title, priceCents: p.priceCents, supplier: leadxusProduct(key)?.id || p.goodsNo, sales: sales.results.filter(x => x.product === "gpt" && x.supplierPlan === key).reduce((n,x) => n + x.sales,0) })),
     ];
     const [inventory, history] = await env.DB.batch<Record<string, string | number | null>>([
-      env.DB.prepare(`SELECT product, COUNT(*) AS available, COUNT(costCents) AS priced,
+      env.DB.prepare(`SELECT product, tradeNo, COUNT(*) AS available, COUNT(costCents) AS priced,
         MIN(costCents) AS low, MAX(costCents) AS high FROM inventory_cards
-        WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product`),
+        WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product,tradeNo ORDER BY MAX(createdAt) DESC,tradeNo`),
       env.DB.prepare(`WITH costs AS (
         SELECT CASE WHEN o.product='muse-token' THEN 'token:' || substr(o.title,length('Muse Token · ')+1)
                     ELSE o.supplierPlan END AS plan,
@@ -1508,20 +1508,37 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
         SELECT *, ROW_NUMBER() OVER (PARTITION BY plan ORDER BY recordedAt DESC,id DESC) AS rn FROM costs
       ) SELECT plan,cents,recordedAt FROM ranked WHERE rn=1`),
     ]);
-    const stocks = new Map(inventory.results.map(row => [row.product, row]));
+    const batches = inventory.results.map(row => ({
+      product: String(row.product), tradeNo: String(row.tradeNo), available: Number(row.available),
+      priced: Number(row.priced), low: row.low, high: row.high,
+    }));
+    const remaining = new Set(batches);
     const lastCosts = new Map(history.results.map(row => [row.plan, row]));
-    return json({ products: products.map(product => {
-      // Legacy goods numbers alone do not indicate a connected supplier.
+    const catalog = products.map(product => {
       const connected = !!leadxusProduct(product.key);
-      const stockKey = product.key === muse310.id ? muse310.id : product.key === geminiPro.id ? geminiInventory
-        : product.key === "mailCom" ? "gpt:" + product.supplier : null;
+      const local = product.key === "mailCom" || product.key === muse310.id;
+      const keys = product.key === muse310.id ? [muse310.id]
+        : product.key === geminiPro.id ? [geminiInventory]
+        : product.key === "museWarranty" ? ["muse-7day"]
+        : product.key.startsWith("custom:") || product.key.startsWith("token:") ? []
+        : inventoryProducts({ product: "gpt", supplierPlan: product.key });
+      const stock = batches.filter(batch => keys.includes(batch.product));
+      stock.forEach(batch => remaining.delete(batch));
+      const prices = stock.flatMap(batch => [batch.low, batch.high]).filter((v): v is number => typeof v === "number");
       return {
         ...product,
-        fulfillment: connected ? "leadxus" : stockKey ? "inventory" : product.key.startsWith("token:") ? "recharge" : "manual",
-        inventory: stockKey ? stocks.get(stockKey) ?? null : null,
+        fulfillment: connected ? "leadxus" : local ? "inventory" : product.key.startsWith("token:") ? "recharge" : "manual",
+        batches: stock,
+        inventory: stock.length ? {
+          available: stock.reduce((n,b) => n+b.available,0),
+          priced: stock.reduce((n,b) => n+b.priced,0),
+          low: prices.length ? Math.min(...prices) : null,
+          high: prices.length ? Math.max(...prices) : null,
+        } : null,
         lastCost: connected ? null : lastCosts.get(product.key) ?? null,
       };
-    }) });
+    });
+    return json({ products: catalog, otherBatches: [...remaining] }, 200, { "Cache-Control": "private, no-store" });
   }
   if (path === "/api/admin/catalog-suppliers" && request.method === "POST") {
     const key = str((await body(request)).key, 80);

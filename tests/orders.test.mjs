@@ -1550,6 +1550,14 @@ test("订单、收款核实和交付的数据库流程", async t => {
       await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt,orderId,batchOrderId) VALUES(?,?,?,?,?,?,?,?)")
         .bind(randomUUID(),product,"excluded",randomUUID(),tradeNo,Date.now(),assigned,reserved).run();
     }
+    const view = (await call("/api/admin/catalog",undefined,session)).data;
+    const mail = view.products.find(item => item.key === "mailCom");
+    const muse = view.products.find(item => item.key === "muse310");
+    assert.equal(mail.batches.find(b => b.tradeNo === batch.tradeNo).available,1);
+    assert.ok(mail.batches.some(b => b.tradeNo === "OTHER"));
+    assert.equal(mail.inventory.available,mail.batches.reduce((n,b)=>n+b.available,0));
+    assert.equal(muse.batches.find(b => b.tradeNo === batch.tradeNo).product,"muse310");
+    assert.ok(!JSON.stringify(view).includes("inventory-private-test"));
     const result = await call(path,batch,session);
     assert.equal(result.status,200);
     assert.deepEqual(result.data.items.map(item=>item.card),["inventory-private-test"]);

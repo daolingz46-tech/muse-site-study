@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
+import "./goods-panel.css";
+import { LayoutGrid, Boxes, Coins, Bot, Sparkles, Package, Store, Warehouse, PackagePlus, ShoppingCart, KeyRound, SlidersHorizontal, ChevronRight, ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { formatMoney, storeName } from "./catalog";
@@ -37,6 +38,7 @@ type Tutorial = { title: string; blocks: TutorialBlock[]; updatedAt: number | nu
 type DeliveryFile = { id: string; name: string; mime: string; size: number; uploadedBytes: number };
 type CatalogProduct = { key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
   fulfillment: "leadxus" | "manual" | "recharge" | "inventory";
+  batches: StockBatch[];
   inventory: { available: number; priced: number; low: number | null; high: number | null } | null;
   lastCost: { cents: number; recordedAt: number | null } | null;
 };
@@ -50,7 +52,7 @@ function stockState(item:StockItem): "missing" | "unknown" | "available" | "disa
   if (item.available === false && item.usd) return "disabled";
   return missingStockMessages.has(item.quoteMessage || "") ? "missing" : "unknown";
 }
-const catalogIcons: Record<string, string> = { Gemini: "/sites/muse/gemini.svg", GPT: "/sites/muse/openai-mark.svg", Muse: "/sites/muse/muse-logo.svg", "Muse Token": "/sites/muse/muse-logo.svg" };
+const catalogIcons: Record<string, string> = { Gmail: "/sites/muse/gmail-mark.png", "Mail.com": "/sites/muse/mail-com.svg", "GPT 接码": "/sites/muse/openai-mark.svg", Gemini: "/sites/muse/gemini.svg", GPT: "/sites/muse/openai-mark.svg", Muse: "/sites/muse/muse-logo.svg", "Muse Token": "/sites/muse/muse-logo.svg" };
 const labels: Record<string, string> = { pending: "待付款", reported: "待核实到账", processing: "待交付", complete: "已完成", expired: "已超时", cancelled:"已取消" };
 const visitSourceLabels: Record<string, string> = { direct: "直接或未识别来源", wechat: "微信", search: "搜索引擎", social: "社交平台", external: "其他网站" };
 const visitDeviceLabels: Record<string, string> = { mobile: "手机", tablet: "平板", desktop: "电脑" };
@@ -195,7 +197,7 @@ export function Workbench() {
     void copyOrderText(order,data.join("\n"),"本单信息");
   }
 
-  const [inventoryVersion, setInventoryVersion] = useState(0);
+  const [otherBatches, setOtherBatches] = useState<StockBatch[]>([]);
   const [historyOrder, setHistoryOrder] = useState<AdminOrder | null>(null);
   const [timelineOrder, setTimelineOrder] = useState<AdminOrder | null>(null);
   const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
@@ -217,15 +219,15 @@ export function Workbench() {
     if (stockRunning.current) return;
     stockRunning.current=true; setStockBusy(true);
     try {
-      const data: {products:CatalogProduct[]} = await api("catalog");
+      const data: {products:CatalogProduct[]; otherBatches:StockBatch[]} = await api("catalog");
       if (!Array.isArray(data.products)) throw new Error("未能读取商品目录");
-      setCatalog(data.products);
+      setCatalog(data.products); setOtherBatches(data.otherBatches);
       const entries=await Promise.all(data.products.filter(item=>item.fulfillment === "leadxus").map(async item=>{
         try { const result = await loadCatalogQuotes(item.key); return [item.key,Array.isArray(result.items) && result.items.length ? result.items : null] as const; }
         catch { return [item.key,null] as const; }
       }));
       setStockResults(Object.fromEntries(entries)); setStockCheckedAt(Date.now());
-    } catch { setCatalog([]); setStockResults({}); setStockCheckedAt(null); }
+    } catch { setCatalog([]); setOtherBatches([]); setStockResults({}); setStockCheckedAt(null); }
     finally { stockRunning.current=false; setStockBusy(false); }
   }, [loadCatalogQuotes]);
   useEffect(() => {
@@ -389,7 +391,7 @@ export function Workbench() {
   useEffect(() => { if (costOrder) costDialog.current?.showModal(); }, [costOrder]);
   async function login(event: FormEvent) {
     event.preventDefault(); if (busy) return; setBusy(true); setError("");
-    try { await api("login", { password }); setPassword(""); await load(); setInventoryVersion(v => v + 1); }
+    try { await api("login", { password }); setPassword(""); await load(); }
     catch (e) { setError(e instanceof Error ? e.message : "登录失败"); }
     finally { setBusy(false); }
   }
@@ -755,59 +757,9 @@ export function Workbench() {
       </section>
     </div>
     <div hidden={section !== "goods"}>
-    {section==="goods" && <NavigationEditor/>}
-    <section className="wb-visitors">
-      <div className="wb-visitor-heading">
-        <div><h2>在售商品与采购成本</h2>
-          <p>每 30 秒刷新 · 美元为上游单价，人民币为参考折算。{stockCheckedAt && `最近查询：${date(stockCheckedAt)}`}</p>
-        </div>
-        <button type="button" className="wb-action" disabled={stockBusy} onClick={() => void refreshStock()}>
-          <RefreshCw size={15}/>{stockBusy ? "正在询价…" : "刷新采购价"}
-        </button>
-      </div>
-      {!catalog.length && <p role="status">{stockBusy ? "读取商品中…" : "暂无商品数据，请刷新。"}</p>}
-      {[true, false].map(connected => {
-        const products = catalog.filter(item => (item.fulfillment === "leadxus") === connected);
-        return products.length > 0 && <div className="owner-costs" key={String(connected)}>
-          <h3>{connected ? "已接 API · Leadxus" : "未接 API"}（{products.length}）</h3>
-          <div className="owner-cost-grid">{products.map(item => {
-            const quote = stockResults[item.key]?.find(source => source.goodsNo === item.supplier);
-            const status = quote ? stockState(quote) : "unknown";
-            const stock = item.inventory;
-            const priced = stock && stock.low != null && stock.high != null
-              ? "¥" + formatMoney(stock.low) + (stock.high !== stock.low ? "–" + formatMoney(stock.high) : "") : null;
-            const method = item.fulfillment === "inventory" ? "本店库存" : item.fulfillment === "recharge" ? "手工充值" : "手动交付";
-            return <article className="owner-cost-card" key={item.key}>
-              <header>{catalogIcons[item.category] && <Image src={catalogIcons[item.category]} alt="" width={28} height={28}/>}
-                <div><strong>{item.title}</strong><small>{item.priceCents != null && `售价 ¥${formatMoney(item.priceCents)} · `}销量 {item.sales}</small></div>
-              </header>
-              {connected ? <>
-                <small>{quote?.name || "Leadxus"} · {item.supplier}</small>
-                <div className="owner-cost-price">
-                  <b>{quote?.usd ? "$" + quote.usd : stockBusy ? "询价中…" : "暂无报价"}</b>
-                  {quote?.unitPrice != null && <span>≈ ¥{quote.unitPrice.toFixed(2)} / 件</span>}
-                  <em data-status={status}>{status === "missing" ? "缺货" : status === "available" ? "有货" : status === "disabled" ? "暂不可采购" : "待核实"}</em>
-                </div>
-                {item.key === "geminiPro3m" && <small>优先本店库存 · 剩余 {stock?.available ?? 0} 件{priced && ` · ${priced} / 件`}</small>}
-                <button type="button" className="wb-catalog-source" onClick={() => setChoiceKey(item.key)}>查看货源 ›</button>
-              </> : <>
-                <small>{method}{item.fulfillment === "inventory" && ` · 剩余 ${stock?.available ?? 0} 件 · ${item.supplier}`}</small>
-                <div className="owner-cost-price" data-local>
-                  {priced ? <><b>{priced}</b><span>库存单价 · 已记 {stock?.priced} 件</span></>
-                    : item.lastCost ? <><b>¥{formatMoney(item.lastCost.cents)}</b><span>最近实付 / 件</span></>
-                    : <span>暂无成本记录</span>}
-                </div>
-                {!priced && item.lastCost?.recordedAt && <small>历史采购 · {date(item.lastCost.recordedAt)}</small>}
-              </>}
-            </article>;
-          })}</div>
-        </div>;
-      })}
-    </section>
     <WorkspaceView active={section==="goods"}>
-      <ProductManager api={api}/>
-      <InventoryManager version={inventoryVersion} onChange={() => setInventoryVersion(v => v + 1)}/>
-      <GeminiInventoryImport onChange={() => setInventoryVersion(v => v + 1)}/>
+      <GoodsPanel products={catalog} other={otherBatches} prices={stockResults} busy={stockBusy}
+        checked={stockCheckedAt} refresh={refreshStock} inspect={setChoiceKey}/>
     </WorkspaceView>
     </div>
     <div hidden={section !== "stats"}>
@@ -947,10 +899,103 @@ function TutorialEditor({ tutorial, onSaved }: { tutorial: Tutorial; onSaved: (v
   </section>;
 }
 
-type StockBatch = { product: string; tradeNo: string; title: string };
+function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }: {
+  products: CatalogProduct[]; other: StockBatch[]; prices: StockResults; busy: boolean;
+  checked: number | null; refresh: () => void; inspect: (key: string) => void;
+}) {
+  const [tab, setTab] = useState("sale");
+  const [filter, setFilter] = useState("");
+  const [query, setQuery] = useState("");
+  const [selection, select] = useState<{title:string; batches:StockBatch[]; index:number} | null>(null);
+  const category = (p: CatalogProduct) => p.key.startsWith("custom:") ? "自建商品"
+    : ["Gmail","Mail.com"].includes(p.category) ? "邮箱" : p.category === "GPT 接码" ? "GPT" : p.category;
+  const groups = ["Muse","Muse Token","GPT","Gemini","邮箱","自建商品"];
+  const icons = [Boxes, Coins, Bot, Sparkles, Mail, Package];
+  const stock = products.filter(p => p.inventory?.available);
+  const term = query.trim().toLowerCase();
+  const extras = other.filter(b => !term || [b.tradeNo,b.product].some(v=>v.toLowerCase().includes(term)));
+  const visible = products.filter(p => (!filter || (filter === "stock" ? p.inventory?.available : category(p) === filter))
+    && [p.title,p.supplier,p.category,...p.batches.map(b=>b.tradeNo)].some(text=>text?.toLowerCase().includes(term)));
+  function open(title: string, batches: StockBatch[]) {
+    select({ title, batches, index: Math.max(0,batches.findIndex(b=>b.tradeNo.toLowerCase().includes(term))) });
+  }
+  const tabs = [
+    { key:"sale", label:"在售商品", icon:Store },
+    { key:"import", label:"采购入库", icon:PackagePlus },
+    { key:"manage", label:"商品设置", icon:SlidersHorizontal },
+  ];
+  return <div className="goods-panel">
+    <nav aria-label="商品工作区">{tabs.map(({key,label,icon:Icon})=>
+      <button type="button" key={key} aria-pressed={tab===key} onClick={()=>{ if (tab!=="sale" && key==="sale") refresh(); setTab(key); }}><Icon size={17}/>{label}</button>)}</nav>
+    {tab==="sale" && <section className="goods-sheet">
+      <div className="goods-toolbar">
+        <h2>在售商品 <small>{products.length}</small></h2>
+        <label><Search size={17}/><input type="search" aria-label="搜索商品或采购单" placeholder="搜索商品、采购单号" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        <button type="button" disabled={busy} onClick={refresh}><RefreshCw size={15}/>{busy?"询价中":"刷新采购价"}</button>
+      </div>
+      <div className="goods-filters">
+        <button aria-pressed={!filter} onClick={()=>setFilter("")}><LayoutGrid size={15}/>全部</button>
+        {groups.map((name,i)=>{
+          const Icon=icons[i];
+          return products.some(p=>category(p)===name) && <button key={name} aria-pressed={filter===name} onClick={()=>setFilter(name)}><Icon size={15}/>{name}</button>;
+        })}
+        <button aria-pressed={filter==="stock"} onClick={()=>setFilter("stock")}><Warehouse size={15}/>有库存 · {stock.length} 款</button>
+      </div>
+      <div className="goods-columns goods-line"><span>商品 / 交付方式</span><span>售价</span><span>销量</span><span><Warehouse size={14}/>本店库存</span><span><ShoppingCart size={14}/>采购成本 / 件</span></div>
+      {groups.map((name,i)=>{
+        const rows=visible.filter(p=>category(p)===name);
+        const Icon=icons[i];
+        return rows.length>0 && <section key={name}>
+          <h3><Icon size={16}/>{name}<small>{rows.length} 款</small></h3>
+          {rows.map(p=>{
+            const local=p.inventory;
+            const quote=prices[p.key]?.find(q=>q.goodsNo===p.supplier);
+            const state=quote ? stockState(quote) : "unknown";
+            const online=p.fulfillment==="leadxus";
+            const logo=p.key.startsWith("custom:") ? undefined : catalogIcons[p.category];
+            const method=p.key==="muse310"?"库存账号 + 采购 CDK":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
+            return <article key={p.key} className="goods-line">
+              <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
+                <div><strong>{p.title}</strong><small>{method}{p.key.startsWith("custom:") && " · "+p.category}</small></div>
+              </div>
+              <div className="goods-money">{p.priceCents!=null ? "¥"+formatMoney(p.priceCents):"—"}</div>
+              <div className="goods-sales">{p.sales}</div>
+              <div className="goods-stock">{local?.available ?
+                <button type="button" onClick={()=>open(p.title,p.batches)}><KeyRound size={15}/><b>{local.available} 份</b>查看卡密<ChevronRight size={15}/></button>
+                :<small>{p.fulfillment==="inventory"?"暂时缺货":p.fulfillment==="recharge"?"无需库存":"未入库"}</small>}</div>
+              <div className="goods-price">
+                {online && <button type="button" title="查看货源" onClick={()=>inspect(p.key)}>
+                  <b>{quote?.usd?"$"+quote.usd:busy?"询价中":"查看货源"}</b>
+                  <span data-state={state}>{{missing:"上游缺货",available:"上游有货",disabled:"暂停采购",unknown:"待核实"}[state]}</span><ChevronRight size={14}/>
+                </button>}
+                {quote?.unitPrice!=null && <small>约 ¥{quote.unitPrice.toFixed(2)} / 件</small>}
+                {local?.low!=null && local.high!=null ? <small>库存 ¥{formatMoney(local.low)}{local.high!==local.low && "–"+formatMoney(local.high)} · 已记 {local.priced} 份</small>
+                  :!online && (p.lastCost ? <><b>¥{formatMoney(p.lastCost.cents)}</b><small>最近实付 {p.lastCost.recordedAt && date(p.lastCost.recordedAt)}</small></>:<small>暂无记录</small>)}
+              </div>
+            </article>;
+          })}
+        </section>;
+      })}
+      {!visible.length && (!extras.length || (filter && filter!=="stock")) && <p role="status">{products.length?"没有匹配的商品":busy?"正在读取商品…":"未读取到商品，请刷新重试"}</p>}
+      {extras.length>0 && (!filter || filter==="stock") && <details className="goods-other" open={!!term}><summary>其他库存 · 未关联或已下架（{extras.length} 批）</summary>
+        {extras.map(b=><button key={JSON.stringify([b.product,b.tradeNo])} onClick={()=>open("其他库存",[b])}>{b.product} · {b.tradeNo} · {b.available} 份　查看卡密</button>)}
+      </details>}
+      <footer>本店库存仅统计未分配卡密 · 采购价每 30 秒更新{checked && " · "+date(checked)}</footer>
+    </section>}
+    <div hidden={tab!=="import"}><InventoryManager onChange={refresh}/><GeminiInventoryImport onChange={refresh}/></div>
+    {tab==="manage" && <><ProductManager api={api}/><NavigationEditor/></>}
+    {selection && <StockCards key={selection.index} batch={selection.batches[selection.index]} title={selection.title}
+      batches={selection.batches} switchBatch={index=>select({...selection,index})} close={()=>select(null)}/>}
+  </div>;
+}
+
+
+type StockBatch = { product:string; tradeNo:string; available:number };
 type StockCard = { id: string; card: string };
 
-function StockCards({ batch, close }: { batch: StockBatch; close: () => void }) {
+function StockCards({ batch, title, batches, switchBatch, close }: {
+  batch: StockBatch; title: string; batches: StockBatch[]; switchBatch: (index:number)=>void; close: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [cards, setCards] = useState<StockCard[] | null>(null);
   const [error, setError] = useState("");
@@ -978,10 +1023,13 @@ function StockCards({ batch, close }: { batch: StockBatch; close: () => void }) 
     .filter(item => item.card.toLowerCase().includes(term));
   return <dialog className="wb-stock-dialog" ref={dialog} aria-labelledby="stock-title" onCancel={close}>
     <header>
-      <h3 id="stock-title">{batch.title}</h3>
+      <h3 id="stock-title">{title}</h3>
       <button type="button" aria-label="关闭卡密明细" onClick={close}><X size={20}/></button>
     </header>
-    <div className="wb-stock-meta">采购单 {batch.tradeNo || "未记录"} · {cards ? `可用 ${cards.length} 份` : "库存明细"}</div>
+    <div className="wb-stock-meta">采购单 {batches.length===1 ? batch.tradeNo || "未记录" :
+      <select aria-label="切换采购批次" value={batches.indexOf(batch)} onChange={e=>switchBatch(Number(e.target.value))}>
+        {batches.map((b,i)=><option key={i} value={i}>{b.tradeNo} · {b.available} 份</option>)}
+      </select>} · {cards ? `可用 ${cards.length} 份` : "库存明细"}</div>
     {error ? <p role="alert">{error}</p> : !cards ? <p role="status">正在读取卡密…</p> : <>
       <label><Search size={16}/><input type="search" placeholder="搜索账号或卡密" aria-label="搜索账号或卡密"
         autoComplete="off" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}/>
@@ -1000,41 +1048,17 @@ function StockCards({ batch, close }: { batch: StockBatch; close: () => void }) 
   </dialog>;
 }
 
-function InventoryManager({ version, onChange }: { version: number; onChange: () => void }) {
-  const [available, setAvailable] = useState<number | null>(null), [basicAvailable, setBasicAvailable] = useState<number | null>(null), [tradeNo, setTradeNo] = useState(""), [message, setMessage] = useState(""), [busy, setBusy] = useState(false);
-  const [gptStock,setGptStock]=useState<{product:string;available:number}[]>([]);
-  const [selectedBatch, setSelectedBatch] = useState<StockBatch | null>(null);
-  const [detailsOpen,setDetailsOpen]=useState(false), [details,setDetails]=useState<{id:string;product:string;title:string;goodsNo:string;tradeNo:string;createdAt:number;linked:boolean}[]|null>(null), [detailsError,setDetailsError]=useState("");
-  useEffect(() => {
-    if (!detailsOpen) return;
-    let active = true;
-    void api("inventory-details")
-      .then((value: { items: typeof details }) => {
-        if (active) { setDetails(value.items); setDetailsError(""); }
-      })
-      .catch(() => {
-        if (active) { setDetails(null); setDetailsError("库存明细读取失败，请刷新重试。"); }
-      });
-    return () => { active = false; };
-  }, [detailsOpen, version]);
-  useEffect(() => { void api("inventory").then((value: { available: number; basicAvailable: number; gpt: {product:string;available:number}[] }) => { setAvailable(value.available); setBasicAvailable(value.basicAvailable); setGptStock(value.gpt || []); }).catch(() => { setAvailable(null); setBasicAvailable(null); }); }, [version]);
-  const grouped = (details || []).reduce<Record<string, Record<string, typeof details>>>((groups,item) => {
-    const series = !item.linked ? "待关联商品" : item.title.startsWith("Mail.com") ? "Mail.com 邮箱" : item.title.startsWith("Gmail") ? "Gmail 邮箱" : item.title.startsWith("Muse") ? "Muse" : item.title.startsWith("GPT") ? "GPT" : item.title.startsWith("Gemini") ? "Gemini" : "其他商品";
-    const title = item.title.replace(/ · 备用货源$/, "");
-    groups[series] ||= {};
-    (groups[series][title] ||= []).push(item);
-    return groups;
-  }, {});
+function InventoryManager({ onChange }: { onChange: () => void }) {
+  const [tradeNo, setTradeNo] = useState(""), [message, setMessage] = useState(""), [busy, setBusy] = useState(false);
   async function submit(event: FormEvent) {
     event.preventDefault(); if (!window.confirm("请确认此采购订单中的卡密全部尚未发给任何客户。确认后导入库存？")) return;
     setBusy(true); setMessage("");
     try { const result = await api("inventory-import", { tradeNo }); setMessage(`商品 ${result.goodsNo}：导入 ${result.added} 份，跳过 ${result.skipped} 份。${result.linked === false ? "该商品尚未关联店铺，库存暂不会自动发货。" : ""}`); setTradeNo(""); onChange(); }
     catch (e) { setMessage(e instanceof Error ? e.message : "导入失败"); } finally { setBusy(false); }
   }
-  return <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>商品库存</h2><p>Muse 7 天质保：{available === null ? "读取中" : `${available} 份`}；基础款：{basicAvailable === null ? "读取中" : `${basicAvailable} 份`}。{gptStock.map(item=>` ${item.product.startsWith("unlinked:") ? "待关联" : "商品"} ${item.product.split(":")[1]}：${item.available} 份；`)}</p><p>输入 16688 采购订单编号，只导入从未发给客户的卡密；已关联商品优先使用对应库存；未关联商品先保存，关联前不会自动发货。</p></div></div><details className="wb-inventory-details" onToggle={e=>setDetailsOpen(e.currentTarget.open)}><summary>查看商品库存明细</summary>{detailsError && <p className="wb-error" role="alert">{detailsError}</p>}{!details && !detailsError && <p>正在读取库存…</p>}{details && (details.length ? <div className="wb-inventory-list"><p>共 {details.length} 份未分配库存，按系列和商品分类。</p>{Object.entries(grouped).map(([series,products])=><section className="wb-inventory-series" key={series}><h3>{series}</h3><div className="wb-inventory-grid">{Object.entries(products).map(([title,items])=>{ const list=items || []; const batches=Object.values(list.reduce<Record<string,StockBatch & {goodsNo:string;count:number;linked:boolean}>>((result,item)=>{const key=JSON.stringify([item.product,item.tradeNo]); const batch=result[key] ||= {title,product:item.product,goodsNo:item.goodsNo,tradeNo:item.tradeNo,count:0,linked:item.linked};batch.count++;return result;},{})); return <details className="wb-inventory-product" key={title}><summary><strong>{title}</strong><span>{list.length} 份</span></summary><div className="wb-inventory-batches">{batches.map(batch=><div className="wb-inventory-batch" key={JSON.stringify([batch.product,batch.tradeNo])}><span>货源编号：{batch.goodsNo || "未确认"}</span><span>采购单：{batch.tradeNo || "未记录"}</span><span>数量：{batch.count} 份{!batch.linked && " · 尚未关联"}</span>
-      <button type="button" className="wb-action wb-stock-view" onClick={() => setSelectedBatch(batch)}>查看卡密</button>
-    </div>)}</div></details>;})}</div></section>)}</div> : <p>当前没有未分配库存。</p>)}</details>
-    {selectedBatch && <StockCards batch={selectedBatch} close={() => setSelectedBatch(null)}/>}
+  return <section className="wb-visitors">
+    <div className="wb-visitor-heading"><div><h2><PackagePlus size={19}/> 采购单入库</h2>
+      <p>输入 16688 采购单号，仅导入未交付的卡密。未关联的库存可在「在售商品」底部查看。</p></div></div>
     <form onSubmit={submit} style={{display:"flex",gap:8,flexWrap:"wrap"}}><input aria-label="16688 采购订单编号" value={tradeNo} onChange={e => setTradeNo(e.target.value)} placeholder="输入 16688 采购订单编号" maxLength={128} required/><button className="wb-primary" disabled={busy}>{busy ? "导入中…" : "导入未使用的采购单"}</button></form>{message && <p role="status">{message}</p>}</section>;
 }
 function historyLabel(state:string) {
@@ -1089,7 +1113,7 @@ function GeminiInventoryImport({ onChange }: { onChange: () => void }) {
   }
 
   return <section className="wb-visitors">
-    <div className="wb-visitor-heading"><h2>Gemini Pro 3 个月卡密</h2></div>
+    <div className="wb-visitor-heading"><h2><Sparkles size={19}/> Gemini Pro 3 个月卡密</h2></div>
     <details className="wb-inventory-details">
       <summary>导入卡密库存</summary>
       <form className="wb-gemini-stock-form" onSubmit={submit}>
