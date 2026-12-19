@@ -18,7 +18,7 @@ import { applyCommissionControl, type CommissionControlAction } from "./commissi
 
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
 
-type Env = TelegramOrderEnv & { ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string };
+type Env = TelegramOrderEnv & { ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -1001,13 +1001,23 @@ function readSupplierTask(env: Env, id: string) {
 
 const motherCard = { id: "422c95b8-aadb-4e1b-83ac-16132c9f884c", instructions: muse310.guide };
 
-function parseMotherCard(raw: string, ...sources: unknown[]) {
+function parseMotherCard(raw: string, fallback: string | undefined, ...sources: unknown[]) {
   const text = raw.includes("<") ? cleanInstructions(raw) : raw;
   const urls = /https?:\/\/[^\s<>"'，。)）]+/gi;
   const cdk = text.replace(urls, "").replace(/(?:兑换链接|兑换地址|redeem url|link|url|CDK|code|卡密|兑换码)\s*[:：]/gi, "").trim()
     .replace(/^-{2,}|-{2,}$/g, "").trim();
   const links = new Set([text, ...sources.filter((x): x is string => typeof x === "string").map(cleanInstructions)]
     .flatMap(value => value.match(urls) ?? []));
+  if (!links.size && /^[A-Za-z0-9]{24}$/.test(cdk)) {
+    const configured = fallback?.trim();
+    if (!configured) {
+      throw new HttpError(409, "已收到充值卡，等待配置兑换网址。暂未发信，请勿重复采购。");
+    }
+    if (!/^https:\/\/[^\s<>"']+$/i.test(configured)) {
+      throw new HttpError(409, "固定兑换网址无效，请核查配置，暂未发信。");
+    }
+    links.add(configured);
+  }
   const redeemUrl = [...links][0];
   if (links.size !== 1 || !URL.canParse(redeemUrl) || new URL(redeemUrl).username || new URL(redeemUrl).password ||
       !/^[A-Za-z0-9_+.=/~-]{4,512}$/.test(cdk)) {
@@ -1132,7 +1142,7 @@ async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknow
   if (cards.length !== order.quantity || cards.some(card => !card) || new Set(cards).size !== cards.length) throw new HttpError(409, "货源尚未返回完整卡密，请稍后查询。");
   const pairs = limited ? cards.map((raw, index) => {
     const item = purchase.delivery?.items?.[index];
-    const { cdk, redeemUrl } = parseMotherCard(raw, item?.redeem_url, item?.instructions,
+    const { cdk, redeemUrl } = parseMotherCard(raw, env.MUSE310_REDEEM_URL, item?.redeem_url, item?.instructions,
       purchase.delivery?.redeem_url, purchase.delivery?.instructions);
     const account = accounts[index].card;
     const split = account.indexOf("----");

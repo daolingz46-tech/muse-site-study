@@ -22,6 +22,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   let leadxusTimeout = false, leadxusStatus = "completed", leadxusAvailable = true;
   const motherId = "422c95b8-aadb-4e1b-83ac-16132c9f884c";
   let missingLink = false;
+  let motherPosts = 0;
   let geminiStockReads = 0;
   let supplierTimeout = false;
   let supplierNoInstructions = false;
@@ -32,7 +33,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   let supplierQuoteErrors = new Map();
   let supplierQuotePrices = new Map();
   let supplierGoods = ""; let supplierQuantity = 0; let supplierRemark = "";
-  const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: "test-store", modules: true, scriptPath: "temp/worker/index.js", compatibilityDate: "2026-10-01", d1Databases: { DB: "test-orders" }, bindings: { ADMIN_PASSWORD_HASH: createHash("sha256").update(password).digest("hex"), GMAIL_SCRIPT_URL: "https://mail.test/exec", GMAIL_SCRIPT_TOKEN: "test-token", SUPPLIER_APP_ID: "test-app", SUPPLIER_SECRET: "test-secret", LEADXUS_RESELLER_API_KEY: fixtureKey }, outboundService: async request => {
+  const options = (redeemUrl = "") => convertV4MiniflareOptions({ workers: [{ name: "test-store", modules: true, scriptPath: "temp/worker/index.js", compatibilityDate: "2026-10-01", d1Databases: { DB: "test-orders" }, bindings: { ADMIN_PASSWORD_HASH: createHash("sha256").update(password).digest("hex"), GMAIL_SCRIPT_URL: "https://mail.test/exec", GMAIL_SCRIPT_TOKEN: "test-token", SUPPLIER_APP_ID: "test-app", SUPPLIER_SECRET: "test-secret", LEADXUS_RESELLER_API_KEY: fixtureKey, MUSE310_REDEEM_URL: redeemUrl }, outboundService: async request => {
     const url = new URL(request.url);
     if (url.hostname === "tal.leadxus.org") {
       assert.equal(request.headers.get("authorization"), "Bearer " + fixtureKey);
@@ -53,6 +54,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.deepEqual(Object.keys(input).sort(), ["client_order_id","product_id","quantity","variant_id"]);
         assert.ok(Number.isInteger(input.quantity) && input.quantity >= 1 && input.quantity <= 10);
         assert.ok(priceByProduct.has(input.product_id));
+        if (input.product_id === motherId) motherPosts++;
         const previous = leadxusOrders.get(input.client_order_id);
         if (previous) return Response.json({success:true,data:previous});
         const data = {order_id:"test-"+input.client_order_id,client_order_id:input.client_order_id,product:{id:input.product_id,variant_id:input.variant_id},quantity:input.quantity,total_price:{micros:String(Number(priceByProduct.get(input.product_id))*input.quantity)},status:"pending"};
@@ -64,8 +66,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.ok(order);
       if (order.product.id === motherId) {
         const items = Array.from({length:order.quantity}, (_,i) => ({
-          credentials: "fixture-" + order.client_order_id + "-" + i,
-          instructions: missingLink ? "" : '<a href="https://example.com/redeem">兑换</a><script>never-show</script>',
+          credentials: missingLink ? "TEST".repeat(5) + String(i).padStart(4,"0") : "fixture-" + order.client_order_id + "-" + i,
+          instructions: missingLink ? "The supplier has fulfilled your order." : '<a href="https://example.com/redeem">兑换</a><script>never-show</script>',
         }));
         return Response.json({success:true,data:{...order,status:"completed",delivery:{items}}});
       }
@@ -103,7 +105,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
     if (deliveryFailure && input.purpose === "buyer_delivery") throw new Error("simulated mail timeout");
     sentMessages.push(input);
     return Response.json({ ok: true });
-  } }] }));
+  } }] });
+  const mf = new Miniflare(options());
   t.after(() => mf.dispose());
   const db = await mf.getD1Database("DB");
   for (const migration of readdirSync("migrations").filter(f => f.endsWith(".sql")).sort()) for (const statement of readFileSync(`migrations/${migration}`, "utf8").split(";").filter(s => s.trim())) await db.prepare(statement).run();
@@ -1768,15 +1771,26 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/update",{id,action:"confirm"},cookie)).status,502);
     leadxusTimeout = false;
     missingLink = true;
-    assert.equal((await retry()).status,409);
+    const held = await retry();
+    assert.equal(held.status,409);
+    assert.match(JSON.stringify(held.data), /等待配置兑换网址/);
     assert.ok(!sentMessages.some(m=>m.to==="pair@example.com" && m.purpose==="buyer_delivery"));
-    missingLink = false;
+    const postsBeforeRetry = motherPosts;
+    await mf.setOptions(options("http://example.com/insecure"));
+    assert.equal((await retry()).status,409);
+    await mf.setOptions(options("https://example.com/fixed"));
     assert.equal((await retry()).status,200);
-    const pairs = await db.prepare("SELECT cdk,card FROM muse310_pairs JOIN inventory_cards ON inventoryId=id WHERE muse310_pairs.orderId=? ORDER BY position").bind(id).all();
+    const deliveries = sentMessages.filter(m=>m.to==="pair@example.com" && m.purpose==="buyer_delivery");
+    assert.equal(deliveries.length,1);
+    assert.ok(deliveries[0].text.includes("https://example.com/fixed"));
+    assert.doesNotMatch(deliveries[0].html,/supplier has fulfilled/);
+    assert.equal((await retry()).status,409);
+    assert.equal(motherPosts,postsBeforeRetry);
+    const pairs = await (await mf.getD1Database("DB")).prepare("SELECT cdk,card FROM muse310_pairs JOIN inventory_cards ON inventoryId=id WHERE muse310_pairs.orderId=? ORDER BY position").bind(id).all();
     assert.equal(pairs.results.length,2);
     pairs.results.forEach(({card,cdk},i)=>{
       assert.ok(card.startsWith("fixture"+(i+3)+"@"));
-      assert.equal(cdk,"fixture-"+id+"-"+i);
+      assert.equal(cdk,"TEST".repeat(5)+String(i).padStart(4,"0"));
     });
     assert.equal(leadxusOrders.size,initial+3);
     assert.equal(leadxusOrders.get(id).quantity,2);
