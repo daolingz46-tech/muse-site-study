@@ -15,7 +15,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   const password = randomUUID() + randomUUID();
 
 
-  const sentMessages = [];
+  const sentMessages = [], legacyMessages = [];
   let supplierPurchases = 0;
   const leadxusOrders = new Map();
   const fixtureKey = "rsk_live_" + "local-test-only";
@@ -89,7 +89,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(new URL(request.url).hostname, "mail.test");
     const input = await request.json();
     if (input.purpose === "capability_probe") return Response.json({ ok: true, buyerDelivery: true, attachments: true });
-    if (input.purpose === "customer_threads") return Response.json({ok:true,messages:[{id:"mail1",direction:"received",subject:"订单 1234",text:"hello",date:100,canReply:true},{id:"mail2",direction:"received",subject:"其他问题",text:"help",date:101,canReply:true}]});
+    if (input.purpose === "customer_threads") return Response.json({ok:true,messages:[...legacyMessages,{id:"mail1",direction:"received",subject:"订单 1234",text:"hello",date:100,canReply:true},{id:"mail2",direction:"received",subject:"其他问题",text:"help",date:101,canReply:true}]});
     if (input.purpose === "customer_reply") { sentMessages.push(input); return Response.json({ok:true}); }
     if (deliveryFailure && input.purpose === "buyer_delivery") throw new Error("simulated mail timeout");
     sentMessages.push(input);
@@ -1245,6 +1245,34 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/send-delivery",{...payload,id:conflict.id},session)).status,409);
   });
 
+  await t.test("300 亿 Token 联系客户保留正文，旧邮件限定本单，核款后可确认且不重复发货",async()=>{
+    await db.prepare("DELETE FROM rate_limits").run();
+    const buyer="test"+"@example.com";
+    const created=await call("/api/orders",{...input,planId:"300",quantity:2,email:buyer,requestId:randomUUID()});
+    assert.equal(created.status,201);
+    const {id,code}=created.data;
+    const url="/api/admin/delivery-history?orderId="+id;
+    const endpoint="/api/admin/confirm-external-delivery";
+    const payload={id,checked:true,note:"客户确认已经收到两份商品"};
+    assert.equal((await call(endpoint,payload,session)).status,409);
+    await call("/api/admin/update",{id,action:"confirm"},session);
+    const now=Date.now()-60000;
+    await db.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,'contact_buyer',?)").bind(id,now).run();
+    const prior={subject:"Muse 商店订单消息 · "+code,direction:"sent",date:now,text:"旧邮件"};
+    legacyMessages.push(prior,{...prior,direction:"received"},{...prior,date:now-600000},{...prior,subject:"其他订单"});
+    assert.equal((await call(url)).status,401);
+    assert.equal((await call("/api/admin/contact-buyer",{id,message:"两份商品内容"},session)).status,200);
+    const records=(await call(url,undefined,session)).data.history;
+    assert.deepEqual(records.map(r=>r.state),["contact_sent","contact_archive"]);
+    assert.match(records[0].text,/两份商品内容/);
+    assert.equal(records[1].text,"旧邮件");
+    legacyMessages.length=0;
+    const before=[supplierPurchases,sentMessages.length];
+    assert.equal((await call(endpoint,payload,session)).status,200);
+    assert.equal((await call(endpoint,payload,session)).status,409);
+    assert.equal((await call("/api/orders/lookup",created.data)).data.status,"complete");
+    assert.deepEqual([supplierPurchases,sentMessages.length],before);
+  });
   await t.test("GPT 已在外部交付：核款及确认门槛、并发只完单一次、不采购不发信、启动 T+1", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     const create=async ()=>(await createHistorical("/api/orders",{product:"gpt",planId:"halfPriceAccountOneMonth",email:"external@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()})).data;

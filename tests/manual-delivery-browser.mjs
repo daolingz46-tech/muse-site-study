@@ -16,6 +16,7 @@ try {
     const path = url.pathname.replace("/api/admin/", "");
     let data = {};
     if (path === "orders") data = { orders: [{ ...order, status: completed ? "complete" : "processing" }], count: { total: 1 }, page: 0, summary: { total: 1, awaiting: 0, processing: completed ? 0 : 1, completed: completed ? 1 : 0, revenueCents: 1500, todayCents: 1500 } };
+    else if (path === "delivery-history") data={history:[{state:"contact_archive",createdAt:Date.now(),text:"两份手动发货内容"}]};
     else if (path === "withdrawal-count") data = { count: 0 };
     else if (path === "visits") data = { summary: { total: 0, today: 0, last7Days: 0 }, recent: [] };
     else if (path === "email-status") data = { configured: true, attachments: true };
@@ -27,7 +28,7 @@ try {
       writes.push({ path, ...route.request().postDataJSON() });
       if (["send-delivery", "confirm-external-delivery"].includes(path)) completed = true;
       data = { ok: true };
-    } else throw new Error(`Unexpected API: ${path}`);
+    } else if (path !== "announcement" || route.request().method() !== "GET") throw new Error(`Unexpected API: ${path}`);
     await route.fulfill({ json: data });
   });
   await page.goto(`${base}/admin/`);
@@ -68,6 +69,19 @@ try {
   await page.getByRole("button", { name: "保存采购信息" }).click();
   expect(writes.at(-1)).toMatchObject({path:"order-cost",costCents:325});
   expect(writes.map(write => write.path)).toEqual(["contact-buyer", "send-delivery", "confirm-external-delivery", "order-cost"]);
+  const original={...order};
+  Object.assign(order,{product:"muse-token",title:"Muse Token · 300亿 Token",target:"MOCK-INVITE",contactEmail:original.target,quantity:2});
+  completed=false;
+  await page.reload();
+  await row.getByText("更多操作").click();
+  await row.getByRole("button",{name:"查看发货内容"}).click();
+  await expect(page.getByRole("dialog")).toContainText("两份手动发货内容");
+  await page.keyboard.press("Escape");
+  await row.getByRole("button",{name:"确认已交付",exact:true}).click();
+  await expect(page.getByRole("dialog")).toContainText(original.target);
+  await expect(page.getByRole("dialog")).not.toContainText("MOCK-INVITE");
+  await page.keyboard.press("Escape");
+  Object.assign(order,original);
   // The first file lookup finishes after the operator has opened another order.
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
