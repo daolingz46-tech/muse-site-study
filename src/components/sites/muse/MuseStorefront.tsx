@@ -645,7 +645,6 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const activeTopTab = topTabForProduct(product);
   const activeTopIndex = Math.max(0, productTabs.findIndex(tab => tab.id === activeTopTab));
   const isMuseGroup = activeTopTab === "muse";
-  const stageCaptionLabel = product === "gmail" ? "Gmail" : product === "mail" ? "Mail.com" : product === "gpt" ? "GPT" : isToken ? "Muse Token" : "Muse AI";
   const stageLogo = assetBase + (product === "gmail" ? "/sites/muse/gmail-mark.png" : product === "mail" ? "/sites/muse/mail-com.svg" : product === "gpt" ? "/sites/muse/openai-mark.svg" : "/sites/muse/muse-logo.svg");
   const logoAlt = product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志";
 
@@ -699,10 +698,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           <div key={`logo-${activeTopTab}`} className={`muse-logo-composition is-dir-${topDirection}`}>
             {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><ElasticLogo src={stageLogo}><Image src={stageLogo} width={product === "mail" ? 300 : product === "gpt" ? 151 : product === "gmail" ? 96 : 100} height={product === "mail" ? 80 : product === "gpt" ? 150 : product === "gmail" ? 96 : 100} sizes="(max-width: 650px) 158px, 354px" alt={logoAlt} loading="eager" draggable={false} /></ElasticLogo></span>}
           </div>
-          <div className={`muse-stage-caption is-dir-${topDirection}`} key={`caption-${product}`} hidden={isGemini}>
-            <strong>{stageCaptionLabel}</strong>
-          </div>
           <div className="muse-pagination" aria-hidden="true" hidden={isGemini || !isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
+          <p className="muse-trust-line">核款发货 <span aria-hidden="true">·</span> 邮箱交付 <span aria-hidden="true">·</span> 售后支持</p>
         </section>
 
         <section className="muse-checkout-card" aria-label="下单信息">
