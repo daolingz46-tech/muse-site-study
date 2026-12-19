@@ -1538,6 +1538,23 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.ok(r.data.items.some(item=>item.goodsNo==="G24433963" && item.title.includes("Mail.com")));
     assert.ok(r.data.items.every(item=>!("card" in item) && !("cardHash" in item)));
     assert.ok(!JSON.stringify(r.data).includes("inventory-private-test"));
+    const path = "/api/admin/inventory-cards";
+    const batch = { product: "gpt:G24433963", tradeNo: "TEST-DETAIL" };
+    assert.equal((await call(path,batch)).status,401);
+    assert.equal((await call(path,{},session)).status,400);
+    const orderId = (await db.prepare("SELECT id FROM orders LIMIT 1").first()).id;
+    for (const [product,tradeNo,assigned,reserved] of [
+      ["muse310",batch.tradeNo,null,null], [batch.product,"OTHER",null,null],
+      [batch.product,batch.tradeNo,orderId,null], [batch.product,batch.tradeNo,null,orderId],
+    ]) {
+      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt,orderId,batchOrderId) VALUES(?,?,?,?,?,?,?,?)")
+        .bind(randomUUID(),product,"excluded",randomUUID(),tradeNo,Date.now(),assigned,reserved).run();
+    }
+    const result = await call(path,batch,session);
+    assert.equal(result.status,200);
+    assert.deepEqual(result.data.items.map(item=>item.card),["inventory-private-test"]);
+    assert.deepEqual(Object.keys(result.data.items[0]).sort(),["card","id"]);
+    await db.prepare("DELETE FROM inventory_cards WHERE card='excluded'").run();
   });
 
   await t.test("自主商品上下架、价格及发货教程按订单保存",async()=>{

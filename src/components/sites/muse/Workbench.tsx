@@ -947,10 +947,64 @@ function TutorialEditor({ tutorial, onSaved }: { tutorial: Tutorial; onSaved: (v
   </section>;
 }
 
+type StockBatch = { product: string; tradeNo: string; title: string };
+type StockCard = { id: string; card: string };
+
+function StockCards({ batch, close }: { batch: StockBatch; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [cards, setCards] = useState<StockCard[] | null>(null);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [feedback, setFeedback] = useState({ id: "", message: "" });
+  useEffect(() => {
+    const panel = dialog.current!;
+    panel.showModal();
+    let active = true;
+    void api("inventory-cards", { product: batch.product, tradeNo: batch.tradeNo })
+      .then(({ items }: { items: StockCard[] }) => { if (active) setCards(items); })
+      .catch(() => { if (active) setError("读取失败，请关闭后重试或重新登录。"); });
+    return () => { active = false; panel.close(); };
+  }, [batch]);
+  async function copy({ id, card }: StockCard) {
+    try {
+      await navigator.clipboard.writeText(card);
+      setFeedback({ id, message: "已复制" });
+    } catch {
+      setFeedback({ id, message: "请手动复制" });
+    }
+  }
+  const term = query.trim().toLowerCase();
+  const matches = cards?.map((item, index) => ({ ...item, number: index + 1 }))
+    .filter(item => item.card.toLowerCase().includes(term));
+  return <dialog className="wb-stock-dialog" ref={dialog} aria-labelledby="stock-title" onCancel={close}>
+    <header>
+      <h3 id="stock-title">{batch.title}</h3>
+      <button type="button" aria-label="关闭卡密明细" onClick={close}><X size={20}/></button>
+    </header>
+    <div className="wb-stock-meta">采购单 {batch.tradeNo || "未记录"} · {cards ? `可用 ${cards.length} 份` : "库存明细"}</div>
+    {error ? <p role="alert">{error}</p> : !cards ? <p role="status">正在读取卡密…</p> : <>
+      <label><Search size={16}/><input type="search" placeholder="搜索账号或卡密" aria-label="搜索账号或卡密"
+        autoComplete="off" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}/>
+        <span>{matches?.length} / {cards.length}</span>
+      </label>
+      <ol>
+        {matches?.map(item => <li key={item.id}>
+          <span>{item.number}</span><code>{item.card}</code>
+          <button type="button" onClick={() => void copy(item)}><Copy size={14}/>
+            {feedback.id === item.id ? feedback.message : "复制"}
+          </button>
+        </li>)}
+      </ol>
+      {!matches?.length && <p role="status">{cards.length ? "没有匹配的账号或卡密" : "该批次已无可用库存"}</p>}
+    </>}
+  </dialog>;
+}
+
 function InventoryManager({ version, onChange }: { version: number; onChange: () => void }) {
   const [available, setAvailable] = useState<number | null>(null), [basicAvailable, setBasicAvailable] = useState<number | null>(null), [tradeNo, setTradeNo] = useState(""), [message, setMessage] = useState(""), [busy, setBusy] = useState(false);
   const [gptStock,setGptStock]=useState<{product:string;available:number}[]>([]);
-  const [detailsOpen,setDetailsOpen]=useState(false), [details,setDetails]=useState<{id:string;title:string;goodsNo:string;tradeNo:string;createdAt:number;linked:boolean}[]|null>(null), [detailsError,setDetailsError]=useState("");
+  const [selectedBatch, setSelectedBatch] = useState<StockBatch | null>(null);
+  const [detailsOpen,setDetailsOpen]=useState(false), [details,setDetails]=useState<{id:string;product:string;title:string;goodsNo:string;tradeNo:string;createdAt:number;linked:boolean}[]|null>(null), [detailsError,setDetailsError]=useState("");
   useEffect(() => {
     if (!detailsOpen) return;
     let active = true;
@@ -977,7 +1031,11 @@ function InventoryManager({ version, onChange }: { version: number; onChange: ()
     try { const result = await api("inventory-import", { tradeNo }); setMessage(`商品 ${result.goodsNo}：导入 ${result.added} 份，跳过 ${result.skipped} 份。${result.linked === false ? "该商品尚未关联店铺，库存暂不会自动发货。" : ""}`); setTradeNo(""); onChange(); }
     catch (e) { setMessage(e instanceof Error ? e.message : "导入失败"); } finally { setBusy(false); }
   }
-  return <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>商品库存</h2><p>Muse 7 天质保：{available === null ? "读取中" : `${available} 份`}；基础款：{basicAvailable === null ? "读取中" : `${basicAvailable} 份`}。{gptStock.map(item=>` ${item.product.startsWith("unlinked:") ? "待关联" : "商品"} ${item.product.split(":")[1]}：${item.available} 份；`)}</p><p>输入 16688 采购订单编号，只导入从未发给客户的卡密；已关联商品优先使用对应库存；未关联商品先保存，关联前不会自动发货。</p></div></div><details className="wb-inventory-details" onToggle={e=>setDetailsOpen(e.currentTarget.open)}><summary>查看商品库存明细</summary>{detailsError && <p className="wb-error" role="alert">{detailsError}</p>}{!details && !detailsError && <p>正在读取库存…</p>}{details && (details.length ? <div className="wb-inventory-list"><p>共 {details.length} 份未分配库存，按系列和商品分类。</p>{Object.entries(grouped).map(([series,products])=><section className="wb-inventory-series" key={series}><h3>{series}</h3><div className="wb-inventory-grid">{Object.entries(products).map(([title,items])=>{ const list=items || []; const batches=Object.values(list.reduce<Record<string,{goodsNo:string;tradeNo:string;count:number;linked:boolean}>>((result,item)=>{const key=JSON.stringify([item.goodsNo,item.tradeNo]); const batch=result[key] ||= {goodsNo:item.goodsNo,tradeNo:item.tradeNo,count:0,linked:item.linked};batch.count++;return result;},{})); return <details className="wb-inventory-product" key={title}><summary><strong>{title}</strong><span>{list.length} 份</span></summary><div className="wb-inventory-batches">{batches.map(batch=><div className="wb-inventory-batch" key={JSON.stringify([batch.goodsNo,batch.tradeNo])}><span>货源编号：{batch.goodsNo || "未确认"}</span><span>采购单：{batch.tradeNo || "未记录"}</span><span>数量：{batch.count} 份{!batch.linked && " · 尚未关联"}</span></div>)}</div></details>;})}</div></section>)}</div> : <p>当前没有未分配库存。</p>)}</details><form onSubmit={submit} style={{display:"flex",gap:8,flexWrap:"wrap"}}><input aria-label="16688 采购订单编号" value={tradeNo} onChange={e => setTradeNo(e.target.value)} placeholder="输入 16688 采购订单编号" maxLength={128} required/><button className="wb-primary" disabled={busy}>{busy ? "导入中…" : "导入未使用的采购单"}</button></form>{message && <p role="status">{message}</p>}</section>;
+  return <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>商品库存</h2><p>Muse 7 天质保：{available === null ? "读取中" : `${available} 份`}；基础款：{basicAvailable === null ? "读取中" : `${basicAvailable} 份`}。{gptStock.map(item=>` ${item.product.startsWith("unlinked:") ? "待关联" : "商品"} ${item.product.split(":")[1]}：${item.available} 份；`)}</p><p>输入 16688 采购订单编号，只导入从未发给客户的卡密；已关联商品优先使用对应库存；未关联商品先保存，关联前不会自动发货。</p></div></div><details className="wb-inventory-details" onToggle={e=>setDetailsOpen(e.currentTarget.open)}><summary>查看商品库存明细</summary>{detailsError && <p className="wb-error" role="alert">{detailsError}</p>}{!details && !detailsError && <p>正在读取库存…</p>}{details && (details.length ? <div className="wb-inventory-list"><p>共 {details.length} 份未分配库存，按系列和商品分类。</p>{Object.entries(grouped).map(([series,products])=><section className="wb-inventory-series" key={series}><h3>{series}</h3><div className="wb-inventory-grid">{Object.entries(products).map(([title,items])=>{ const list=items || []; const batches=Object.values(list.reduce<Record<string,StockBatch & {goodsNo:string;count:number;linked:boolean}>>((result,item)=>{const key=JSON.stringify([item.product,item.tradeNo]); const batch=result[key] ||= {title,product:item.product,goodsNo:item.goodsNo,tradeNo:item.tradeNo,count:0,linked:item.linked};batch.count++;return result;},{})); return <details className="wb-inventory-product" key={title}><summary><strong>{title}</strong><span>{list.length} 份</span></summary><div className="wb-inventory-batches">{batches.map(batch=><div className="wb-inventory-batch" key={JSON.stringify([batch.product,batch.tradeNo])}><span>货源编号：{batch.goodsNo || "未确认"}</span><span>采购单：{batch.tradeNo || "未记录"}</span><span>数量：{batch.count} 份{!batch.linked && " · 尚未关联"}</span>
+      <button type="button" className="wb-action wb-stock-view" onClick={() => setSelectedBatch(batch)}>查看卡密</button>
+    </div>)}</div></details>;})}</div></section>)}</div> : <p>当前没有未分配库存。</p>)}</details>
+    {selectedBatch && <StockCards batch={selectedBatch} close={() => setSelectedBatch(null)}/>}
+    <form onSubmit={submit} style={{display:"flex",gap:8,flexWrap:"wrap"}}><input aria-label="16688 采购订单编号" value={tradeNo} onChange={e => setTradeNo(e.target.value)} placeholder="输入 16688 采购订单编号" maxLength={128} required/><button className="wb-primary" disabled={busy}>{busy ? "导入中…" : "导入未使用的采购单"}</button></form>{message && <p role="status">{message}</p>}</section>;
 }
 function historyLabel(state:string) {
   switch(state) {

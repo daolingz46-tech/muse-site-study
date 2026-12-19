@@ -1726,6 +1726,16 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const groups=await env.DB.prepare("SELECT product,COUNT(*) AS available FROM inventory_cards WHERE orderId IS NULL AND batchOrderId IS NULL AND (product LIKE 'gpt:G%' OR product LIKE 'unlinked:G%') GROUP BY product ORDER BY product").all();
     return json({ available: count?.available || 0, basicAvailable: basic?.available || 0, gpt:groups.results });
   }
+  if (path === "/api/admin/inventory-cards" && request.method === "POST") {
+    const { product, tradeNo } = await body(request);
+    if (typeof product !== "string" || !product || typeof tradeNo !== "string") {
+      throw new HttpError(400, "请选择库存批次");
+    }
+    const rows = await env.DB.prepare(`SELECT id,card FROM inventory_cards
+      WHERE product=? AND tradeNo=? AND orderId IS NULL AND batchOrderId IS NULL
+      ORDER BY createdAt,id`).bind(product, tradeNo).all<{ id: string; card: string }>();
+    return json({ items: rows.results }, 200, { "Cache-Control": "private, no-store" });
+  }
   if (path === "/api/admin/inventory-details" && request.method === "GET") {
     const rows = await env.DB.prepare("SELECT id,product,tradeNo,createdAt FROM inventory_cards WHERE orderId IS NULL AND batchOrderId IS NULL ORDER BY product,createdAt,id").all<{id:string;product:string;tradeNo:string;createdAt:number}>();
     const names: Record<string,string> = {[muse310.id]: muse310.title, [geminiInventory]: geminiPro.title, "muse-7day":"Muse 成品账号 · 7 天质保", "muse-basic-43844575":"Muse 成品账号 · 基础款", "muse-basic-66668406":"Muse 成品账号 · 基础款", "muse":"Muse 成品账号 · 旧库存"};

@@ -159,3 +159,30 @@
 .wb-gemini-stock-form { display: grid; gap: 10px; margin-top: 12px; max-width: 480px; }
 .wb-gemini-stock-form label { display: grid; gap: 5px; }
 .wb-gemini-stock-form button { justify-self: start; }
+
+.wb-stock-view { justify-self:start; margin-top:5px }
+.wb-stock-dialog {
+  margin:auto; width:min(800px,94vw); max-height:85dvh; padding:20px;
+  color:#173664; background:white; border:1px solid #c6d7ee; border-radius:16px;
+  box-shadow:0 18px 65px #122e5c33; overflow-wrap:anywhere;
+}
+.wb-stock-dialog[open] { display:flex; flex-direction:column; gap:12px }
+.wb-stock-dialog::backdrop { background:#0c234966 }
+.wb-stock-dialog :is(header,label,button) { display:flex; align-items:center; gap:8px }
+.wb-stock-dialog header { justify-content:space-between }
+.wb-stock-dialog h3 { font-size:17px; margin:0 }
+.wb-stock-dialog button { flex:none; cursor:pointer; padding:6px 9px; color:#204eaa; border-radius:7px; background:#edf4ff; font-size:13px }
+.wb-stock-dialog button:hover { background:#dceaff }
+.wb-stock-dialog label { border:1px solid #bfd0ea; border-radius:9px; padding:9px 12px; flex:none }
+.wb-stock-dialog label:focus-within { border-color:#265cf6 }
+.wb-stock-dialog label input { flex:1; min-width:0; padding:0; outline:none; font-size:15px; border:0; background:transparent }
+.wb-stock-dialog ol { overflow:auto; min-height:0; overscroll-behavior:contain; padding:0; margin:0 }
+.wb-stock-dialog li { display:grid; grid-template-columns:3ch minmax(0,1fr) auto; align-items:center; gap:10px; padding:11px 8px; border-bottom:1px solid #e2ebfa }
+.wb-stock-dialog li:nth-child(odd) { background:#f6f9ff }
+.wb-stock-dialog code { user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.55 Consolas,monospace }
+.wb-stock-dialog span,.wb-stock-meta { color:#536d91; font-size:13px; font-variant-numeric:tabular-nums }
+@media(max-width:560px) {
+  .wb-stock-dialog { padding:12px }
+  .wb-stock-dialog li { gap:5px; padding:9px 3px }
+  .wb-stock-dialog li button svg { display:none }
+}
