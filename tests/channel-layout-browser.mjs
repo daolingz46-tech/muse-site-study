@@ -19,6 +19,7 @@ for(const width of [1024,1440,1920,820,390]){
       const {x,y,width}=$(q).getBoundingClientRect();return [x,y,width];
     });
     const initial=positions();
+    const origin=$(".muse-showcase article").getBoundingClientRect();
     if (innerWidth>=1024 && $(".muse-switch").getBoundingClientRect().bottom>initial[10]) throw Error("Header overlaps catalog");
     const baseHeight=$(".muse-checkout-card").getBoundingClientRect().height;
     let drift=0;
@@ -34,6 +35,12 @@ for(const width of [1024,1440,1920,820,390]){
     await sample(1200);
     for(const id of ["gpt","gemini","mail","gmail","muse","gmail","mail","gpt","muse","gemini"]){
       $("#tab-"+id).click();await sample(80);
+      if(innerWidth>=1024) {
+        const card=$(".muse-showcase article").getBoundingClientRect();
+        for(const key of ["x","y","width","height"]) {
+          if(Math.abs(card[key]-origin[key])>.1) throw Error(id+" card "+key+" "+card[key]+" expected "+origin[key]);
+        }
+      }
     }
     await sample(520);
     const list=$(".muse-showcase"),panel=$(".muse-checkout-card");
