@@ -13,14 +13,44 @@ try {
       return route.fulfill({ path }).catch(() => route.abort());
     });
     await page.goto("http://127.0.0.1/account/");
+    await page.locator('[data-brand=muse] img').evaluate(img => img.decode());
+    const motion = await page.evaluate(async () => {
+      const frame = document.querySelector(".muse-logo-composition");
+      const layers = Array.from(frame.querySelectorAll(".muse-logo-layer"));
+      const samples = [];
+      for (const id of ["subtab-muse-token", "subtab-muse", "tab-gpt", "gpt-section-1", "gpt-section-0", "tab-muse"]) {
+        const secondary = !id.startsWith("tab-");
+        const before = frame.querySelector('[aria-hidden=false] img');
+        document.getElementById(id).click();
+        const start = performance.now();
+        do {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const visible = layers.map(layer => {
+            const style = getComputedStyle(layer);
+            return style.visibility === "visible" ? Number(style.opacity) : 0;
+          });
+          samples.push({
+            stable: frame.isConnected && (!secondary || (before === frame.querySelector('[aria-hidden=false] img')
+              && getComputedStyle(before.closest(".muse-logo-layer")).opacity === "1")),
+            total: visible.reduce((a,b) => a + b, 0),
+            blending: visible.filter(value => value > 0).length > 1,
+          });
+        } while (performance.now() - start < 550);
+      }
+      return samples;
+    });
+    expect(motion.every(sample => sample.stable && sample.total > .95)).toBe(true);
+    expect(motion.some(sample => sample.blending)).toBe(true);
     for (const tab of ["muse", "gpt", "mail", "gmail", "gemini"]) {
       await page.locator("#tab-" + tab).click();
       const stage = page.locator(".muse-product-stage.is-" + tab);
-      const logos = stage.locator('.muse-logo-composition img[src*="/glass/"]');
+      const active = stage.locator('.muse-logo-layer[data-brand=' + tab + '][aria-hidden=false]');
+      await expect(active).toHaveCSS("opacity", "1");
+      const logos = active.locator('img[src*="/glass/"]');
       await expect(logos).toHaveCount(tab === "gemini" ? 2 : 1);
       await expect(stage.locator(".muse-trust-line")).toBeVisible();
       await logos.evaluateAll(images => Promise.all(images.map(img => img.decode())));
-      const floating = stage.locator(".muse-logo-inner, .gemini-floating-logo");
+      const floating = active.locator(".muse-logo-inner, .gemini-floating-logo");
       await expect(floating).toHaveCSS("animation-name", tab === "gemini" ? "gemini-float" : "muse-float");
       await expect(floating).toHaveCSS("animation-duration", "7.5s");
       const frame = stage.locator(".muse-logo-composition");

@@ -16,6 +16,10 @@ const easing = "cubic-bezier(.32, .08, .19, 1)";
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const cards = (node: HTMLElement) => Array.from(node.querySelectorAll<HTMLElement>(".muse-showcase .muse-offer"));
 const rect = (node: HTMLElement) => node.getBoundingClientRect();
+function centerX(node: Element | null) {
+  const box = node?.getBoundingClientRect();
+  return box ? box.left + box.width / 2 : 0;
+}
 
 // Keep one frame mounted across brand changes. Measure the list independently
 // so that late product data and interrupted transitions can retarget its height.
@@ -73,7 +77,7 @@ export class ProductSubpanel extends Component<Props> {
     return {
       layer: content.cloneNode(true) as HTMLElement,
       panel: rect(panel),
-      stageX: panel.previousElementSibling?.getBoundingClientRect().left ?? 0,
+      stageX: centerX(panel.previousElementSibling),
       width: rect(content).width,
       cards: cards(content).map(rect),
     };
@@ -152,8 +156,8 @@ export class ProductSubpanel extends Component<Props> {
 
     const stage = panel.previousElementSibling;
     const dx = snapshot.panel.left - next.left;
-    if (stage && dx) {
-      const shift = snapshot.stageX - stage.getBoundingClientRect().left;
+    if (stage && !sameBrand) {
+      const shift = snapshot.stageX - centerX(stage);
       play(stage, [{ translate: shift + "px 0" }, { translate: "0 0" }]);
     }
     if (dx || snapshot.panel.width !== next.width) {

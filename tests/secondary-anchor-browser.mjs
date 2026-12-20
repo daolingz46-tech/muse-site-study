@@ -29,7 +29,7 @@ try {
     await page.goto(base + "/account/");
     const offers = page.locator(".muse-panel-motion:not([inert]) .muse-offer");
     const panel = page.locator(".muse-checkout-card");
-    await expect(offers).toHaveCount(2);
+    await expect(offers).toHaveCount(3);
     await page.waitForTimeout(500);
     // Keep the origin across the entire journey, including different brands.
     const first = await panel.boundingBox();
@@ -59,7 +59,12 @@ try {
         expect(Math.abs(y - first.y)).toBeLessThan(.1);
         if (navY != null) expect(Math.abs(navY - firstBar.y)).toBeLessThan(.1);
       }
-      if (!reduced && id === "gpt") expect(new Set(samples.map(s => s[1])).size).toBeGreaterThan(3);
+      // Three Muse cards now occupy the same number of rows as the GPT catalog.
+      if (!reduced && id === "gpt") {
+        const heights = samples.map(s => s[1]);
+        if (heights[0] === heights.at(-1)) expect(new Set(heights).size).toBe(1);
+        else expect(new Set(heights).size).toBeGreaterThan(3);
+      }
       await expect(page.locator("[data-previous]")).toHaveCount(0);
       await expect(page.locator("#tab-" + id)).toHaveAttribute("aria-selected", "true");
     }

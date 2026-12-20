@@ -67,7 +67,7 @@ type ProductOfferCardProps = {
 
 function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, onChoose }: ProductOfferCardProps) {
   const className = "muse-offer" + (limited ? " is-limited" : "");
-  const content = <>
+  return <article className={className} onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}>
     <span className="muse-offer-spotlight" aria-hidden="true" />
     <span className="muse-offer-brand">
       <Image src={assetBase + "/sites/muse/" + logo} width={logo === "mail-com.svg" ? 64 : 36} height={36} alt="" />
@@ -83,13 +83,12 @@ function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, d
       {status && <span>{status}</span>}
       {sales && <span className="muse-offer-sales">{sales}</span>}
     </span>}
-    <span className="muse-buy-action">{unavailable ?? <>立即下单 <ArrowRight size={15}/></>}</span>
-  </>;
-  return <button type="button" className={className} disabled={!!unavailable} aria-haspopup="dialog"
-    onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}
-    onClick={() => { onChoose?.(); onBuy(); }}>
-    {content}
-  </button>;
+    <button type="button" className="muse-buy-action" disabled={!!unavailable} aria-haspopup="dialog"
+      aria-label={(unavailable ?? "立即下单交付") + " · " + title}
+      onClick={() => { onChoose?.(); onBuy(); }}>
+      {unavailable ?? <>立即下单交付 <ArrowRight size={15} aria-hidden="true" /></>}
+    </button>
+  </article>;
 }
 
 function GeminiFloatingLogo() {
@@ -99,6 +98,40 @@ function GeminiFloatingLogo() {
     <span><Image src={assetBase + "/sites/muse/glass/antigravity.webp"} width={92} height={92} alt="" draggable={false} />Antigravity</span>
   </div>;
 }
+
+const glassMarks = {
+  muse: "muse-logo", gpt: "openai-mark", mail: "mail-com", gmail: "gmail-mark",
+};
+
+function ProductLogo({ group, secondary }: { group: TopTabId; secondary: boolean }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(group);
+
+  // Keep the outgoing mark visible until every image in the new one is ready.
+  useEffect(() => {
+    if (group === visible) return;
+    const layer = frame.current?.querySelector('[data-brand="' + group + '"]');
+    if (!layer) return;
+    let cancelled = false;
+    const images = Array.from(layer.querySelectorAll("img"));
+    void Promise.allSettled(images.map(img => img.decode())).then(() => {
+      if (!cancelled) setVisible(group);
+    });
+    return () => { cancelled = true; };
+  }, [group, visible]);
+
+  return <div ref={frame} className="muse-logo-composition" data-secondary={secondary}>
+    {storeTabs.map(({ id, label }) => (
+      <div key={id} className="muse-logo-layer" data-brand={id} aria-hidden={visible !== id}>
+        {id === "gemini" ? <GeminiFloatingLogo /> : <span className="muse-logo-inner">
+          <Image src={assetBase + "/sites/muse/glass/" + glassMarks[id] + ".webp"}
+            width={768} height={768} alt={label + " 商品标志"} loading="eager" draggable={false} />
+        </span>}
+      </div>
+    ))}
+  </div>;
+}
+
 type Dialog = "terms" | "orders" | "support" | "request" | null;
 type Step = "details" | "notice" | "payment";
 type PaymentMethod = "alipay" | "wechat";
@@ -716,10 +749,6 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const activeTopTab = topTabForProduct(product);
   const activeTopIndex = Math.max(0, productTabs.findIndex(tab => tab.id === activeTopTab));
   const isMuseGroup = activeTopTab === "muse";
-  const mark = product === "gmail" ? "gmail-mark" : product === "mail" ? "mail-com" :
-    product === "gpt" ? "openai-mark" : "muse-logo";
-  const stageLogo = `${assetBase}/sites/muse/glass/${mark}.webp`;
-  const logoAlt = product === "gmail" ? "Gmail 邮箱商品标志" : product === "mail" ? "Mail.com 邮箱商品标志" : product === "gpt" ? "GPT 账号与代充商品标志" : isToken ? "Muse Token 充值商品标志" : "Muse AI 账号商品标志";
 
   return (
     <div className={`muse-storefront${hasAnnouncement ? " has-announcement" : ""}`}>
@@ -768,10 +797,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       <main className={isMuseGroup || product === "gpt" ? "muse-product-layout has-subtabs" : "muse-product-layout"} id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
         <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
-          <div key={`logo-${activeTopTab}`} className={`muse-logo-composition is-dir-${topDirection}`}>
-            {isGemini ? <GeminiFloatingLogo /> : <span className="muse-logo-inner"><Image src={stageLogo} width={768} height={768} sizes="(max-width: 650px) 158px, 354px" alt={logoAlt} loading="eager" draggable={false} /></span>}
-          </div>
-          <div className="muse-pagination" aria-hidden="true" hidden={isGemini || !isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
+          <ProductLogo group={activeTopTab} secondary={isToken || isPhone} />
+          <div className="muse-pagination" aria-hidden="true" data-visible={isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
           <p className="muse-trust-line">核款发货 <span aria-hidden="true">·</span> 邮箱交付 <span aria-hidden="true">·</span> 售后支持</p>
         </section>
 

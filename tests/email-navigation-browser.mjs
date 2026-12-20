@@ -40,8 +40,28 @@ try {
     await expect(page.locator(".muse-offer").filter({hasText:"新号"})).toContainText("最多邀请 3 人，最高 30 亿 Token");
     const old=page.locator(".muse-offer").filter({hasText:"封号可补"});
     await expect(old).toContainText("最多邀请 30 人，最高 300 亿 Token");
-    await expect(old).toBeDisabled();
-    await expect(old).toHaveCSS("cursor","not-allowed");
+    const soldOut=old.getByRole("button",{name:/售罄/});
+    await expect(soldOut).toBeDisabled();
+    await expect(soldOut).toHaveCSS("cursor","not-allowed");
+    const card=page.locator(".muse-offer.is-limited");
+    const checkout=page.locator("dialog.muse-buy[open]");
+    await expect(card).toHaveCSS("cursor","default");
+    for (const selector of [".muse-offer-brand",".muse-offer-details",".muse-offer-price"]) {
+      await card.locator(selector).click();
+      await expect(checkout).toHaveCount(0);
+    }
+    await card.click({position:{x:14,y:14}});
+    await expect(checkout).toHaveCount(0);
+    const buy=card.getByRole("button",{name:/立即下单交付/});
+    await expect(buy).toHaveCSS("cursor","pointer");
+    await buy.click();
+    await expect(checkout).toContainText("310 亿 Token");
+    await page.keyboard.press("Escape");
+    await expect(checkout).toHaveCount(0);
+    await page.getByRole("button",{name:/立即下单交付.*新号/}).press("Enter");
+    await expect(checkout).toContainText("新号");
+    await page.keyboard.press("Escape");
+    await expect(checkout).toHaveCount(0);
     await page.getByRole("tab",{name:"Muse AI",exact:true}).press("Home");
     await expect(page.getByRole("tab",{name:"GPT",exact:true})).toHaveAttribute("aria-selected","true");
     await page.getByRole("button",{name:"邮箱查订单"}).click();
