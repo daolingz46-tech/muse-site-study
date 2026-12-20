@@ -1114,7 +1114,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.match(fresh.name,/新号/);
         assert.equal(old.priceCents,1200);
         assert.match(old.name,/超稳老号/);
-        assert.match(old.details.join(" "),/封号可补.*300 亿/);
+        assert.match(fresh.details.join(" "),/邀请 3 人.*30 亿/);
+        assert.match(old.details.join(" "),/邀请 30 人.*300 亿.*封号可补/);
         assert.equal(old.available,false);
       }
       for(const route of ["balance","withdrawals","team"]) assert.equal((await call("/api/agent/"+route,undefined,child.cookie)).status,403);
@@ -1828,26 +1829,73 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.doesNotMatch(message.html,/upstream-brand|tal\.leadxus/);
     assert.equal((await db.prepare("SELECT costCents FROM order_procurement_cost WHERE orderId=?").bind(id).first()).costCents,2964);
   });
-  await t.test("邮箱直接查单不发信，仅返回对应邮箱的订单摘要并限制频率",async()=>{
+  await t.test("邮箱查单必须验证，凭证单次使用，仅查看本邮箱已发送的交付正文", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     const email=randomUUID()+"@example.com";
     const first=await call("/api/orders",{...input,email,requestId:randomUUID()});
     const second=await call("/api/orders",{product:"muse",method:"wechat",acceptedTerms:true,email,requestId:randomUUID()});
-    assert.equal(first.status,201);assert.equal(second.status,201);
+    const other=await call("/api/orders",{...input,email:"unrelated@example.com",requestId:randomUUID()});
+    assert.equal(first.status,201);assert.equal(second.status,201);assert.equal(other.status,201);
     const query=payload=>call("/api/orders/email",{email,...payload});
-    const before=sentMessages.filter(m=>m.id?.startsWith("history:")).length;
-    const result=await query({email:" "+email.toUpperCase()+" "});
-    assert.equal(result.status,200);
-    assert.deepEqual(result.data.orders.map(o=>o.code).sort(),[first.data.code,second.data.code].sort());
-    for(const row of result.data.orders) {
-      assert.deepEqual(Object.keys(row).sort(),["amountCents","code","createdAt","quantity","status","title"]);
+    const send=()=>query({action:"send"});
+    const messages=()=>sentMessages.filter(m=>m.id?.startsWith("history:") && m.to===email);
+    const issue=async()=>{
+      const result=await send();
+      assert.equal(result.status,200);
+      assert.deepEqual(Object.keys(result.data),["id"]);
+      for(let n=0;n<80 && !messages().some(m=>m.id==="history:"+result.data.id);n++) await new Promise(r=>setTimeout(r,10));
+      const code=messages().find(m=>m.id==="history:"+result.data.id)?.text.match(/\b\d{6}\b/)?.[0];
+      assert.ok(code);
+      return {id:result.data.id,code,action:"verify"};
+    };
+    const age=ms=>db.prepare("UPDATE order_email_challenges SET issuedAt=issuedAt-?").bind(ms).run();
+    assert.equal((await query({})).status,403);
+    assert.equal((await query({action:"send",email:"bad"})).status,400);
+    const challenge=await issue();
+    assert.equal((await send()).status,429);
+    assert.equal((await query({...challenge,email:"unrelated@example.com"})).status,400);
+    const wrong={...challenge,code:challenge.code==="111111"?"222222":"111111"};
+    for(let n=0;n<5;n++) assert.equal((await query(wrong)).status,400);
+    assert.equal((await query(challenge)).status,400);
+    await age(61000);
+    const expired=await issue();
+    await age(301000);
+    assert.equal((await query(expired)).status,400);
+    const prior=await issue();
+    await age(61000);
+    const current=await issue();
+    assert.equal((await query(prior)).status,400);
+    const verified=await Promise.all([query({...current,email:" "+email.toUpperCase()+" "}),query(current)]);
+    assert.deepEqual(verified.map(r=>r.status).sort(),[200,400]);
+    const {orders,access}=verified.find(r=>r.status===200).data;
+    assert.deepEqual(orders.map(o=>o.code).sort(),[first.data.code,second.data.code].sort());
+    for(const row of orders) assert.deepEqual(Object.keys(row).sort(),["amountCents","code","createdAt","quantity","status","title"]);
+    const delivery=extra=>query({action:"delivery",access,orderCode:first.data.code,...extra});
+    assert.equal((await delivery()).status,403);
+    for (const row of [first.data,second.data,other.data]) {
+      await db.prepare("UPDATE orders SET status='complete',paidAt=1,completedAt=2 WHERE id=?").bind(row.id).run();
+      for(const state of ["sent","unknown","contact_sent","confirmed","sending"]) {
+        await db.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,?,1)").bind(randomUUID(),row.id,"sample-"+row.code+"-"+state,state).run();
+      }
     }
-    assert.equal((await query({action:"send"})).status,400);
-    assert.equal((await query({email:"bad"})).status,400);
-    assert.deepEqual((await query({email:randomUUID()+"@example.com"})).data.orders,[]);
-    assert.equal(sentMessages.filter(m=>m.id?.startsWith("history:")).length,before);
-    for(let i=0;i<26;i++) assert.equal((await query({})).status,200);
-    assert.equal((await query({})).status,429);
+    assert.equal((await delivery({access:randomUUID()})).status,403);
+    assert.equal((await delivery({email:"unrelated@example.com",orderCode:other.data.code})).status,403);
+    assert.equal((await delivery({orderCode:other.data.code})).status,403);
+    for(const row of [first.data,second.data]) {
+      assert.deepEqual((await delivery({orderCode:row.code})).data,{messages:["sample-"+row.code+"-sent"]});
+    }
+    await age(301000);
+    assert.equal((await delivery()).status,403);
+    const fresh=await query(await issue());
+    const view={access:fresh.data.access};
+    assert.equal((await delivery(view)).status,200);
+    assert.equal((await query({action:"end",...view})).status,200);
+    assert.equal((await delivery(view)).status,403);
+    const absent=await query({action:"send",email:randomUUID()+"@example.com"});
+    assert.deepEqual(Object.keys(absent.data),["id"]);
+    assert.equal(messages().length,5);
+    for(let i=0;i<3;i++) await query({action:"send",email:randomUUID()+"@example.com"});
+    assert.equal((await send()).status,429);
   });
   await t.test("仅店主能修改完整、不重复的商城分类顺序",async()=>{
     const tabs=["gemini","muse","gmail","gpt","mail"];

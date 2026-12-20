@@ -39,14 +39,16 @@ export const codexPhone = {
 } as const;
 export const accountTitle = "Muse AI · 新号 + 10亿 Token";
 
-export const newAccountDetails = ["7 天封号质保 · 封号免费换号", "请在 8 小时内首次登录验证"] as const;
+export const newInviteLimit = "最多邀请 3 人，最高 30 亿 Token";
+export const oldInviteLimit = "最多邀请 30 人，最高 300 亿 Token";
+export const newAccountDetails = [newInviteLimit, "7 天封号质保 · 封号免费换号", "请在 8 小时内首次登录验证"] as const;
 
 export const museOld = {
-  details: ["已过风控期 · 零封号记录 · 封号可补", "可再充满 300 亿 Token，充值卡另购"],
+  details: [oldInviteLimit, "已过风控期 · 零封号记录 · 封号可补", "充值卡需另购"],
   id: "museOld",
   title: "Muse AI · 超稳老号 + 10亿 Token",
   priceCents: 1200,
-  guide: "请在 https://muse.ai/ 登录，使用随账号提供的接码网址获取验证码。账号自带 10 亿 Token，可再充满 300 亿 Token，充值卡需另购。封号可补，请保留订单号联系售后。",
+  guide: "请在 https://muse.ai/ 登录，使用随账号提供的接码网址获取验证码。账号自带 10 亿 Token，充值卡需另购。封号可补，请保留订单号联系售后。",
 } as const;
 
 export const muse310 = {

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
 import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
-import { muse310, museOld, newAccountDetails } from "@/lib/products";
+import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
@@ -105,7 +105,7 @@ type PaymentMethod = "alipay" | "wechat";
 
 const terms = [
   { title: "7 天封号质保", body: "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。有问题请保留订单号和截图联系支持。" },
-  { title: "商品内容", body: `${formatMoney(accountPriceCents)} 元包含 1 个 Muse AI 成品账号及该账号的 10 亿 Token，无需另购此额度。` },
+  { title: "商品内容", body: `${formatMoney(accountPriceCents)} 元包含 1 个 Muse AI 成品账号及该账号的 10 亿 Token，无需另购此额度。${newInviteLimit}。` },
   { title: "邮箱交付", body: "店主确认收款后准备成品账号卡密，发送到你填写的邮箱，请核对邮箱地址。" },
   { title: "首次登录", body: "请按交付邮件登录并检查 Token 额度。如需更改账号安全资料或无法登录，请联系售后。" },
 ];
@@ -138,42 +138,128 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
 
 type HistoryItem = Pick<StoreOrder,"code"|"title"|"amountCents"|"createdAt"|"status"|"quantity"|"support">;
 
+type HistoryAccess = { access:string; orders:HistoryItem[]; expires:number };
+
+async function requestHistory<T>(payload: Record<string,string>): Promise<T> {
+  const response = await fetch(storeApiUrl("/api/orders/email"), {
+    method:"POST", headers:{"Content-Type":"application/json"}, cache:"no-store",
+    body:JSON.stringify(payload), keepalive:payload.action==="end", signal:AbortSignal.timeout(15000),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || "查询失败，请稍后重试");
+  return data;
+}
+
+function BuyerDelivery({ email, access, orderCode }: { email:string; access:string; orderCode:string }) {
+  const [messages,setMessages] = useState<string[] | null>(null);
+  const [loading,setLoading] = useState(false);
+  const [error,setError] = useState("");
+  const [copied,setCopied] = useState(-1);
+  async function reveal() {
+    if (messages) { setMessages(null); setCopied(-1); setError(""); return; }
+    setLoading(true);
+    setError("");
+    try {
+      const result = await requestHistory<{messages:string[]}>({action:"delivery",email,access,orderCode});
+      setMessages(result.messages);
+    } catch (e) { setError(e instanceof Error ? e.message : "发货内容暂不可用"); }
+    finally { setLoading(false); }
+  }
+  return <section className="buyer-delivery">
+    <button type="button" className="history-action" disabled={loading} aria-expanded={!!messages} onClick={()=>void reveal()}>
+      {loading ? "读取中…" : messages ? "收起发货信息" : "查看卡密与发货信息"}
+    </button>
+    {messages?.length===0 && <p>这笔订单没有可展示的发货正文，请查收原邮件或联系售后。</p>}
+    {messages?.map((text,i)=><div key={i}>
+      <strong>{i===0 ? "最新发货内容" : "历史发货内容"}</strong>
+      <pre>{text}</pre>
+      <button type="button" className="history-action" onClick={async()=>{
+        try { await navigator.clipboard.writeText(text); setCopied(i); setError(""); }
+        catch { setError("请选中发货内容手动复制"); }
+      }}>{copied===i ? "已复制" : "复制发货内容"}</button>
+    </div>)}
+    {error && <p role="alert" className="muse-error">{error}</p>}
+  </section>;
+}
+
 function EmailOrders() {
   const [email,setEmail]=useState("");
-  const [items,setItems]=useState<HistoryItem[]|null>(null);
+  const [id,setId]=useState("");
+  const [code,setCode]=useState("");
+  const [retry,setRetry]=useState(0);
+  const [verified,setVerified]=useState<HistoryAccess | null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const items=verified?.orders;
+  const inputRef=useRef<HTMLInputElement>(null);
+  useEffect(()=>{
+    if (!id) return;
+    inputRef.current?.focus();
+    const end=Date.now()+60000;
+    const timer=window.setInterval(()=>{
+      const left=Math.max(0,Math.ceil((end-Date.now())/1000));
+      setRetry(left);
+      if (!left) window.clearInterval(timer);
+    },1000);
+    return ()=>window.clearInterval(timer);
+  },[id]);
+  useEffect(()=>{
+    if (!verified) return;
+    const clear=()=>{setVerified(null);setError("查询已结束，请重新验证邮箱。");};
+    const check=()=>{if (Date.now()>=verified.expires) clear();};
+    const timer=window.setTimeout(clear,Math.max(0,verified.expires-Date.now()));
+    document.addEventListener("visibilitychange",check);
+    window.addEventListener("pagehide",clear);
+    return ()=>{
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange",check);
+      window.removeEventListener("pagehide",clear);
+      void requestHistory({action:"end",email:email.trim(),access:verified.access}).catch(()=>{ /* Server expiry still applies. */ });
+    };
+  },[verified,email]);
 
-  async function submit() {
+  async function submit(action:"send"|"verify") {
     if (busy) return;
-    setError("");setBusy(true);setItems(null);
+    setError("");setBusy(true);
     try {
-      const response=await fetch(storeApiUrl("/api/orders/email"),{
-        method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",
-        body:JSON.stringify({email:email.trim()}),signal:AbortSignal.timeout(15000)
-      });
-      const result=await response.json();
-      if (!response.ok) throw new Error(result.message || "订单查询失败");
-      setItems(result.orders);
+      if (action==="send") {
+        const result=await requestHistory<{id:string}>({action,email:email.trim()});
+        setId(result.id);setCode("");setRetry(60);
+      } else {
+        const expires=Date.now()+300000;
+        const result=await requestHistory<Omit<HistoryAccess,"expires">>({action,email:email.trim(),id,code});
+        setVerified({...result,expires}); setCode(""); setId("");
+      }
     } catch(e) {setError(e instanceof Error?e.message:"暂时无法查询，请稍后重试");}
     finally {setBusy(false);}
   }
   return <>
-    <form className="muse-order-lookup email-history" onSubmit={e=>{e.preventDefault();void submit();}}>
+    {verified ? <div className="history-verified">
+      <strong>邮箱已验证 · 5 分钟内可查看</strong>
+      <button type="button" className="history-action" onClick={()=>{setVerified(null);setEmail("");}}>结束查询</button>
+    </div> : <form className="muse-order-lookup email-history" onSubmit={e=>{e.preventDefault();void submit(id?"verify":"send");}}>
       <label htmlFor="history-email">下单时填写的收件邮箱</label>
       <input id="history-email" type="email" autoComplete="email" placeholder="请输入下单邮箱" required maxLength={254} readOnly={busy}
-        value={email} onChange={e=>{setEmail(e.target.value);setItems(null);setError("");}}/>
-      <button type="submit" className="muse-primary" disabled={busy}>{busy?"查询中…":"按邮箱查询订单"}<ArrowRight size={16}/></button>
-    </form>
+        value={email} onChange={e=>{setEmail(e.target.value);setId("");setCode("");setError("");}}/>
+      {id ? <>
+        <label htmlFor="history-code">邮箱验证码</label>
+        <input id="history-code" ref={inputRef} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
+          placeholder="输入 6 位验证码" required readOnly={busy} value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,""))}/>
+        <p role="status">若该邮箱有订单，请查收验证码，5 分钟内有效。未收到时请检查垃圾邮件或核对邮箱。</p>
+      </> : <p>验证邮箱后，可查询订单并查看已发送的卡密。验证码请勿转发。</p>}
+      <button type="submit" className="muse-primary" disabled={busy}>{busy?"处理中…":id?"验证并查询订单":"获取邮箱验证码"}<ArrowRight size={16}/></button>
+      {id && <button type="button" className="history-action" disabled={busy||retry>0} onClick={()=>void submit("send")}>{retry>0?retry+" 秒后可重新发送":"重新发送验证码"}</button>}
+    </form>}
     {error && <p className="muse-error" role="alert">{error}</p>}
     {items && <div className="muse-saved-orders email-results">
       <h3 role="status">{items.length ? "最近 "+items.length+" 笔订单" : "该邮箱暂无订单，请检查下单邮箱。"}</h3>
-      {items.length>0 && <small>交付内容请查收发货邮件，或用原订单链接、完整订单编号查看。</small>}
+      {items.length>0 && <small>点击已完成订单查看发货正文。附件请到原邮箱查收。</small>}
       {items.map(item=><article key={item.code+"-"+item.createdAt}>
         <div><strong>{item.title} × {item.quantity ?? 1}</strong>
           <b>{{pending:"待付款",reported:"待核款",processing:"处理中",complete:"已完成",expired:"已超时",cancelled:"已取消"}[item.status]}</b></div>
         <div><span>订单码 {item.code}</span><strong>¥{formatMoney(item.amountCents)}</strong></div>
         <small>{new Date(item.createdAt).toLocaleString("zh-CN")}</small>
+        {verified && item.status==="complete" && <BuyerDelivery email={email.trim()} access={verified.access} orderCode={item.code}/>}
         <details><summary>联系售后</summary>{item.support ? <SupportContact contact={item.support}/> : <p>QQ　{supportQQ}</p>}</details>
       </article>)}
     </div>}
@@ -302,7 +388,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const productTitle = isOld ? museOld.title : isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? geminiPro.title : product === "gmail" ? "Gmail · 谷歌邮箱成品号" : product === "mail" ? "Mail.com · 邮箱账号" : product === "gpt" ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
   let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = isLimited ? [{ title: "绝版号 · 无封号记录超稳老号", body: muse310.guide }] : isOld ? [
     { title: "超稳老号", body: "已过风控期，零封号记录。封号可补，请保留订单号联系售后。" },
-    { title: "商品内容", body: "每份包含 1 个自带 10 亿 Token 的老号，可再充满 300 亿 Token。充值卡需另购。" },
+    { title: "商品内容", body: `每份包含 1 个自带 10 亿 Token 的老号。${oldInviteLimit}。充值卡需另购。` },
     ...terms.slice(2),
   ] : terms;
   if (isPhone) {
@@ -837,7 +923,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     logo="muse-logo.svg"
                     amountCents={plan.amountCents}
                     priceLabel={plan.id === "10" ? "手动充值" : "兑换码"}
-                    details={plan.id === "10" ? ["按购买份数充值到同一个 Muse 账号"] : ["每份发送一张 300 亿兑换码，可用于不同账号", "充值前请核对账号剩余额度"]}
+                    details={plan.id === "10" ? ["按购买份数充值到同一个 Muse 账号"] : ["每份 1 张兑换码，可用于不同账号", "新号限邀 3 人 · 老号限邀 30 人", "充值前请核对账号剩余额度"]}
                     sales={salesLabel("token:" + plan.id, plan.id === "300" ? "exact" : "minimum")}
                     onChoose={() => { setTokenPlanId(plan.id); setError(""); }}
                   />)}
@@ -888,6 +974,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 <h2>{isLimited ? "Muse 310 亿 Token" : productTitle}{isLimited && <span className="muse-offer-badge is-scarce">绝版号</span>}</h2>
               </div>
               <form className="muse-checkout-viewport" onSubmit={submitDetails} noValidate>
+              {product === "muse" && !isLimited && <p className="muse-invite-limit">{isOld ? oldInviteLimit : newInviteLimit}</p>}
               {product === "gpt" && !isPhone && <>
                 <details className="muse-product-summary">
                   <summary>所选商品详情</summary>

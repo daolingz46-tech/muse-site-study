@@ -3,6 +3,7 @@ export { tokenPlans, accountPriceCents, accountTitle } from "@/lib/products";
 export const orderHandlingTime = "确认收款后 10 分钟内处理完毕";
 
 export const tokenTerms = [
+  { title: "邀请上限", body: "新号最多邀请 3 人，最高 30 亿 Token。老号最多邀请 30 人，最高 300 亿 Token。请先核对剩余邀请名额。" },
   { title: "不包含账号", body: "本商品仅提供 Token 充值，请先准备已有的 Muse 账号。" },
   { title: "填写账号邀请码", body: "请填写需要充值的账号邀请码，提交前仔细核对。" },
   { title: "处理时间", body: `${orderHandlingTime}。` },

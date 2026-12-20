@@ -1,5 +1,5 @@
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
-import { muse310, museOld, newAccountDetails } from "../src/lib/products";
+import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "../src/lib/products";
 import { memberShare, type EarningsEstimate, type ShareMode } from "../src/lib/agent-earnings";
 import { secureResponse } from "./security-headers";
 import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
@@ -124,12 +124,98 @@ async function tabOrder(env: Env) {
   return {tabs: (orderedTabs(row && JSON.parse(row.tabs)) ?? storeTabs).map(t=>t.id)};
 }
 
-async function emailHistory(env:Env, request:Request, input:Record<string,unknown>) {
-  await limit(env,request,"history-lookup",30,3600);
-  if (input.action!==undefined) throw new HttpError(400,"请刷新页面，直接输入邮箱查询订单");
-  const email=typeof input.email==="string" ? input.email.trim().toLowerCase() : "";
-  if (email.length>254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) throw new HttpError(400,"请填写有效的下单邮箱");
-  // A full order ID grants access to delivery data. Only expose the short-code summary here.
+const historyLifetime = 5 * 60_000;
+const historyHeaders = { "Cache-Control": "private, no-store" };
+
+async function historyDigest(secret: string, message: string) {
+  const bytes = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", bytes.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return base64(new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes.encode(message))));
+}
+
+async function emailHistory(env: Env, request: Request, input: Record<string, unknown>, ctx: ExecutionContextLike) {
+  const email = str(input.email, 254).toLowerCase();
+  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) throw new HttpError(400, "请填写有效的下单邮箱");
+  const emailHash = await hash(email);
+  const now = Date.now();
+  const secret = env.GMAIL_SCRIPT_TOKEN || env.RESEND_API_KEY;
+  if (!secret || !hasEmailConfig(env)) throw new HttpError(503, "邮箱验证暂不可用，请稍后重试");
+  const proof = (id: string, code: string) => historyDigest(secret, ["order-history",emailHash,id,code].join(":"));
+
+  if (input.action === "send") {
+    await limit(env, request, "history-send", 8, 3600);
+    const id = crypto.randomUUID();
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
+    const challenge = id + ":" + await proof(id, code);
+    const issued = await env.DB.prepare(`INSERT INTO order_email_challenges(emailHash,codeHash,issuedAt) VALUES(?,?,?)
+      ON CONFLICT(emailHash) DO UPDATE SET codeHash=excluded.codeHash,issuedAt=excluded.issuedAt,attempts=0
+      WHERE issuedAt<=?`).bind(emailHash, challenge, now, now-60000).run();
+    if (!issued.meta.changes) throw new HttpError(429, "请间隔 60 秒再获取验证码");
+    // The response does not disclose whether this mailbox has orders.
+    ctx.waitUntil((async () => {
+      try {
+        const exists = await env.DB.prepare(`SELECT 1 FROM orders WHERE ${buyerEmailSql}=? LIMIT 1`).bind(email).first();
+        if (!exists) {
+          await env.DB.prepare("UPDATE order_email_challenges SET attempts=5 WHERE emailHash=? AND codeHash=?").bind(emailHash, challenge).run();
+          return;
+        }
+        const text = "你的订单查询验证码为 " + code + "，5 分钟内有效。验证后可查看已发货的卡密，请勿转发。如非本人操作，请忽略。";
+        await sendEmail(env, "history:"+id, "卡密大王 · 订单查询验证码",
+          '<h2>邮箱查订单</h2><p style="font-size:28px;letter-spacing:5px">' + code + '</p><p>5 分钟内有效。验证后可查看已发货的卡密，请勿转发。如非本人操作，请忽略。</p>',
+          text, email, [], "buyer_delivery");
+        return;
+      } catch { console.error("history_mail_failed"); }
+      await env.DB.prepare("UPDATE order_email_challenges SET attempts=5 WHERE emailHash=? AND codeHash=?").bind(emailHash, challenge).run();
+    })());
+    return json({ id }, 200, historyHeaders);
+  }
+
+  if (input.action === "end") {
+    await limit(env, request, "history-end", 30, 3600);
+    const access = str(input.access, 64);
+    if (!/^[a-f0-9-]{36}$/.test(access)) throw new HttpError(403, "请先验证邮箱");
+    await env.DB.prepare("UPDATE order_email_challenges SET codeHash='closed' WHERE emailHash=? AND codeHash=?")
+      .bind(emailHash, "view:" + await hash(access)).run();
+    return json({ok:true}, 200, historyHeaders);
+  }
+  if (input.action === "delivery") {
+    await limit(env, request, "history-delivery", 120, 600);
+    const access = str(input.access, 64), orderCode = str(input.orderCode, 4);
+    if (!/^[a-f0-9-]{36}$/.test(access) || !/^\d{4}$/.test(orderCode)) throw new HttpError(403, "请先验证邮箱");
+    const session = "view:" + await hash(access);
+    const row = await env.DB.prepare(`SELECT id,delivery FROM orders WHERE code=? AND ${buyerEmailSql}=?
+      AND status='complete' AND paidAt IS NOT NULL AND EXISTS (
+        SELECT 1 FROM order_email_challenges WHERE emailHash=? AND codeHash=? AND issuedAt>?
+      )`).bind(orderCode,email,emailHash,session,now-historyLifetime).first<{id:string;delivery:string|null}>();
+    if (!row) throw new HttpError(403, "验证已过期或订单不可查看，请重新验证邮箱");
+    // Only messages confirmed sent to the buyer. Never expose internal notes or unsent stock.
+    const sent = await env.DB.prepare("SELECT text FROM delivery_history WHERE orderId=? AND state='sent' ORDER BY createdAt DESC, rowid DESC")
+      .bind(row.id).all<{text:string}>();
+    const messages = sent.results.map(entry=>entry.text);
+    if (!messages.length && row.delivery) {
+      const legacy = JSON.parse(row.delivery) as Record<string,unknown>;
+      if (legacy?.email && legacy.password && legacy.codeUrl) {
+        messages.push(`账号邮箱：${legacy.email}\n密码：${legacy.password}\n接码链接：${legacy.codeUrl}`);
+      }
+    }
+    return json({ messages }, 200, historyHeaders);
+  }
+
+  if (input.action !== "verify") throw new HttpError(403, "请先获取邮箱验证码");
+  await limit(env, request, "history-verify", 30, 3600);
+  const id = str(input.id, 36), code = str(input.code, 6);
+  if (!/^\d{6}$/.test(code) || !/^[a-f0-9-]{36}$/.test(id)) throw new HttpError(400, "请填写 6 位邮箱验证码");
+  const expected = id + ":" + await proof(id, code);
+  const access = crypto.randomUUID(), session = "view:" + await hash(access);
+  // Consume once, including when two requests arrive concurrently. A stale challenge
+  // cannot use up the attempts on a more recently issued code.
+  const result = await env.DB.prepare(`UPDATE order_email_challenges SET
+    attempts=CASE WHEN codeHash=? THEN 5 ELSE attempts+1 END,
+    issuedAt=CASE WHEN codeHash=? THEN ? ELSE issuedAt END,
+    codeHash=CASE WHEN codeHash=? THEN ? ELSE codeHash END
+    WHERE emailHash=? AND substr(codeHash,1,36)=? AND attempts<5 AND issuedAt>? RETURNING codeHash`)
+    .bind(expected,expected,now,expected,session,emailHash,id,now-historyLifetime).first<{codeHash:string}>();
+  if (!result || !same(result.codeHash,session)) throw new HttpError(400, "验证码错误或已失效，请检查最新邮件或重新获取");
   const rows=await env.DB.prepare(`SELECT code,title,amountCents,quantity,createdAt,
     CASE WHEN status='pending' AND expiresAt<=? THEN 'expired' ELSE status END AS status,
     (SELECT json_object('wechat',s.wechat,'qq',s.qq,'qrKey',s.qrKey)
@@ -139,7 +225,7 @@ async function emailHistory(env:Env, request:Request, input:Record<string,unknow
     FROM orders WHERE ${buyerEmailSql}=? ORDER BY createdAt DESC LIMIT 100`)
     .bind(Date.now(),email).all<{code:string;title:string;amountCents:number;quantity:number;createdAt:number;status:string;support:string|null}>();
   const orders=rows.results.map(({support,...summary})=>({...summary,support:support?JSON.parse(support):undefined}));
-  return json({orders},200,{"Cache-Control":"private,no-store"});
+  return json({orders,access},200,historyHeaders);
 }
 
 async function expire(env: Env) {
@@ -859,7 +945,7 @@ const legacyToken300Guide = `Muse Token 300 亿自助兑换（可分次使用）
 2. 填写要充值的 Muse 账号的 6 位大写邀请码，核对无误后提交兑换。
 3. 等待系统处理，在兑换页面的订单记录中查看充值结果。
 
-每份为 10 亿 Token，共 30 份。每个 Muse 账号的累计充值上限为 300 亿 Token，请先确认账号剩余额度，再选择本次充值份数。
+每份为 10 亿 Token，共 30 份。新号${newInviteLimit}。老号${oldInviteLimit}。请先确认账号剩余额度，再选择本次充值份数。
 请妥善保管兑换码。如遇充值失败或未到账，请联系店主核查。`;
 function isMuseToken300(order: Pick<Row, "product" | "title">) {
   return order.product === "muse-token" && order.title === "Muse Token · 300亿 Token";
@@ -1024,6 +1110,7 @@ const motherCard = {
 };
 const token300Key = "token:300亿 Token";
 const token300Guide = `每张充值 CDK 可用 30 次，每次 10 亿 Token，共 300 亿 Token。
+新号${newInviteLimit}。老号${oldInviteLimit}。
 请打开对应的兑换链接，输入 CDK，按页面提示为自己的 Muse 账号充值。提交前请核对账号、剩余额度和充值次数。
 请妥善保管兑换码，如遇充值失败或未到账，请联系店主核查。`;
 
@@ -1459,7 +1546,7 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
   if (!claim.meta.changes) throw new HttpError(409, "邮件正在发送，请刷新订单");
   const loginGuide = !hasGuide && order.supplierPlan === "plus15Day" ? "登录步骤：\n1. 打开 ChatGPT 登录页面，输入邮件中的账号和密码。\n2. 将邮件中的 2FA 密钥输入 https://2fa.fun/ 或 https://2fa.live/，获取一次性验证码。\n3. 在登录页面输入验证码。请勿换绑、修改密码或 2FA，否则供货商不再提供质保。" : "";
   const basicMuse = order.product === "muse" && order.supplierPlan === "museBasic";
-  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: task.card, preserveCard: (isMuseToken300(order) && task.instruction === token300Guide) || (manual && order.supplierPlan !== "museWarranty" && order.supplierPlan !== museOld.id) || order.supplierPlan === muse310.id || order.quantity > 1 || order.supplierPlan === codexPhone.id || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", support && order.supplierPlan !== muse310.id ? task.instruction?.replaceAll("联系店主","联系售后") : task.instruction || "", order.product === "muse" && !basicMuse && order.supplierPlan !== muse310.id ? (order.supplierPlan === museOld.id ? "老号封号可补，请保留订单号联系售后。" : order.supplierPlan === "museWarranty" ? "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport && !support ? task.tradeNo! : undefined });
+  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: task.card, preserveCard: (isMuseToken300(order) && task.instruction === token300Guide) || (manual && order.supplierPlan !== "museWarranty" && order.supplierPlan !== museOld.id) || order.supplierPlan === muse310.id || order.quantity > 1 || order.supplierPlan === codexPhone.id || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", support && order.supplierPlan !== muse310.id ? task.instruction?.replaceAll("联系店主","联系售后") : task.instruction || "", order.product === "muse" && !basicMuse && order.supplierPlan !== muse310.id ? (order.supplierPlan === museOld.id ? oldInviteLimit + "。老号封号可补，请保留订单号联系售后。" : order.supplierPlan === "museWarranty" ? newInviteLimit + "。7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport && !support ? task.tradeNo! : undefined });
   const historyId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sending',?)").bind(historyId, id, text, Date.now()).run();
   try { await sendEmail(env, `supplier-delivery:${id}`, `${order.title} · 订单 ${order.code}`, html, text, recipient, [], "buyer_delivery"); }
@@ -2530,7 +2617,7 @@ const worker = {
         if (response.status === 201) syncTelegram();
         return withCors(response);
       }
-      if (path === "/api/orders/email") return withCors(await emailHistory(env,request,input));
+      if (path === "/api/orders/email") return withCors(await emailHistory(env,request,input,ctx));
       if (path === "/api/orders/find") {
         const identifier = str(input.identifier, 64);
         if (!/^\d{4}$/.test(identifier) && !/^M[a-f0-9]{32}$/i.test(identifier)) throw new HttpError(400, "请输入 4 位订单码或完整订单编号");

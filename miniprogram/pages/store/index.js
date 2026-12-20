@@ -1,6 +1,6 @@
 const BASE = 'https://api.musetoken.store';
 const products = {
-  muse: [{ id:'account', title:'Muse 新号 + 10亿 Token', price:8, detail:'7 天内封号可免费换号，请在 8 小时内首次登录验证。' }, {id:'museOld',title:'Muse 超稳老号 + 10亿 Token',price:12,detail:'已过风控期，零封号记录，封号可补。可再充满 300 亿 Token，充值卡另购。'}],
+  muse: [{ id:'account', title:'Muse 新号 + 10亿 Token', price:8, detail:'最多邀请 3 人，最高 30 亿 Token。7 天内封号可免费换号，请在 8 小时内首次登录验证。' }, {id:'museOld',title:'Muse 超稳老号 + 10亿 Token',price:12,detail:'已过风控期，零封号记录，封号可补。最多邀请 30 人，最高 300 亿 Token，充值卡另购。'}],
   token: [{id:'300',title:'300亿 Token',price:39.9},{id:'10',title:'10亿 Token',price:1.5,detail:'最稳手搓'}],
   gpt: [{id:'vietnamPlus30',title:'GPT Plus 独享成品号 · 1 个月全程质保',price:90,detail:'独享账号，已开通 1 个月 Plus。'},{id:'philippinesTopup',title:'GPT Plus 代充',price:128,detail:'自助充值卡密。'}]
 };
