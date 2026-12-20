@@ -20,10 +20,16 @@ for(const width of [1024,1440,1920,820,390]){
     });
     const initial=positions();
     if (innerWidth>=1024 && $(".muse-switch").getBoundingClientRect().bottom>initial[10]) throw Error("Header overlaps catalog");
+    const baseHeight=$(".muse-checkout-card").getBoundingClientRect().height;
     let drift=0;
+    let checkBottom=true;
     const sample=async ms=>{
       const end=performance.now()+ms;
-      do {await new Promise(requestAnimationFrame);drift=Math.max(drift,...positions().map((v,i)=>Math.abs(v-initial[i])));}while(performance.now()<end);
+      do {
+        await new Promise(requestAnimationFrame);
+        if(checkBottom && innerWidth>=1024)
+          drift=Math.max(drift,Math.abs($(".muse-checkout-card").getBoundingClientRect().height-baseHeight));
+        drift=Math.max(drift,...positions().map((v,i)=>Math.abs(v-initial[i])));}while(performance.now()<end);
     };
     await sample(1200);
     for(const id of ["gpt","gemini","mail","gmail","muse","gmail","mail","gpt","muse","gemini"]){
@@ -36,6 +42,7 @@ for(const width of [1024,1440,1920,820,390]){
     if(innerWidth>=1024 && (logo.x<0 || logo.right>panel.getBoundingClientRect().x)) throw Error("Logo clipped");
     const sizes=[];
     for(let n=1;n<=4;n++){
+      if(n>2)checkBottom=false;
       if(n>1)list.insertBefore(first.cloneNode(true),list.querySelector("details"));
       await sample(innerWidth >= 1024 ? 35 : 540);
       const cards=[...list.querySelectorAll("article")].map(c=>c.getBoundingClientRect());

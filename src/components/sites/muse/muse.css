@@ -1485,7 +1485,13 @@ body:has(.muse-buy[open]) { overflow: hidden; }
   .muse-product-stage .gemini-floating-logo img { width: 66px; height: 66px; }
   .muse-product-stage .muse-logo-layer { transition: opacity .165s ease, visibility .165s; scale: none; }
   .muse-product-stage .muse-logo-composition[data-secondary] { translate: none; rotate: none; }
-  .muse-product-layout .muse-checkout-card { min-height: 520px; padding: 28px; }
+  /* Reserve the two-row Muse footprint even for a single offer. */
+  .muse-product-layout .muse-checkout-card {
+    min-height: 704px;
+    padding: 28px;
+    justify-content: flex-start;
+    align-self: start;
+  }
   .muse-checkout-card .muse-subpanel-frame { overflow: visible; transition: none; }
   .muse-showcase, .muse-showcase .muse-token-plans {
     display: grid;
