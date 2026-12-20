@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, createRef, type ReactNode, useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -17,6 +17,7 @@ import "./muse.css";
 import { codexPhone, geminiPro, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
 import {trackProduct} from "./traffic-client";
+import { ProductSubpanel } from "./ProductSubpanel";
 import { VisitSourceQuestion } from "./VisitSourceQuestion";
 import { AnnouncementBar } from "./AnnouncementBar";
 
@@ -175,41 +176,6 @@ function EmailOrders() {
       </article>)}
     </div>}
   </>;
-}
-
-type SubpanelProps = { page: string; forward: boolean; children: ReactNode };
-
-// Capture the visible height before React replaces the list, even midway through a switch.
-class ProductSubpanel extends Component<SubpanelProps> {
-  private frame = createRef<HTMLDivElement>();
-  private resize?: Animation;
-
-  getSnapshotBeforeUpdate(previous: SubpanelProps) {
-    return previous.page === this.props.page ? null : this.frame.current?.getBoundingClientRect().height ?? null;
-  }
-
-  componentDidUpdate(_previous: SubpanelProps, _state: unknown, height: number | null) {
-    const frame = this.frame.current;
-    const content = frame?.firstElementChild;
-    if (height === null || !frame || !content) return;
-    this.resize?.cancel();
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !frame.animate) return;
-    const timing = { duration: 300, easing: "cubic-bezier(.22, 1, .36, 1)" };
-    const target = content.getBoundingClientRect().height;
-    if (Math.abs(target - height) > 1) {
-      this.resize = frame.animate([{ height: height + "px" }, { height: target + "px" }], timing);
-    }
-    content.animate([
-      { opacity: 0.25, transform: "translateX(" + (this.props.forward ? 16 : -16) + "px)" },
-      { opacity: 1, transform: "translateX(0)" },
-    ], timing);
-  }
-
-  render() {
-    return <div className="muse-subpanel-frame" ref={this.frame}>
-      <div className="muse-subpanel-motion" key={this.props.page}>{this.props.children}</div>
-    </div>;
-  }
 }
 
 function ProductView({ routeProduct }: { routeProduct: Product }) {
@@ -703,7 +669,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         </section>
 
         <section className="muse-checkout-card" aria-label="下单信息">
-          <div key={activeTopTab} {...browseEvents} className={`muse-panel-motion is-dir-${topDirection}`}>
+          <ProductSubpanel page={isPhone ? "phone" : product} group={activeTopTab} forward={topDirection === "next"}>
+          <div {...browseEvents} className="muse-panel-motion">
             {product === "gpt" && <div className="muse-subtabs" role="tablist" aria-label="GPT 栏目">
               <span className="muse-subtabs-indicator" style={{ transform: `translateX(${isPhone ? 100 : 0}%)` }} />
               {[["GPT", "账号与代充"], ["Codex", "接码"]].map(([title, label], index) => (
@@ -758,7 +725,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 );
               })}
             </div>}
-            <ProductSubpanel page={isPhone ? "phone" : product} forward={isToken || isPhone}>
+            <div className="muse-subpanel-motion">
             <header className="muse-checkout-heading">
               {refContact && <button type="button" className="support-open" onClick={()=>setDialog("support")}>联系售后 <ArrowUpRight size={14}/></button>}
               <h1 id="muse-showcase-title">{isPhone ? "Codex 接码" : isGemini ? "Gemini Pro 3 个月" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
@@ -873,8 +840,9 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               />
               </>}
             </div>
-            </ProductSubpanel>
+            </div>
           </div>
+          </ProductSubpanel>
           <VisitSourceQuestion />
           <dialog ref={checkoutRef} className="muse-buy" aria-label="订单与支付"
             onCancel={event => { event.preventDefault(); closeCheckout(); }}
