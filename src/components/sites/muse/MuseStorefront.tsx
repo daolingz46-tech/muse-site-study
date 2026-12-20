@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
 import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
-import { muse310, museOld } from "@/lib/products";
+import { muse310, museOld, newAccountDetails } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
@@ -399,9 +399,23 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   useEffect(() => {
     if (product === "muse-token" || product === "gemini") return;
     let active = true;
-    const refresh = () => void fetch(storeApiUrl("/api/availability"), { cache: "no-store" }).then(r => r.ok ? r.json() : Promise.reject()).then(data => { if (active) setStock(data.stock || {}); }).catch(() => { if (active) setStock({}); });
-    refresh(); const timer = window.setInterval(refresh, 60000);
-    return () => { active = false; window.clearInterval(timer); };
+    let loading = false;
+    const refresh = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
+      try {
+        const path = product === "muse" ? "/api/availability?category=muse" : "/api/availability";
+        const response = await fetch(storeApiUrl(path), { cache: "no-store", signal: AbortSignal.timeout(12000) });
+        if (!response.ok) throw new Error("库存查询失败");
+        const data = await response.json();
+        if (active) setStock(data.stock || {});
+      } catch { if (active) setStock({}); }
+      finally { loading = false; }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, product === "muse" ? 30000 : 60000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [product]);
   const updateOrder = useCallback((order: StoreOrder) => {
     setActiveOrder(current => current?.id === order.id ? order : current);
@@ -833,7 +847,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 title="Muse AI · 新号" badge="10 亿 Token"
                 logo="muse-logo.svg"
                 amountCents={accountPriceCents}
-                details={["7 天封号质保 · 封号免费换号", "请在 8 小时内首次登录验证"]}
+                details={newAccountDetails}
                 status={stock.museAccount === false ? "核款后由店主安排发货" : undefined}
                 onChoose={() => { setAccountPlan("warranty"); setError(""); }}
               />
@@ -841,7 +855,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 title="Muse AI · 超稳老号" badge="10 亿 Token"
                 logo="muse-logo.svg"
                 amountCents={museOld.priceCents}
-                details={["已过风控期 · 零封号记录 · 封号可补", "可再充满 300 亿 Token，充值卡另购"]}
+                details={museOld.details}
                 unavailable={stock.museOld === true ? undefined : stock.museOld === false ? "售罄" : "库存待确认"}
                 onChoose={() => { setAccountPlan(museOld.id); setError(""); }}
               />

@@ -39,7 +39,10 @@ export const codexPhone = {
 } as const;
 export const accountTitle = "Muse AI · 新号 + 10亿 Token";
 
+export const newAccountDetails = ["7 天封号质保 · 封号免费换号", "请在 8 小时内首次登录验证"] as const;
+
 export const museOld = {
+  details: ["已过风控期 · 零封号记录 · 封号可补", "可再充满 300 亿 Token，充值卡另购"],
   id: "museOld",
   title: "Muse AI · 超稳老号 + 10亿 Token",
   priceCents: 1200,

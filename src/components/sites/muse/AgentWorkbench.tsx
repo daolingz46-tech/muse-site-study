@@ -74,7 +74,7 @@ function recoverWithdrawal(agentId: string): PendingWithdrawal | null {
 const withdrawalStatus: Record<string, string> = { pending: "待店主审核", approved: "已批准，等待人工打款", paying: "打款处理中", paid: "已打款", rejected: "已拒绝", unknown: "待店主核实" };
 
 
-type AgentPrice = { splitBps?:number|null; rateBps?: number; productKey: string; name: string; priceCents: number; category: string; commissionCents: number | null };
+type AgentPrice = { available?: boolean; details?: readonly string[]; splitBps?:number|null; rateBps?: number; productKey: string; name: string; priceCents: number; category: string; commissionCents: number | null };
 
 function PushGuide() {
   return <details className="agent-push-guide">
@@ -482,7 +482,7 @@ function AgentCatalog({agent}:{agent:Agent}) {
     document.addEventListener("visibilitychange", refresh);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, []);
-  const matching = prices?.filter(item => (item.category + " " + item.name).toLowerCase().includes(query.trim().toLowerCase())) ?? [];
+  const matching = prices?.filter(item => ([item.category, item.name, ...(item.details ?? [])].join(" ")).toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const groups = new Map<string, AgentPrice[]>();
   for (const item of matching) {
     const group = groups.get(item.category);
@@ -504,6 +504,10 @@ function AgentCatalog({agent}:{agent:Agent}) {
         const estimate=estimates.items.find(i=>i.productKey===item.productKey && i.priceCents===item.priceCents);
         return <article key={item.productKey}>
         <strong>{item.name}</strong>
+        {item.available != null && <b className="agent-stock-label" data-ready={!failed && item.available}>
+          {failed ? "库存待确认" : item.available ? "有货" : "售罄"}
+        </b>}
+        {item.details?.map(detail => <span key={detail}>{detail}</span>)}
         <span>售价 {money(item.priceCents)}</span>
         <span>{member ? <b>{item.splitBps != null ? "一级佣金的 "+item.splitBps/100+"%" : item.commissionCents==null?"未设置佣金":money(item.commissionCents)+" / 件"}</b> : item.rateBps != null ? <>毛利分佣 <b>{item.rateBps / 100}%</b></> : <>每单佣金 <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></>}</span>
         {(member || agent.role==="partner") && <strong className="agent-estimate">

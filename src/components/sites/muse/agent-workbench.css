@@ -123,6 +123,8 @@
 .agent-price-grid article { display:grid; gap:5px; font-size:13px; padding:14px; background:#f6f9ff; color:#586982; border-radius:12px; overflow-wrap:anywhere; }
 .agent-price-grid strong { color:#14223b; }
 .agent-price-grid b { color:#1551bf; }
+.agent-price-grid .agent-stock-label { justify-self:start; padding:2px 9px; border-radius:12px; background:#e6eaf1; color:#49566e; }
+.agent-price-grid .agent-stock-label[data-ready="true"] { color:#006447; background:#dff5eb; }
 .agent-auth { display:grid; place-items:center; }
 .agent-login { width:min(430px,100%); }
 .agent-auth-icon { width:48px; height:48px; display:grid; place-items:center; border-radius:14px; background:#edf3ff; color:var(--blue); margin-bottom:16px; }

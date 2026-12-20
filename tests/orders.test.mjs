@@ -1106,6 +1106,17 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(member.id,newMember.data.id);
       const child=await call("/api/agent/login",{code:member.referralCode,password:key});
       assert.equal((await call("/api/agent/me",undefined,child.cookie)).data.role,"member");
+      for (const auth of [login.cookie, child.cookie]) {
+        const items=(await call("/api/agent/prices",undefined,auth)).data.items;
+        const fresh=items.find(i=>i.productKey==="museAccount");
+        const old=items.find(i=>i.productKey==="museOld");
+        assert.equal(fresh.priceCents,800);
+        assert.match(fresh.name,/新号/);
+        assert.equal(old.priceCents,1200);
+        assert.match(old.name,/超稳老号/);
+        assert.match(old.details.join(" "),/封号可补.*300 亿/);
+        assert.equal(old.available,false);
+      }
       for(const route of ["balance","withdrawals","team"]) assert.equal((await call("/api/agent/"+route,undefined,child.cookie)).status,403);
       assert.equal((await call("/api/agent/withdrawals",{},child.cookie)).status,403);
       const rule={action:"rule",productKey:"museAccount",mode:"fixed",value:120,memberId:member.id};
@@ -1933,6 +1944,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const stock=await call("/api/admin/product-stock",{action:"import",key,content:template,cards:"older@example.com\nhttps://example.com/otp/older"},cookie);
     assert.equal(stock.data.added,1);
     assert.equal(await available(),true);
+    assert.equal((await call("/api/availability?category=muse")).data.stock.museOld,true);
+    assert.equal((await call("/api/admin/agents",undefined,cookie)).data.products.find(p=>p.productKey==="museOld").available,true);
     const orders=await Promise.all([create(),create()]);
     assert.deepEqual(orders.map(o=>o.status).sort(),[201,409]);
     const {id,title,amountCents}=orders.find(o=>o.status===201).data;

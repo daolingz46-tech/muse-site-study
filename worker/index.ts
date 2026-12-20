@@ -1,5 +1,5 @@
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
-import { muse310, museOld } from "../src/lib/products";
+import { muse310, museOld, newAccountDetails } from "../src/lib/products";
 import { memberShare, type EarningsEstimate, type ShareMode } from "../src/lib/agent-earnings";
 import { secureResponse } from "./security-headers";
 import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
@@ -489,13 +489,19 @@ async function rateTargets(db: Env["DB"], input: Record<string, unknown>, allowB
   return products;
 }
 
+async function oldAccountAvailable(db: Env["DB"]) {
+  const remaining = await db.prepare("SELECT " + freeMuseAccounts + " AS remaining")
+    .bind(oldInventory, museOld.id, Date.now()).first<number>("remaining");
+  return (remaining ?? 0) > 0;
+}
+
 async function agentProducts(db: Env["DB"]) {
   const custom = await db.prepare("SELECT id,title,priceCents,category FROM custom_products WHERE active=1 ORDER BY createdAt DESC")
     .all<{id:string;title:string;priceCents:number;category:string}>();
   const offer = await getGeminiOffer(db, Date.now());
   return [
-    { productKey: "museAccount", name: museWarrantyTitle, priceCents: accountPriceCents, category: "Muse" },
-    { productKey: museOld.id, name: museOld.title, priceCents: museOld.priceCents, category: "Muse" },
+    { productKey: "museAccount", name: museWarrantyTitle, details: newAccountDetails, priceCents: accountPriceCents, category: "Muse" },
+    { productKey: museOld.id, name: museOld.title, details: museOld.details, available: await oldAccountAvailable(db), priceCents: museOld.priceCents, category: "Muse" },
     { productKey: muse310.id, name: muse310.title, priceCents: muse310.priceCents, category: "Muse" },
     ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: plan.amountCents, category: "Muse Token" })),
     ...activeGptProducts().map(([key,plan]) => ({ productKey: `gpt:${key}`, name: plan.title, priceCents: plan.priceCents, category: "GPT" })),
@@ -2453,10 +2459,11 @@ const worker = {
       }
       if (path === "/api/availability" && request.method === "GET") {
         await limit(env, request, "availability", 90, 60);
-        const supplierProducts = activeGptProducts().filter(([key]) => !leadxusProduct(key));
+        const museOnly = url.searchParams.get("category") === "muse";
+        const supplierProducts = museOnly ? [] : activeGptProducts().filter(([key]) => !leadxusProduct(key));
         const resellerKey = env.LEADXUS_RESELLER_API_KEY;
         const resellerEntries = leadxusConfigured(resellerKey) ? Promise.all(Object.entries({
-          museAccount: "museWarranty", vietnamPlus30: "vietnamPlus30", gmailAccount: "gmailAccount", codexPhone: codexPhone.id,
+          museAccount: "museWarranty", ...(museOnly ? {} : { vietnamPlus30: "vietnamPlus30", gmailAccount: "gmailAccount", codexPhone: codexPhone.id }),
         }).map(async ([key, plan]) => {
           try { await leadxusQuote(resellerKey, (await activeProduct(env, plan))!.id); return [key, true] as const; }
           catch (error) { return [key, error instanceof LeadxusError && error.code === "PRODUCT_UNAVAILABLE" ? false : null] as const; }
@@ -2465,9 +2472,8 @@ const worker = {
           try { for (const goodsNo of [plan.goodsNo,...(SUPPLIER_BACKUPS[key] || [])]) { const result = await supplierRequest({ appId: env.SUPPLIER_APP_ID!, secret: env.SUPPLIER_SECRET! }, "purchase", "quotePrice", { goods_no: goodsNo, quantity: 1 }) as {code:number;msg?:string;message?:string;data?:{available_quantity?:number}}; const n = result.data?.available_quantity; if (result.code !== 1 || !result.data) { if (unavailableSupplierMessages.has(safeSupplierMessage(result.msg || result.message))) continue; return [key,null] as const; } if (typeof n !== "number") return [key,null] as const; if (n >= (goodsNo === "G88230690" ? 3 : 1)) return [key,true] as const; } return [key,false] as const; }
           catch { return [key, null] as const; }
         })) : [];
-        const remaining = await env.DB.prepare("SELECT " + freeMuseAccounts + " AS remaining")
-          .bind(oldInventory, museOld.id, Date.now()).first<number>("remaining");
-        return withCors(json({ stock: { ...Object.fromEntries([...entries, ...await resellerEntries]), museOld: (remaining ?? 0) > 0 } }, 200, {"Cache-Control":"no-store"}));
+        const available = await oldAccountAvailable(env.DB);
+        return withCors(json({ stock: { ...Object.fromEntries([...entries, ...await resellerEntries]), museOld: available } }, 200, {"Cache-Control":"no-store"}));
       }
       if (path.startsWith("/api/admin/")) return withCors(await admin(env, request, path, syncTelegram));
       if (path === "/api/catalog/custom" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(); return withCors(json({items:rows.results})); }
