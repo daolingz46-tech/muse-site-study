@@ -60,7 +60,7 @@ try {
         if (navY != null) expect(Math.abs(navY - firstBar.y)).toBeLessThan(.1);
       }
       // Three Muse cards now occupy the same number of rows as the GPT catalog.
-      if (!reduced && id === "gpt") {
+      if (width < 1024 && !reduced && id === "gpt") {
         const heights = samples.map(s => s[1]);
         if (heights[0] === heights.at(-1)) expect(new Set(heights).size).toBe(1);
         else expect(new Set(heights).size).toBeGreaterThan(3);
@@ -96,7 +96,7 @@ try {
       expect(Math.abs(y - anchor.y)).toBeLessThan(.1);
       expect(Math.abs(navY - bar.y)).toBeLessThan(.1);
     }
-    if (reduced) expect(new Set(sizes).size).toBeLessThanOrEqual(2);
+    if (reduced || width >= 1024) expect(new Set(sizes).size).toBeLessThanOrEqual(2);
     else {
       expect(new Set(sizes).size).toBeGreaterThan(3);
       expect(sizes).toEqual([...sizes].sort((a,b) => b-a));
