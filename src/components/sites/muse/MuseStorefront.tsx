@@ -978,7 +978,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 scarce
                 logo="muse-logo.svg"
                 amountCents={muse310.priceCents}
-                details={["无封号记录超稳老号 · 10 亿账号 + 30 次 CDK", "按邮件链接自助兑换 300 亿"]}
+                details={["无封号记录超稳老号 · 10 亿账号 + 30 次 CDK", "核款后人工发货 · 按邮件链接兑换 300 亿"]}
                 limited onChoose={() => { setAccountPlan(muse310.id); setError(""); }}
               />
               </>}

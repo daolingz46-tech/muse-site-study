@@ -476,7 +476,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const catalog = (await call("/api/admin/catalog", undefined, session)).data.products;
     assert.equal(catalog.filter(item => item.category === "Muse").length, 3);
     for (const [key, price, stockId] of [
-      ["muse310", 5500, "muse310"],
+      ["muse310", 5500, null],
       ["museOld", 1200, null],
       ["museWarranty", 800, leadxusProducts.museWarranty.id],
       ["vietnamPlus30", 9000, leadxusProducts.vietnamPlus30.id],
@@ -489,7 +489,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const item = catalog.find(item => item.key === key);
       assert.equal(item.priceCents, price);
       assert.equal(item.supplier, stockId);
-      assert.equal(item.fulfillment, key === "muse310" || key === "museOld" || key === "mailCom" ? "inventory" : key === "token:300亿 Token" ? "leadxus" : key.startsWith("token:") ? "recharge"
+      assert.equal(item.fulfillment, key === "muse310" ? "manual" : key === "museOld" || key === "mailCom" ? "inventory" : key === "token:300亿 Token" ? "leadxus" : key.startsWith("token:") ? "recharge"
         : key === "philippinesTopup" ? "manual" : "leadxus");
     }
     assert.ok(!catalog.some(item => ["museBasic", "halfPriceTopup", "halfPriceAccountOneMonth"].includes(item.key)));
@@ -2017,83 +2017,44 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.deepEqual([supplierPurchases,leadxusOrders.size,motherPosts],before);
   });
 
-  await t.test("Muse 绝版号核款后发库存，缺货、重复核款和邮件超时均不补购", async () => {
-    const cookie = (await call("/api/admin/login", { password })).cookie;
-    const before = supplierPurchases;
-    const create = () => call("/api/orders", { ...input, product: "muse", planId: "muse310", email: "limited@example.com", requestId: randomUUID() });
-    const initial = leadxusOrders.size;
-    for (const serial of [1, 2]) {
-      assert.equal((await create()).status, 409);
-      const card = "fixture" + serial + "@example.com----http://example.com/otp/" + serial;
-      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt) VALUES(?,'muse310',?,?,?,?)").bind(randomUUID(),card,card,"fixture",Date.now()).run();
-      const { id, amountCents, title } = (await create()).data;
-      assert.equal(amountCents, 5500);
-      const available = await db.prepare("SELECT id,tradeNo FROM inventory_cards WHERE product='muse310' AND batchOrderId IS NULL AND orderId IS NULL").first();
-      assert.equal((await call("/api/admin/inventory-delete",{product:"muse310",tradeNo:available.tradeNo,ids:[available.id]},cookie)).status,409);
-      assert.match(title, /绝版号.*无封号记录超稳老号/);
-      assert.equal((await call("/api/admin/supplier-deliver",{id},cookie)).status,409);
+  await t.test("绝版号零库存接单，核款后仅手动交付，失败与重复提交均不自动采购", async () => {
+    const cookie = (await call("/api/admin/login", {password})).cookie;
+    const before = [supplierPurchases, motherPosts, leadxusOrders.size];
+    await db.prepare("DELETE FROM rate_limits").run();
+    for (const serial of [1,2]) {
+      const email = "limited"+serial+"@example.com";
+      const {id,amountCents} = (await call("/api/orders", {...input, product:"muse", planId:"muse310", email, requestId:randomUUID()})).data;
+      assert.equal(amountCents,5500);
+      const card = "fixture@example.com----https://example.com/otp 30 次 CDK 示例 https://example.com/redeem";
+      const send = () => call("/api/admin/send-delivery",{id,card},cookie);
       const confirm = () => call("/api/admin/update",{id,action:"confirm"},cookie);
-      deliveryFailure = serial === 2;
-      try { assert.equal((await confirm()).status, serial === 1 ? 200 : 502); }
-      finally { deliveryFailure = false; }
+      assert.equal((await send()).status,409);
+      assert.equal((await confirm()).status,200);
       assert.equal((await confirm()).status,409);
-      assert.equal((await call("/api/admin/supplier-deliver",{id},cookie)).status,409);
-      const task = await db.prepare("SELECT state,card FROM supplier_fulfillment WHERE orderId=?").bind(id).first();
-      assert.equal(task.state,serial === 1 ? "sent" : "mail_unknown");
-      assert.ok(task.card.includes("fixture" + serial + "@example.com"));
-      assert.ok(task.card.includes("fixture-" + id + "-0"));
-      assert.equal(leadxusOrders.get(id).product.id,motherId);
+      for (const route of ["supplier-preview","supplier-deliver"]) {
+        for (const options of [{},{directPurchase:true},{stockOnly:true}]) {
+          assert.equal((await call("/api/admin/"+route,{id,...options},cookie)).status,409);
+        }
+      }
+      assert.equal(await db.prepare("SELECT 1 FROM supplier_fulfillment WHERE orderId=?").bind(id).first(),null);
+      assert.equal(await db.prepare("SELECT 1 FROM inventory_cards WHERE batchOrderId=? OR orderId=?").bind(id,id).first(),null);
+      const mails = () => sentMessages.filter(m=>m.purpose==="buyer_delivery" && m.to===email);
+      assert.equal(mails().length,0);
+      deliveryFailure = serial===2;
+      try { assert.equal((await send()).status,serial===1 ? 200 : 502); }
+      finally { deliveryFailure=false; }
+      assert.equal((await send()).status,409);
+      if (serial===1) {
+        assert.equal(mails().length,1);
+        assert.ok(mails()[0].text.includes(card));
+        assert.match(mails()[0].text,/兑换链接.*300 亿/);
+        assert.doesNotMatch(mails()[0].text,/7 天|16688/);
+        // Verify legacy pairs still protect standalone top-ups from reusing a CDK.
+        await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,batchOrderId,createdAt) VALUES('legacy-pair','muse310','fixture','legacy-pair','fixture',?,1)").bind(id).run();
+        await db.prepare("INSERT INTO muse310_pairs VALUES('legacy-pair',?,1,?,?)").bind(id,"TEST".repeat(5)+"0000","https://example.com/redeem").run();
+      }
     }
-    const mail = sentMessages.find(m => m.purpose === "buyer_delivery" && m.to === "limited@example.com");
-    assert.match(mail.text,/30 次.*兑换链接.*300 亿/);
-    assert.match(mail.text,/fixture1@example.com/);
-    assert.match(mail.text,/http:\/\/example.com\/otp\/1/);
-    assert.doesNotMatch(mail.text,/7 天/);
-    assert.match(mail.text,/兑换链接：https:\/\/example.com\/redeem/);
-    assert.doesNotMatch(mail.html,/never-show/);
-    for (const n of [3,4]) {
-      const card = "fixture" + n + "@example.com----https://example.com/otp/" + n;
-      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt) VALUES(?,'muse310',?,?,?,?)").bind(randomUUID(),card,card,"fixture-"+n,n).run();
-    }
-    const {id} = (await call("/api/orders",{...input,product:"muse",planId:"muse310",quantity:2,email:"pair@example.com",requestId:randomUUID()})).data;
-    const retry = () => call("/api/admin/supplier-deliver",{id},cookie);
-    leadxusTimeout = true;
-    assert.equal((await call("/api/admin/update",{id,action:"confirm"},cookie)).status,502);
-    leadxusTimeout = false;
-    missingLink = true;
-    const held = await retry();
-    assert.equal(held.status,409);
-    assert.match(JSON.stringify(held.data), /等待配置兑换网址/);
-    assert.ok(!sentMessages.some(m=>m.to==="pair@example.com" && m.purpose==="buyer_delivery"));
-    const postsBeforeRetry = motherPosts;
-    const edit = payload => call("/api/admin/product-stock",{key:"muse310",...payload},cookie);
-    const reserved = (await edit({action:"list"})).data.batches.find(b=>b.held===1 && b.tradeNo==="fixture-3");
-    assert.ok(reserved);
-    await db.prepare("INSERT INTO inventory_guides(product,tradeNo,content,expiresOn,updatedAt) VALUES(?,?,'暂停教程','2000-01-01',1)").bind(reserved.product,reserved.tradeNo).run();
-    const paused = await retry();
-    assert.equal(paused.status,409);
-    assert.match(JSON.stringify(paused.data),/教程已过期/);
-    assert.equal((await edit({action:"update",product:reserved.product,tradeNo:reserved.tradeNo,updatedAt:1,content:"本批使用新版教程"})).status,200);
-    await mf.setOptions(options("http://example.com/insecure"));
-    assert.equal((await retry()).status,409);
-    await mf.setOptions(options("https://example.com/fixed"));
-    assert.equal((await retry()).status,200);
-    const deliveries = sentMessages.filter(m=>m.to==="pair@example.com" && m.purpose==="buyer_delivery");
-    assert.equal(deliveries.length,1);
-    assert.ok(deliveries[0].text.includes("https://example.com/fixed"));
-    assert.match(deliveries[0].text,/本批使用新版教程/);
-    assert.doesNotMatch(deliveries[0].html,/supplier has fulfilled|暂停教程/);
-    assert.equal((await retry()).status,409);
-    assert.equal(motherPosts,postsBeforeRetry);
-    const pairs = await (await mf.getD1Database("DB")).prepare("SELECT cdk,card FROM muse310_pairs JOIN inventory_cards ON inventoryId=id WHERE muse310_pairs.orderId=? ORDER BY position").bind(id).all();
-    assert.equal(pairs.results.length,2);
-    pairs.results.forEach(({card,cdk},i)=>{
-      assert.ok(card.startsWith("fixture"+(i+3)+"@"));
-      assert.equal(cdk,"TEST".repeat(5)+String(i).padStart(4,"0"));
-    });
-    assert.equal(leadxusOrders.size,initial+3);
-    assert.equal(leadxusOrders.get(id).quantity,2);
-    assert.equal(supplierPurchases,before);
+    assert.deepEqual([supplierPurchases,motherPosts,leadxusOrders.size],before);
   });
   await t.test("300 亿纯卡密使用固定网址，拒绝已给绝版号或其他充值单的卡", async () => {
     await mf.setOptions(options("https://example.com/fixed"));

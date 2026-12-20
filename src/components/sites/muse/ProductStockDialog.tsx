@@ -102,7 +102,7 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
             {muse && <small>每份含邮箱和接码网址，可同行或相邻两行，支持空格、制表符和分隔线。</small>}
             {parsed.error ? <small className="entry-invalid" role="alert">{parsed.error}</small> :
               lines>0 && <small role="status">已识别 {lines} 份{muse?"完整账号":"卡密"}，本次重复 {parsed.count-lines} 份</small>}
-            {limited && <small>只入库账号。核款后仍为每份账号采购一张 30 次充值卡。</small>}
+            {limited && <small>绝版号由店主在 16688 手动采购并发货，不自动消耗库存。</small>}
           </label>
           {gemini && <label>兑换地址<input required type="url" pattern="https://.+" maxLength={500} placeholder="https://" value={redeemUrl} onChange={e=>setUrl(e.target.value)}/></label>}
         </>}
