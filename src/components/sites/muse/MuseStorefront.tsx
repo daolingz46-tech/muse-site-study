@@ -669,7 +669,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         </section>
 
         <section className="muse-checkout-card" aria-label="下单信息">
-          <div key={activeTopTab} {...browseEvents} className={`muse-panel-motion is-dir-${topDirection}`}>
+          <ProductSubpanel page={isPhone ? "phone" : product} group={activeTopTab} forward={topDirection === "next"}>
+          <div {...browseEvents} className="muse-panel-motion">
             {product === "gpt" && <div className="muse-subtabs" role="tablist" aria-label="GPT 栏目">
               <span className="muse-subtabs-indicator" style={{ transform: `translateX(${isPhone ? 100 : 0}%)` }} />
               {[["GPT", "账号与代充"], ["Codex", "接码"]].map(([title, label], index) => (
@@ -724,7 +725,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 );
               })}
             </div>}
-            <ProductSubpanel enabled={isMuseGroup || product === "gpt"} page={isPhone ? "phone" : product} forward={isToken || isPhone}>
+            <div className="muse-subpanel-motion">
             <header className="muse-checkout-heading">
               {refContact && <button type="button" className="support-open" onClick={()=>setDialog("support")}>联系售后 <ArrowUpRight size={14}/></button>}
               <h1 id="muse-showcase-title">{isPhone ? "Codex 接码" : isGemini ? "Gemini Pro 3 个月" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
@@ -839,8 +840,9 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               />
               </>}
             </div>
-            </ProductSubpanel>
+            </div>
           </div>
+          </ProductSubpanel>
           <VisitSourceQuestion />
           <dialog ref={checkoutRef} className="muse-buy" aria-label="订单与支付"
             onCancel={event => { event.preventDefault(); closeCheckout(); }}
