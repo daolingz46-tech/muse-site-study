@@ -525,7 +525,7 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
     if (rate) {
       const plan=productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
       const inventory=plan===muse310.id?muse310.id:plan==="mailCom"?"gpt:G24433963":plan===geminiPro.id?geminiInventory:null;
-      const supplier=productKey==="muse-token:300" ? motherCard : leadxusProduct(plan);
+      const supplier=productKey==="muse-token:300" ? motherCard : await activeProduct(env, plan);
       let cost=stock.results.find(s=>s.product===inventory)?.cents;
       source="stock";
       if (cost==null && supplier && leadxusConfigured(env.LEADXUS_RESELLER_API_KEY)) {
@@ -881,7 +881,7 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
   if (resend && input.confirmResend !== true) throw new HttpError(409,"请确认这是给已交付订单补发邮件");
   if (!resend && !card) throw new HttpError(400,"请粘贴卡密内容");
   const basicMuse = order.product === "muse" && order.supplierPlan === "museBasic";
-  const resellerProduct = order.supplierProvider === "leadxus" ? leadxusProduct(order.supplierPlan) : undefined;
+  const resellerProduct = order.supplierProvider === "leadxus" ? await activeProduct(env, order.supplierPlan) : undefined;
   let instructions = basicMuse && input.includeTutorial !== false ? museBasicLoginGuide : "";
   if (resellerProduct && !resend) {
     if (order.product === "gpt" && input.goodsNo !== resellerProduct.id) throw new HttpError(400, "请选择订单对应的货源");
@@ -1041,8 +1041,42 @@ function parseMotherCard(raw: string, fallback: string | undefined, ...sources: 
   return { cdk, redeemUrl };
 }
 
-function leadxusSource(env: Env, order: Row) {
-  const key = env.LEADXUS_RESELLER_API_KEY, product = order.supplierPlan === muse310.id || isMuseToken300(order) ? motherCard : leadxusProduct(order.supplierPlan);
+const preferredPlus = {
+  ...leadxusProduct("vietnamPlus30")!,
+  id: "55fa68a5-ee6a-4074-a4ae-4e86a7e633c2",
+  label: "VVIP · CHAT GPT PLUS 1 month - full warranty",
+};
+
+async function activeProduct(env: Env, plan: string | null) {
+  if (plan === "vietnamPlus30" &&
+      await env.DB.prepare("SELECT 1 FROM plus_restock WHERE id=1 AND status='restored'").first()) {
+    return preferredPlus;
+  }
+  return leadxusProduct(plan);
+}
+
+// The existing five-minute trigger runs at 00:00 UTC (08:00 Beijing).
+async function checkPlusRestock(env: Env, scheduledTime: number) {
+  const timestamp = new Date(scheduledTime).toISOString();
+  if (timestamp.slice(11,16) !== "00:00") return;
+  const day = timestamp.slice(0,10);
+  const claim = await env.DB.prepare(
+    "INSERT INTO plus_restock VALUES(1,?,'checking') ON CONFLICT(id) DO UPDATE SET checked_day=excluded.checked_day,status='checking' WHERE status!='restored' AND checked_day<excluded.checked_day RETURNING id"
+  ).bind(day).first();
+  if (!claim) return;
+  let status = "error";
+  try {
+    const key = env.LEADXUS_RESELLER_API_KEY;
+    if (!leadxusConfigured(key)) return;
+    const quote = await leadxusListing(key, preferredPlus.id, 1, preferredPlus.label);
+    status = quote.available ? "restored" : "unavailable";
+  } finally {
+    await env.DB.prepare("UPDATE plus_restock SET status=? WHERE id=1 AND checked_day=? AND status='checking'").bind(status,day).run();
+  }
+}
+
+async function leadxusSource(env: Env, order: Row) {
+  const key = env.LEADXUS_RESELLER_API_KEY, product = order.supplierPlan === muse310.id || isMuseToken300(order) ? motherCard : await activeProduct(env, order.supplierPlan);
   if (!leadxusConfigured(key) || !product) throw new HttpError(503, "新货源接口尚未配置，请联系店主。");
   return { key, product };
 }
@@ -1069,7 +1103,7 @@ async function quoteLeadxusOrder(env: Env, order: Row, key: string, productId: s
 }
 
 async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknown>): Promise<SupplierTask> {
-  const { key, product } = leadxusSource(env, order);
+  const { key, product } = await leadxusSource(env, order);
   const id = order.id;
   let task = await readSupplierTask(env, id);
   const limited = order.supplierPlan === muse310.id;
@@ -1680,6 +1714,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const sales = await env.DB.prepare("SELECT product,title,supplierPlan,SUM(quantity) AS sales FROM orders WHERE paidAt IS NOT NULL GROUP BY product,title,supplierPlan").all<{product:string;title:string;supplierPlan:string|null;sales:number}>();
     const customStock = await env.DB.prepare("SELECT id,title,category,goodsNo,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all<{id:string;title:string;category:string;goodsNo:string;priceCents:number}>();
     const gemini = await getGeminiOffer(env.DB, Date.now());
+    const plus = await activeProduct(env, "vietnamPlus30");
     const products = [
       { key: codexPhone.id, category: "GPT 接码", title: codexPhone.title, priceCents: codexPhone.priceCents,
         supplier: leadxusProduct(codexPhone.id)?.id,
@@ -1689,7 +1724,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       { key: muse310.id, category: "Muse", title: muse310.title, priceCents: muse310.priceCents, supplier: muse310.id, sales: sales.results.filter(x => x.supplierPlan === muse310.id).reduce((n,x) => n + x.sales,0) },
       { key:"museWarranty", category: "Muse", title: museWarrantyTitle, priceCents: accountPriceCents, supplier: leadxusProduct("museWarranty")?.id, sales: sales.results.filter(x => x.product === "muse" && x.supplierPlan === "museWarranty").reduce((n,x) => n + x.sales,0) },
       ...tokenPlans.map(p => ({ key:`token:${p.label}`, category: "Muse Token", title: `Muse Token · ${p.label}`, priceCents: p.amountCents, supplier: p.id === "300" ? motherCard.id : null, sales: sales.results.filter(x => x.product === "muse-token" && x.title === `Muse Token · ${p.label}`).reduce((n,x) => n + x.sales,0) })),
-      ...activeGptProducts().map(([key,p]) => ({ key, category: key === "mailCom" ? "Mail.com" : key === "gmailAccount" ? "Gmail" : "GPT", title: p.title, priceCents: p.priceCents, supplier: leadxusProduct(key)?.id || p.goodsNo, sales: sales.results.filter(x => x.product === "gpt" && x.supplierPlan === key).reduce((n,x) => n + x.sales,0) })),
+      ...activeGptProducts().map(([key,p]) => ({ key, category: key === "mailCom" ? "Mail.com" : key === "gmailAccount" ? "Gmail" : "GPT", title: p.title, priceCents: p.priceCents, supplier: (key === "vietnamPlus30" ? plus : leadxusProduct(key))?.id || p.goodsNo, sales: sales.results.filter(x => x.product === "gpt" && x.supplierPlan === key).reduce((n,x) => n + x.sales,0) })),
     ];
     const [inventory, history] = await env.DB.batch<Record<string, string | number | null>>([
       env.DB.prepare(`SELECT product, tradeNo, guideExpired,expiresOn, COUNT(*) AS available, COUNT(costCents) AS priced,
@@ -1736,7 +1771,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   }
   if (path === "/api/admin/catalog-suppliers" && request.method === "POST") {
     const key = str((await body(request)).key, 80);
-    const resellerProduct = key === token300Key ? motherCard : leadxusProduct(key);
+    const resellerProduct = key === token300Key ? motherCard : await activeProduct(env, key);
     if (resellerProduct) {
       const credential = env.LEADXUS_RESELLER_API_KEY;
       const entry = { goodsNo: resellerProduct.id, quoteQuantity: 1, name: "label" in resellerProduct ? "Leadxus · " + resellerProduct.label : "Leadxus", priority: "待核实", unitPrice: null as number | null, total: null as number | null, stock: null as number | null, available: false, usd: null as string | null, quoteMessage: "" };
@@ -1895,7 +1930,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(orderId).first<Row>();
     if (!order || !["muse", "gpt"].includes(order.product)) throw new HttpError(404, "订单不存在");
     const rows = await env.DB.prepare("SELECT id,name,mime,size,uploadedBytes FROM delivery_files WHERE orderId=? AND uploadedBytes=size ORDER BY createdAt").bind(orderId).all();
-    const resellerProduct = order.supplierProvider === "leadxus" ? leadxusProduct(order.supplierPlan) : undefined;
+    const resellerProduct = order.supplierProvider === "leadxus" ? await activeProduct(env, order.supplierPlan) : undefined;
     if (resellerProduct) return json({ files: rows.results, sources: [{ goodsNo: resellerProduct.id, instructions: resellerProduct.instructions }] });
     const goods = order.product === "gpt" ? (order.supplierPlan?.startsWith("custom:") ? [order.customGoodsNo || "手工交付"] : inventoryProducts(order).map(value => value.slice(4))) : [];
     return json({ files: rows.results, sources: goods.map(goodsNo => ({ goodsNo, instructions: order.supplierPlan?.startsWith("custom:") ? (order.customInstructions || "请填写交付说明") : goodsNo === "G88230690" ? gmailBackupGuide : goodsNo === "G30430004" ? gmailAccountGuide : goodsNo === "G82369242" ? vietnamPlusGuide : goodsNo === "G94215456" ? plus15NewGuide : goodsNo === "G39595340" ? plusAccountGuide : goodsNo === "G42078548" ? freeAccountGuide : goodsNo === "G95786160" ? newQualificationGuide : goodsNo === "G63757710" ? supplier637Guide : goodsNo === "G88655555" ? qualificationGuide : "" })) });
@@ -2065,7 +2100,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (isMuseToken300(order) || (order.supplierProvider === "leadxus" && order.supplierPlan !== geminiPro.id)) {
       if (!order.paidAt) throw new HttpError(409, "请先核实收款。");
       if (await readSupplierTask(env, order.id)) throw new HttpError(409, "已有采购记录，请刷新订单后继续查询。");
-      const { key, product } = leadxusSource(env, order);
+      const { key, product } = await leadxusSource(env, order);
       return json(await quoteLeadxusOrder(env, order, key, product.id));
     }
     if (order.supplierPlan === geminiPro.id) {
@@ -2073,7 +2108,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       if (await readSupplierTask(env, order.id)) throw new HttpError(409, "已有交付记录，请刷新订单。");
       const stock = await env.DB.prepare("SELECT COUNT(*) AS count FROM current_inventory WHERE product=? AND orderId IS NULL AND batchOrderId IS NULL").bind(geminiInventory).first<{count:number}>();
       if ((stock?.count ?? 0) < order.quantity && order.supplierProvider === "leadxus") {
-        const { key, product } = leadxusSource(env, order);
+        const { key, product } = await leadxusSource(env, order);
         return json(await quoteLeadxusOrder(env, order, key, product.id));
       }
       if ((stock?.count ?? 0) < order.quantity) throw new HttpError(409, "本单需要 " + order.quantity + " 张兑换码，请先在工作台导入卡密和兑换地址，再从库存发货。");
@@ -2414,7 +2449,7 @@ const worker = {
         const resellerEntries = leadxusConfigured(resellerKey) ? Promise.all(Object.entries({
           museAccount: "museWarranty", vietnamPlus30: "vietnamPlus30", gmailAccount: "gmailAccount", codexPhone: codexPhone.id,
         }).map(async ([key, plan]) => {
-          try { await leadxusQuote(resellerKey, leadxusProduct(plan)!.id); return [key, true] as const; }
+          try { await leadxusQuote(resellerKey, (await activeProduct(env, plan))!.id); return [key, true] as const; }
           catch (error) { return [key, error instanceof LeadxusError && error.code === "PRODUCT_UNAVAILABLE" ? false : null] as const; }
         })) : Promise.resolve([]);
         const entries = env.SUPPLIER_APP_ID && env.SUPPLIER_SECRET ? await Promise.all(supplierProducts.map(async ([key,plan]) => {
@@ -2516,9 +2551,11 @@ const worker = {
       return withCors(json({ message: "订单服务暂时不可用，请稍后重试" }, 500));
     }
   },
-  async scheduled(_event: unknown, env: Env) {
+  async scheduled(event: {scheduledTime: number}, env: Env) {
+    const watch = checkPlusRestock(env, event.scheduledTime).catch(() => console.error("plus_restock_failed"));
     await expire(env);
     await Promise.all([
+      watch,
       syncTelegramOrders(env).catch(() => console.error("telegram_order_sync_failed")),
       (async () => {
         await sendOrderEmails(env);

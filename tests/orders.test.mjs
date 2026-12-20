@@ -30,6 +30,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
   let supplierNoInstructions = false;
   let deliveryFailure = false;
   let supplierBalanceEnough = true;
+  const preferred = "55fa68a5-ee6a-4074-a4ae-4e86a7e633c2";
+  let preferredReads = 0, preferredStock = false, changed = false;
   let supplierStock = 10;
   let emptyGoods = new Set();
   let supplierQuoteErrors = new Map();
@@ -47,6 +49,12 @@ test("订单、收款核实和交付的数据库流程", async t => {
         return Response.json({success:true,data:{id,type:"instant",available:true,variants:[{id:"one",available:true,price:{micros:"2210000"}}],parameters:[]}});
       }
       if (url.pathname.includes("/products/")) {
+        if (id === preferred) {
+          preferredReads++;
+          const available = preferredStock;
+          return Response.json({success:true,data:{id,name:changed ? "15 days" : "👑 VVIP · CHAT GPT PLUS 1 month - full warranty",type:"instant",available,
+            stock_status:available?"in_stock":"out_of_stock",variants:[{id:"vip",available,price:{micros:"9178000"}}]}});
+        }
         const micros = priceByProduct.get(id);
         assert.ok(micros);
         return Response.json({success:true,data:{id,type:"instant",available:leadxusAvailable,stock_status:leadxusAvailable?"in_stock":"out_of_stock",variants:[{id:id === motherId ? offeredVariant : "one",available:leadxusAvailable,price:{micros}}],parameters:[]}});
@@ -434,6 +442,35 @@ test("订单、收款核实和交付的数据库流程", async t => {
     return {status:201,data:{...result.data,title,amountCents}};
   }
 
+  await t.test("Plus 日巡检只在补货后切回一次，保留售价", async () => {
+    const runtime = await mf.getWorker();
+    const run = (day, minute=0) => runtime.scheduled({scheduledTime:Date.UTC(2026,11,day,0,minute),cron:"*/5 * * * *"});
+    const source = async () => (await call("/api/admin/catalog-suppliers",{key:"vietnamPlus30"},session)).data.items[0];
+    try {
+      await run(20,5);
+      assert.equal(preferredReads,0);
+      await run(21);
+      assert.equal((await source()).goodsNo,leadxusProducts.vietnamPlus30.id);
+      preferredStock = true;
+      await run(21);
+      assert.equal(preferredReads,1);
+      changed = true;
+      await run(22);
+      assert.equal((await db.prepare("SELECT status FROM plus_restock").first()).status,"error");
+      assert.equal((await source()).goodsNo,leadxusProducts.vietnamPlus30.id);
+      changed = false;
+      await run(23);
+      await run(24);
+      assert.equal(preferredReads,3);
+      assert.equal((await source()).goodsNo,preferred);
+      const plus = (await call("/api/admin/catalog",undefined,session)).data.products.find(p=>p.key==="vietnamPlus30");
+      assert.equal(plus.supplier,preferred);
+      assert.equal(plus.priceCents,9000);
+    } finally {
+      await db.prepare("DELETE FROM plus_restock").run();
+    }
+  });
+
   await t.test("新商品使用指定美元货源，核款询价后才采购，失败可安全重试", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     const catalog = (await call("/api/admin/catalog", undefined, session)).data.products;
@@ -508,12 +545,17 @@ test("订单、收款核实和交付的数据库流程", async t => {
         leadxusTimeout=true;
         assert.equal((await call("/api/admin/supplier-deliver",purchase,session)).status,502);
         leadxusTimeout=false;
+        await db.prepare("INSERT INTO plus_restock VALUES(1,'2026-12-24','restored')").run();
         leadxusStatus="processing";
         assert.equal((await call("/api/admin/supplier-deliver",{id},session)).status,409);
         leadxusStatus="completed";
       }
       const responses = await Promise.all([call("/api/admin/supplier-deliver",purchase,session),call("/api/admin/supplier-deliver",purchase,session)]);
       assert.deepEqual(responses.map(r=>r.status).sort(),[200,409],JSON.stringify(responses));
+      if (planId==="vietnamPlus30") {
+        assert.equal(leadxusOrders.get(id).product.id,leadxusProducts.vietnamPlus30.id);
+        await db.prepare("DELETE FROM plus_restock").run();
+      }
       const paid = await db.prepare("SELECT costCents,supplierName FROM order_procurement_cost WHERE orderId=?").bind(id).first();
       assert.deepEqual(paid,{costCents:cost,supplierName:"Leadxus"});
       const mails = sentMessages.filter(item=>item.purpose==="buyer_delivery" && item.to===email);

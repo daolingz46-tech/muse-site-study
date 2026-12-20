@@ -145,8 +145,10 @@ export async function leadxusQuote(key: string, productId: string, quantity = 1)
   return quote;
 }
 
-export async function leadxusListing(key: string, productId: string, quantity = 1) {
-  const product = await request<Product>(key, `/products/${encodeURIComponent(productId)}`);
+export async function leadxusListing(key: string, productId: string, quantity = 1, requiredName?: string) {
+  const product = await request<CatalogEntry>(key, `/products/${encodeURIComponent(productId)}`);
+  if (requiredName && ((product.name || product.title || "").replace(/^👑\s*/u, "").trim() !== requiredName ||
+      product.stock_status !== "in_stock" && product.stock_status !== "out_of_stock")) throw new LeadxusError("PRODUCT_CHANGED");
   if (product.id !== productId || product.type !== "instant" || product.variants?.length !== 1 ||
       product.parameters?.some(parameter => parameter.required)) throw new LeadxusError("PRODUCT_CHANGED");
   const variant = product.variants[0];
