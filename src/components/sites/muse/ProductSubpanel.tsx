@@ -13,6 +13,7 @@ type Snapshot = {
 
 const duration = 460;
 const easing = "cubic-bezier(.32, .08, .19, 1)";
+const desktop = () => window.matchMedia("(min-width: 1024px)").matches;
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const cards = (node: HTMLElement) => Array.from(node.querySelectorAll<HTMLElement>(".muse-showcase .muse-offer"));
 const rect = (node: HTMLElement) => node.getBoundingClientRect();
@@ -32,7 +33,7 @@ export class ProductSubpanel extends Component<Props> {
   private measure = () => {
     const box = this.frame.current;
     const list = box?.firstElementChild;
-    if (box && list && this.observer) box.style.height = list.getBoundingClientRect().height + "px";
+    if (box && list && this.observer) box.style.height = desktop() ? "" : list.getBoundingClientRect().height + "px";
   };
 
   private clear = () => {
@@ -73,7 +74,7 @@ export class ProductSubpanel extends Component<Props> {
     // Preserve scrollY when collapsing a list near the end of the document.
     if (store) store.style.minHeight = window.scrollY > 0
       ? Math.ceil(document.documentElement.clientHeight + window.scrollY) + "px" : "";
-    if (reduced() || !frame?.animate) return null;
+    if (desktop() || reduced() || !frame?.animate) return null;
     return {
       layer: content.cloneNode(true) as HTMLElement,
       panel: rect(panel),
@@ -91,6 +92,12 @@ export class ProductSubpanel extends Component<Props> {
     const current = frame?.firstElementChild;
     if (!frame || !panel || !(current instanceof HTMLElement)) return;
     this.measure();
+    if (desktop()) {
+      if (!reduced()) this.animations.push(current.animate(
+        [{ opacity: 0 }, { opacity: 1 }], { duration: 165, easing: "ease-out" }
+      ));
+      return;
+    }
     if (!snapshot) return;
 
     const { layer } = snapshot;

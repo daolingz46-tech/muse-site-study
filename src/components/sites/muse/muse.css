@@ -924,7 +924,7 @@ label.muse-offer:active { transform: translateY(0) scale(.988); }
 }
 .muse-primary:disabled { opacity: .55; cursor: not-allowed; }
 
-@media (max-width: 1090px) and (min-width: 651px) {
+@media (max-width: 1023px) and (min-width: 651px) {
   .muse-storefront { --storefront-header-height: 134px; }
   .muse-header { align-items: flex-start; padding-top: 22px; }
   .muse-switch { top: 69px; width: min(540px, 100%); }
@@ -1448,26 +1448,82 @@ body:has(.muse-buy[open]) { overflow: hidden; }
   .muse-product-stage .muse-stage-halo { top: calc(50% - 240px); }
   .muse-logo-composition { width: min(32vw, 38vh, 340px); height: auto; aspect-ratio: 1; }
 }
-@media (min-width: 1101px) {
-  .muse-product-layout.has-subtabs {
-    width: min(1240px, 94%);
-    grid-template-columns: minmax(0, 1fr) clamp(650px, 54vw, 740px);
-    gap: 36px;
-  }
-  .muse-showcase:has(> .is-limited),
-  .muse-showcase .muse-token-plans {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (min-width: 651px) and (max-width: 1023px) {
+  .muse-storefront .muse-product-layout {
+    grid-template-columns: minmax(0, 1fr);
+    width: min(600px, calc(100% - 48px));
     gap: 16px;
   }
+  .muse-storefront .muse-product-stage { height: 200px; }
+  .muse-product-stage .muse-logo-composition { width: 132px; height: 132px; margin: 0; }
+}
+@media (min-width: 1024px) {
+  .muse-storefront {
+    --storefront-header-height: 82px;
+    --storefront-announcement-height: 76px;
+  }
+  .muse-storefront:not(:has(> .muse-announcement))::before {
+    content: "";
+    flex: none;
+    min-height: var(--storefront-announcement-height);
+  }
+  .muse-storefront .muse-product-layout,
+  .muse-storefront.has-announcement .muse-product-layout {
+    display: grid;
+    width: min(1120px, calc(100% - 48px));
+    margin: 0 auto auto;
+    padding-block: 28px 42px;
+    grid-template-columns: minmax(0, 1fr) 680px;
+    gap: clamp(32px, 4vw, 60px);
+    align-items: start;
+  }
+  .muse-storefront .muse-header { width: min(1120px, calc(100% - 48px)); }
+  .muse-storefront .muse-product-stage { height: 520px; }
+  .muse-product-stage .muse-logo-composition { width: 220px; height: 220px; }
+  .muse-product-stage .gemini-floating-logo { gap: 10px; padding: 16px 12px; }
+  .muse-product-stage .gemini-floating-logo span { font-size: 13px; }
+  .muse-product-stage .gemini-floating-logo img { width: 66px; height: 66px; }
+  .muse-product-stage .muse-logo-layer { transition: opacity .165s ease, visibility .165s; scale: none; }
+  .muse-product-stage .muse-logo-composition[data-secondary] { translate: none; rotate: none; }
+  /* The grid track anchors the panel even when its own width changes. */
+  .muse-product-layout .muse-checkout-card {
+    min-height: 704px;
+    padding: 28px;
+    justify-content: flex-start;
+    align-self: start;
+  }
+  .muse-checkout-card .muse-subpanel-frame { overflow: visible; transition: none; }
+  .muse-checkout-card:has(.muse-showcase > article.muse-offer:only-of-type):not(:has(.muse-subtabs)) {
+    justify-self: start;
+    width: 500px;
+    min-height: 0;
+    padding: 32px;
+  }
+  .muse-showcase, .muse-showcase .muse-token-plans {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 16px;
+  }
+  .muse-showcase > :not(.muse-offer) { grid-column: 1 / -1; min-width: 0; }
+  .muse-showcase:has(> article.muse-offer:only-of-type) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .muse-showcase .muse-offer {
+    grid-template-rows: auto auto 1fr auto;
+    min-height: 230px;
+    overflow-wrap: anywhere;
+    padding: 20px;
+  }
   .muse-showcase > .muse-offer + .muse-offer { margin-top: 0; }
-  .muse-showcase .muse-offer { grid-template-rows: auto auto 1fr auto; padding: 20px; }
+  .muse-showcase > article.muse-offer:only-of-type { min-height: 222px; }
   .muse-showcase .muse-offer-brand { font-size: 15px; gap: 6px; }
   .muse-showcase .muse-offer-brand img { width: 28px; height: 28px; }
   .muse-showcase .muse-offer-price, .muse-showcase .muse-buy-action { align-self: end; }
   .muse-showcase .muse-offer-price { min-height: 39px; align-items: center; }
 }
-@media (min-width: 651px) and (max-width: 1100px) and (max-height: 830px) {
+@media (min-width: 651px) and (max-width: 1023px) and (max-height: 830px) {
   .muse-product-layout .muse-checkout-card { padding: 16px 20px; }
   .muse-subtabs { margin-bottom: 10px; }
   .muse-checkout-heading h1 { font-size: 26px; margin-bottom: 4px; }
@@ -1486,9 +1542,8 @@ body:has(.muse-buy[open]) { overflow: hidden; }
   /* Share the same centered footprint across both tabs without limiting longer lists. */
   .has-subtabs .muse-showcase .muse-offer-meta { align-self: start; }
   .has-subtabs .muse-token-plans { margin-block: 0; }
-  .has-subtabs .muse-showcase .muse-offer { min-height: clamp(222px, 360px - 10vw, 250px); }
 }
-@media (min-width: 651px) and (max-width: 1100px) {
+@media (min-width: 651px) and (max-width: 1023px) {
   .has-subtabs .muse-showcase { min-height: 420px; }
   .has-subtabs .muse-showcase .muse-offer { min-height: 192px; }
   .has-subtabs .muse-showcase > .muse-offer:only-child { min-height: 400px; grid-template-rows: auto 1fr auto auto; }

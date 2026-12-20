@@ -542,7 +542,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   }, []);
 
   useEffect(() => {
-    if (!["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) && window.location.origin !== new URL(canonicalStore).origin) {
+    if (process.env.NEXT_PUBLIC_LAYOUT_PREVIEW !== "1" && !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) && window.location.origin !== new URL(canonicalStore).origin) {
       const params = new URLSearchParams(window.location.hash.slice(1));
       const saved = readSavedOrders();
       if (saved.length) params.set("receipts", JSON.stringify(saved));
