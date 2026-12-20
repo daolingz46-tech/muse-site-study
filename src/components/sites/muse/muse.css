@@ -1485,7 +1485,7 @@ body:has(.muse-buy[open]) { overflow: hidden; }
   .muse-product-stage .gemini-floating-logo img { width: 66px; height: 66px; }
   .muse-product-stage .muse-logo-layer { transition: opacity .165s ease, visibility .165s; scale: none; }
   .muse-product-stage .muse-logo-composition[data-secondary] { translate: none; rotate: none; }
-  /* Reserve the two-row Muse footprint even for a single offer. */
+  /* The grid track anchors the panel even when its own width changes. */
   .muse-product-layout .muse-checkout-card {
     min-height: 704px;
     padding: 28px;
@@ -1493,15 +1493,12 @@ body:has(.muse-buy[open]) { overflow: hidden; }
     align-self: start;
   }
   .muse-checkout-card .muse-subpanel-frame { overflow: visible; transition: none; }
-  /* Keep the same first card origin with or without the subcategory row. */
-  .muse-panel-motion {
-    display: grid;
-    grid-template-rows: minmax(46px, auto) auto;
-    row-gap: 18px;
-    align-content: start;
+  .muse-checkout-card:has(.muse-showcase > article.muse-offer:only-of-type):not(:has(.muse-subtabs)) {
+    justify-self: start;
+    width: 500px;
+    min-height: 0;
+    padding: 32px;
   }
-  .muse-panel-motion > .muse-subtabs { margin-bottom: 0; }
-  .muse-panel-motion > .muse-subpanel-motion { grid-row: 2; min-width: 0; }
   .muse-showcase, .muse-showcase .muse-token-plans {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1509,7 +1506,10 @@ body:has(.muse-buy[open]) { overflow: hidden; }
     gap: 16px;
   }
   .muse-showcase > :not(.muse-offer) { grid-column: 1 / -1; min-width: 0; }
-  .muse-showcase > .muse-product-summary { grid-column: 1; margin-top: 0; }
+  .muse-showcase:has(> article.muse-offer:only-of-type) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
   .muse-showcase .muse-offer {
     grid-template-rows: auto auto 1fr auto;
     min-height: 230px;
@@ -1517,11 +1517,7 @@ body:has(.muse-buy[open]) { overflow: hidden; }
     padding: 20px;
   }
   .muse-showcase > .muse-offer + .muse-offer { margin-top: 0; }
-  .muse-showcase > .muse-offer:has(.muse-offer-details > :nth-child(3)):has(.muse-offer-meta) {
-    padding-block: 14px;
-    row-gap: 5px;
-  }
-  .muse-showcase > .muse-offer:has(.muse-offer-meta) .muse-offer-details { line-height: 1.36; }
+  .muse-showcase > article.muse-offer:only-of-type { min-height: 222px; }
   .muse-showcase .muse-offer-brand { font-size: 15px; gap: 6px; }
   .muse-showcase .muse-offer-brand img { width: 28px; height: 28px; }
   .muse-showcase .muse-offer-price, .muse-showcase .muse-buy-action { align-self: end; }
