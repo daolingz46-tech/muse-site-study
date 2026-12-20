@@ -64,6 +64,10 @@ try {
       await expect(page.locator("#tab-" + id)).toHaveAttribute("aria-selected", "true");
     }
     await expect(offers).toHaveCount(3);
+    const recommended = offers.filter({ hasText: "推荐" });
+    await expect(recommended).toHaveCount(1);
+    await expect(recommended).toContainText("可换绑邮箱");
+    await expect(recommended).toContainText("¥90");
     await page.waitForTimeout(640);
     await page.evaluate(() => window.scrollTo(0, Math.min(110, document.documentElement.scrollHeight - innerHeight)));
     const anchor = await panel.boundingBox();

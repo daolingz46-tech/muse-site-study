@@ -14,7 +14,8 @@ try {
     const plus = plans.locator("label").filter({hasText:"GPT Plus 独享成品号"});
     await expect(plus).toContainText("1 个月全程质保");
     await expect(plus).toContainText("¥90");
-    await expect(plus).toContainText("推荐成品");
+    await expect(plus).toContainText("推荐");
+    await expect(plus).toContainText("可换绑邮箱");
     await expect(plans).not.toContainText("35 天质保");
     const viewport = page.locator("#muse-checkout-form");
     await viewport.evaluate(el => { el.scrollTop = 55; });

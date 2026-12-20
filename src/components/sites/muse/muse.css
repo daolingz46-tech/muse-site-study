@@ -852,6 +852,18 @@ label.muse-offer:active { transform: translateY(0) scale(.988); }
 .muse-offer-brand img { flex: none; object-fit: contain; transition: transform .22s var(--ease); }
 .muse-offer:hover .muse-offer-brand img { transform: scale(1.06); }
 .muse-offer-brand > span:first-of-type { min-width: 0; overflow-wrap: anywhere; }
+.muse-recommend {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #2055dc;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
 .muse-offer-badge {
   flex: none;
   margin-left: auto;

@@ -53,6 +53,7 @@ type ProductOfferCardProps = {
   logo: string;
   amountCents: number;
   priceLabel?: string;
+  recommended?: boolean;
   details: readonly string[];
   status?: string;
   sales?: string;
@@ -63,13 +64,13 @@ type ProductOfferCardProps = {
   onChoose?: () => void;
 };
 
-function ProductOfferCard({ title, logo, amountCents, priceLabel, details, status, sales, badge, scarce, onBuy, limited, onChoose }: ProductOfferCardProps) {
+function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, onChoose }: ProductOfferCardProps) {
   const className = "muse-offer" + (limited ? " is-limited" : "");
   const content = <>
     <span className="muse-offer-spotlight" aria-hidden="true" />
     <span className="muse-offer-brand">
       <Image src={assetBase + "/sites/muse/" + logo} width={logo === "mail-com.svg" ? 64 : 36} height={36} alt="" />
-      <span>{title}</span>
+      <span>{title}{recommended && <span className="muse-recommend">推荐</span>}</span>
       <span className={scarce ? "muse-offer-badge is-scarce" : "muse-offer-badge"}>{badge ?? (scarce ? "市场稀缺" : "余量充足")}</span>
     </span>
     <span className="muse-offer-price">
@@ -110,7 +111,7 @@ const terms = [
 const assetBase = process.env.NEXT_PUBLIC_BASE_PATH || "";
 const canonicalStore = "https://musetoken.store/";
 const gptPlans = [
-  { id: "vietnamPlus30", label: "GPT Plus 独享成品号 · 1 个月全程质保", amountCents: gptPlusPriceCents, type: "成品", details: ["个人独享 · 已开通 1 个月 Plus", "无需绑卡"] },
+  { id: "vietnamPlus30", label: "GPT Plus 独享成品号 · 1 个月全程质保", amountCents: gptPlusPriceCents, type: "成品", details: ["个人独享 · 已开通 1 个月 Plus", "无需绑卡 · 可换绑邮箱"] },
   { id: "philippinesTopup", label: "GPT Plus 代充", amountCents: 12800, type: "代充", details: ["账号须为 Free 状态", "订阅质保按货源规则处理"] },
 ] as const;
 
@@ -322,7 +323,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       { title: "商品说明", body: customProduct.description },
       { title: "交付方式", body: "核实收款后通过邮箱交付，请仔细核对收件邮箱。" },
     ] : gptPlanId === "vietnamPlus30" ? [
-      { title: "商品内容", body: "个人独享成品号，已开通 1 个月 GPT Plus，无需绑定付款卡。" },
+      { title: "商品内容", body: "个人独享成品号，已开通 1 个月 GPT Plus，无需绑定付款卡，可换绑邮箱。" },
       { title: "1 个月全程质保", body: "店铺提供 1 个月全程质保。出现问题请凭订单号联系售后。" },
       { title: "首次使用", body: "核实收款后发送账号、密码和 2FA 资料。请妥善保管，登录时如需验证请按邮件操作。" },
     ] : [
@@ -777,7 +778,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     title={plan.label}
                     logo="openai-mark.svg"
                     amountCents={plan.amountCents}
-                    priceLabel={plan.id === "vietnamPlus30" ? "推荐成品" : plan.type}
+                    recommended={plan.id === "vietnamPlus30"}
+                    priceLabel={plan.type}
                     details={plan.details}
                     status={stock[plan.id] === false ? "核款后由店主安排发货" : undefined}
                     sales={salesLabel("gpt:" + plan.id, plan.id.startsWith("custom:") ? "current" : "minimum")}
