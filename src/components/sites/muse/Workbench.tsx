@@ -666,7 +666,7 @@ export function Workbench() {
                 const supplierItem = order.product === "muse" || supplierToken || (order.product === "gpt" && !customItem);
                 const fromGeminiStock = order.supplierPlan === "geminiPro3m";
                 const fromLeadxus = order.supplierProvider === "leadxus" || (supplierToken && canStartDelivery);
-                const canBuyDirect = order.supplierPlan !== "muse310" && supplierItem && (supplierToken || !fromLeadxus) && !fromGeminiStock && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
+                const canBuyDirect = order.supplierPlan !== "museOld" && order.supplierPlan !== "muse310" && supplierItem && (supplierToken || !fromLeadxus) && !fromGeminiStock && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
                 const attention = outcomeUnknown || (order.status === "processing" && status === "attention");
                 return <tr key={order.id} className={attention ? "needs-review" : undefined}>
                   <td className="owner-item">
@@ -726,7 +726,7 @@ export function Workbench() {
                         type="button" className="wb-action wb-send" disabled={!!supplierBusy}
                         onClick={() => void supplierDeliver(order)}>
                         {supplierBusy === order.id ? "正在发货…" : canResumeDelivery ? "继续查询与发货" :
-                          supplierToken ? "优先库存并发货" : fromLeadxus ? "询价并发货" : order.product === "muse" ? "优先库存并发货" : (order.supplierPlan === "mailCom" || fromGeminiStock) ? "使用库存发货" : "采购并发邮件"}
+                          order.supplierPlan === "museOld" ? "发老号库存" : supplierToken ? "优先库存并发货" : fromLeadxus ? "询价并发货" : order.product === "muse" ? "优先库存并发货" : (order.supplierPlan === "mailCom" || fromGeminiStock) ? "使用库存发货" : "采购并发邮件"}
                       </button>}
                       {canStartDelivery && canBuyDirect && <button type="button" className="wb-action wb-send"
                         disabled={!!supplierBusy} onClick={() => void supplierDeliver(order, true)}>{supplierToken ? "采购 30 次 CDK 并发货" : "一键采购并发货"}</button>}
@@ -976,7 +976,7 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
             const state=quote ? stockState(quote) : "unknown";
             const online=p.fulfillment==="leadxus";
             const logo=p.key.startsWith("custom:") ? undefined : catalogIcons[p.category];
-            const method=p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"库存账号 + 采购 CDK":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
+            const method=p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"库存账号 + 采购 CDK":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
             return <article key={p.key} className="goods-line">
               <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
                 <div><strong>{p.title}</strong><small>{method}{p.key.startsWith("custom:") && " · "+p.category}</small></div>

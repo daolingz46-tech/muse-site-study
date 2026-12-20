@@ -1,5 +1,5 @@
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
-import { muse310 } from "../src/lib/products";
+import { muse310, museOld } from "../src/lib/products";
 import { memberShare, type EarningsEstimate, type ShareMode } from "../src/lib/agent-earnings";
 import { secureResponse } from "./security-headers";
 import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
@@ -330,6 +330,14 @@ async function getOrder(env: Env, input: Record<string, unknown>) {
 }
 const unlistedGptPlans = new Set(["plusAccount", "plus15Day", "freeAccount", "halfPriceTopup", "halfPriceAccountOneMonth"]);
 
+// Count each open order until its inventory is held by a fulfillment task.
+const freeMuseAccounts = `(SELECT COUNT(*) FROM current_inventory
+  WHERE product=? AND orderId IS NULL AND batchOrderId IS NULL)
+  - (SELECT COALESCE(SUM(quantity),0) FROM orders WHERE supplierPlan=?
+    AND (status='reported' OR (status='pending' AND expiresAt>?) OR
+      (status='processing' AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id))))`;
+const oldInventory = "owner:" + museOld.id;
+
 async function createOrder(env: Env, request: Request, input: Record<string, unknown>, ctx: ExecutionContextLike) {
   const requestId = str(input.requestId, 64);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) throw new HttpError(400, "请重新提交订单");
@@ -343,9 +351,10 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   let title: string, amount: number, target: string;
   let custom: {id:string;title:string;priceCents:number;goodsNo:string;instructions:string;active:number}|null=null;
   if (input.product === "gpt" && typeof input.planId === "string" && input.planId.startsWith("custom:")) { custom=await env.DB.prepare("SELECT id,title,priceCents,goodsNo,instructions,active FROM custom_products WHERE id=?").bind(input.planId.slice(7)).first(); if (!custom || !custom.active) { const prior=await env.DB.prepare("SELECT * FROM orders WHERE requestHash=? AND supplierPlan=?").bind(await hash(requestId),input.planId).first<Row>(); if (!prior) throw new HttpError(400,"商品已下架或不存在"); custom={id:input.planId.slice(7),title:prior.title,priceCents:prior.amountCents/prior.quantity,goodsNo:prior.customGoodsNo || "",instructions:prior.customInstructions || "",active:0}; } }
-  if (input.product === "muse" && input.planId === muse310.id) {
-    title = muse310.title;
-    amount = muse310.priceCents;
+  if (input.product === "muse" && (input.planId === muse310.id || input.planId === museOld.id)) {
+    const plan = input.planId === museOld.id ? museOld : muse310;
+    title = plan.title;
+    amount = plan.priceCents;
     target = str(input.email, 254);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) throw new HttpError(400, "请填写有效邮箱");
   } else if (input.product === "muse") { if (input.planId !== undefined && !["basic", "warranty"].includes(String(input.planId))) throw new HttpError(400, "商品规格无效"); const basic = input.planId === "basic"; title = basic ? `${accountTitle} · 无七天质保` : input.planId === "warranty" ? `${accountTitle} · 7 天质保` : accountTitle; amount = basic ? 1400 : accountPriceCents; target = str(input.email, 254); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) throw new HttpError(400, "请填写有效邮箱"); }
@@ -372,9 +381,11 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const legacyInputHash = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", amount, target, input.method])) : "";
   const matchesInput = async (row: Row) => {
     if (row.quantity !== quantity) return false;
+    if ((row.supplierPlan === museOld.id) !== (input.product === "muse" && input.planId === museOld.id)) return false;
     if (row.inputHash === inputHash || row.inputHash === legacyInputHash) return true;
     if (custom && row.supplierPlan === input.planId) { const original=await hash(JSON.stringify([input.product,row.title,row.amountCents,target,input.method])); if (row.inputHash===original) return true; }
-    const originalTitle = input.product === "gpt" && input.planId === "vietnamPlus30" && row.supplierPlan === input.planId ? row.title : title;
+    const originalTitle = input.product === "muse" && row.supplierPlan === "museWarranty" && (input.planId === "warranty" || input.planId === undefined)
+      ? row.title : input.product === "gpt" && input.planId === "vietnamPlus30" && row.supplierPlan === input.planId ? row.title : title;
     const original = await hash(JSON.stringify(contactEmail ? [input.product, originalTitle, row.amountCents, target, input.method, contactEmail] : [input.product, originalTitle, row.amountCents, target, input.method]));
     const legacy = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", row.amountCents, target, input.method])) : "";
     const oldTopup = input.product === "gpt" && input.planId === "philippinesTopup" ? await hash(JSON.stringify([input.product, "GPT · 菲律宾正价代充", row.amountCents, target, input.method])) : "";
@@ -387,7 +398,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     throw new HttpError(410, "该充值档位已下架，请重新选择。");
   }
   if (input.product === "muse" && input.planId === "basic") throw new HttpError(410, "该规格已下架，请选择封号质保款。");
-  const supplierPlan = input.product === "gpt" ? String(input.planId) : input.product === "muse" ? (input.planId === muse310.id ? muse310.id : "museWarranty") : null;
+  const supplierPlan = input.product === "gpt" ? String(input.planId) : input.product === "muse" ? (input.planId === museOld.id || input.planId === muse310.id ? input.planId : "museWarranty") : null;
   const supplierProvider = leadxusProduct(supplierPlan) || (input.product === "muse-token" && input.planId === "300") ? "leadxus" : null;
   await limit(env, request, "create", 20, 3600);
   await expire(env);
@@ -401,18 +412,15 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     }
     const referralCode = str(input.referralCode,32);
     if (referralCode && !/^[a-f0-9]{32}$/.test(referralCode)) throw new HttpError(400,"推广码格式无效");
-    const productKey = input.product === "muse" ? (supplierPlan === muse310.id ? muse310.id : "museAccount") : `${input.product}:${input.planId}`;
+    const productKey = input.product === "muse" ? (supplierPlan === museOld.id || supplierPlan === muse310.id ? supplierPlan : "museAccount") : `${input.product}:${input.planId}`;
     const insert = "INSERT OR IGNORE INTO orders(id,requestHash,inputHash,tokenHash,code,product,title,amountCents,target,method,createdAt,expiresAt,updatedAt,supplierPlan,contactEmail,customGoodsNo,customInstructions,supplierProvider,quantity)";
     const placeholders = "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?";
     const values = [id, requestHash, inputHash, await hash(token), code, input.product, title, amount, target, input.method, now, now + 15 * 60000, now, supplierPlan, contactEmail || null, custom?.goodsNo || null, custom?.instructions || null, supplierProvider, quantity];
     const orderInsert = gemini
       ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer WHERE (places>=?)=?").bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity))
-      : supplierPlan === muse310.id
-        ? env.DB.prepare(insert + " SELECT " + placeholders + ` WHERE
-          (SELECT COUNT(*) FROM current_inventory WHERE product='muse310' AND orderId IS NULL AND batchOrderId IS NULL)
-          >= ? + (SELECT COALESCE(SUM(quantity),0) FROM orders WHERE supplierPlan='muse310'
-            AND (status='reported' OR (status='pending' AND expiresAt>?) OR
-            (status='processing' AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id))))`).bind(...values,quantity,now)
+      : supplierPlan === muse310.id || supplierPlan === museOld.id
+        ? env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + freeMuseAccounts + " >= ?")
+          .bind(...values, supplierPlan === museOld.id ? oldInventory : muse310.id, supplierPlan, now, quantity)
       : env.DB.prepare(insert + " VALUES(" + placeholders + ")").bind(...values);
     const [result] = await env.DB.batch([
       orderInsert,
@@ -427,6 +435,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
     if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(await publicOrder(env, row, token), result.meta.changes ? 201 : 200); }
+    if (supplierPlan === museOld.id) throw new HttpError(409, "老号已售罄或剩余库存不足，请减少数量或稍后再试");
     if (supplierPlan === muse310.id) throw new HttpError(409, "绝版号剩余库存不足，请减少数量或联系店主");
     if (gemini) {
       const offer = await getGeminiOffer(env.DB, now);
@@ -486,6 +495,7 @@ async function agentProducts(db: Env["DB"]) {
   const offer = await getGeminiOffer(db, Date.now());
   return [
     { productKey: "museAccount", name: museWarrantyTitle, priceCents: accountPriceCents, category: "Muse" },
+    { productKey: museOld.id, name: museOld.title, priceCents: museOld.priceCents, category: "Muse" },
     { productKey: muse310.id, name: muse310.title, priceCents: muse310.priceCents, category: "Muse" },
     ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: plan.amountCents, category: "Muse Token" })),
     ...activeGptProducts().map(([key,plan]) => ({ productKey: `gpt:${key}`, name: plan.title, priceCents: plan.priceCents, category: "GPT" })),
@@ -523,7 +533,7 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
     let pool=defaults.results.find(r=>r.productKey===productKey)?.amountCents;
     let source:EarningsEstimate["source"]="fixed";
     if (rate) {
-      const plan=productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
+      const plan=productKey===museOld.id?museOld.id:productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
       const inventory=plan===muse310.id?muse310.id:plan==="mailCom"?"gpt:G24433963":plan===geminiPro.id?geminiInventory:null;
       const supplier=productKey==="muse-token:300" ? motherCard : await activeProduct(env, plan);
       let cost=stock.results.find(s=>s.product===inventory)?.cents;
@@ -1262,6 +1272,7 @@ function catalogStockKeys(key: string) {
 }
 
 async function stockTemplate(env: Env, key: string) {
+  if (key === museOld.id) return museOld.guide;
   if (key === muse310.id) return muse310.guide;
   if (key === geminiPro.id) return "请使用对应的兑换地址，按页面提示在自己的 Google 账号中兑换。请勿向他人提供密码、验证码或备用代码。";
   if (key === "mailCom") return "请使用邮件中的邮箱和密码在 https://www.mail.com/ 登录。";
@@ -1293,13 +1304,9 @@ async function deleteStockCards(env: Env, request: Request) {
   )
   DELETE FROM inventory_cards WHERE id IN (SELECT id FROM chosen)
     AND (SELECT COUNT(*) FROM chosen)=?
-    AND (? <> 'muse310' OR NOT EXISTS(SELECT 1 FROM chosen WHERE guideExpired=0) OR
-      (SELECT COUNT(*) FROM current_inventory WHERE product='muse310' AND orderId IS NULL AND batchOrderId IS NULL)
-        >= (SELECT COUNT(*) FROM chosen WHERE guideExpired=0) +
-          (SELECT COALESCE(SUM(quantity),0) FROM orders WHERE supplierPlan='muse310'
-           AND (status='reported' OR (status='pending' AND expiresAt>?) OR
-             (status='processing' AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id)))))
-  `).bind(product,tradeNo,JSON.stringify(ids),ids.length,product,Date.now()).run();
+    AND (? NOT IN ('muse310','owner:museOld') OR NOT EXISTS(SELECT 1 FROM chosen WHERE guideExpired=0) OR
+      ${freeMuseAccounts} >= (SELECT COUNT(*) FROM chosen WHERE guideExpired=0))
+  `).bind(product,tradeNo,JSON.stringify(ids),ids.length,product,product,product === oldInventory ? museOld.id : muse310.id,Date.now()).run();
   if (!deleted.meta.changes) throw new HttpError(409,"库存已变化或有订单占用，本次未删除。请重新查看库存。");
   return json({deleted:deleted.meta.changes});
 }
@@ -1357,7 +1364,7 @@ async function manageStock(env: Env, request: Request) {
       FROM json_each(?) j
       WHERE NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE card=(j.value->>'card'))
       AND ((j.value->>'email') IS NULL OR NOT EXISTS (
-        SELECT 1 FROM inventory_cards c WHERE c.product IN ('muse310','owner:museWarranty','muse-7day')
+        SELECT 1 FROM inventory_cards c WHERE c.product IN ('muse310','owner:museWarranty','owner:museOld','muse-7day')
         AND lower(substr(c.card,1,instr(c.card,'----')-1))=(j.value->>'email')
       ))`).bind(product,tradeNo,key===geminiPro.id?url:content,now,JSON.stringify(entries.slice(i,i+25))));
   }
@@ -1446,7 +1453,7 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
   if (!claim.meta.changes) throw new HttpError(409, "邮件正在发送，请刷新订单");
   const loginGuide = !hasGuide && order.supplierPlan === "plus15Day" ? "登录步骤：\n1. 打开 ChatGPT 登录页面，输入邮件中的账号和密码。\n2. 将邮件中的 2FA 密钥输入 https://2fa.fun/ 或 https://2fa.live/，获取一次性验证码。\n3. 在登录页面输入验证码。请勿换绑、修改密码或 2FA，否则供货商不再提供质保。" : "";
   const basicMuse = order.product === "muse" && order.supplierPlan === "museBasic";
-  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: task.card, preserveCard: (isMuseToken300(order) && task.instruction === token300Guide) || (manual && order.supplierPlan !== "museWarranty") || order.supplierPlan === muse310.id || order.quantity > 1 || order.supplierPlan === codexPhone.id || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", support && order.supplierPlan !== muse310.id ? task.instruction?.replaceAll("联系店主","联系售后") : task.instruction || "", order.product === "muse" && !basicMuse && order.supplierPlan !== muse310.id ? (order.supplierPlan === "museWarranty" ? "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport && !support ? task.tradeNo! : undefined });
+  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: task.card, preserveCard: (isMuseToken300(order) && task.instruction === token300Guide) || (manual && order.supplierPlan !== "museWarranty" && order.supplierPlan !== museOld.id) || order.supplierPlan === muse310.id || order.quantity > 1 || order.supplierPlan === codexPhone.id || order.supplierPlan === geminiPro.id || task.instruction === muse274Guide, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份，交付资料逐份分列。` : "", loginGuide, basicMuse ? museBasicLoginGuide : "", support && order.supplierPlan !== muse310.id ? task.instruction?.replaceAll("联系店主","联系售后") : task.instruction || "", order.product === "muse" && !basicMuse && order.supplierPlan !== muse310.id ? (order.supplierPlan === museOld.id ? "老号封号可补，请保留订单号联系售后。" : order.supplierPlan === "museWarranty" ? "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。" : "本商品不含 7 天质保；首次登录保障期限请联系支持确认。") : ""].filter(Boolean).join("\n\n"), supplierOrderNo: needsSupplierSupport && !support ? task.tradeNo! : undefined });
   const historyId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sending',?)").bind(historyId, id, text, Date.now()).run();
   try { await sendEmail(env, `supplier-delivery:${id}`, `${order.title} · 订单 ${order.code}`, html, text, recipient, [], "buyer_delivery"); }
@@ -1721,6 +1728,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
         sales: sales.results.filter(x => x.product === "gpt" && x.supplierPlan === codexPhone.id).reduce((n,x) => n + x.sales,0) },
       { key: geminiPro.id, category: "Gemini", title: geminiPro.title, priceCents: gemini.unitPriceCents, supplier: leadxusProduct(geminiPro.id)?.id, sales: gemini.sold },
       ...customStock.results.map(p=>({key:`custom:${p.id}`,category:p.category || "其他商品",title:p.title,priceCents:p.priceCents,supplier:p.goodsNo || null,sales:sales.results.filter(x=>x.product === "gpt" && x.supplierPlan === `custom:${p.id}`).reduce((n,x)=>n+x.sales,0)})),
+      { key: museOld.id, category: "Muse", title: museOld.title, priceCents: museOld.priceCents, supplier: null, sales: sales.results.filter(x => x.supplierPlan === museOld.id).reduce((n,x) => n + x.sales,0) },
       { key: muse310.id, category: "Muse", title: muse310.title, priceCents: muse310.priceCents, supplier: muse310.id, sales: sales.results.filter(x => x.supplierPlan === muse310.id).reduce((n,x) => n + x.sales,0) },
       { key:"museWarranty", category: "Muse", title: museWarrantyTitle, priceCents: accountPriceCents, supplier: leadxusProduct("museWarranty")?.id, sales: sales.results.filter(x => x.product === "muse" && x.supplierPlan === "museWarranty").reduce((n,x) => n + x.sales,0) },
       ...tokenPlans.map(p => ({ key:`token:${p.label}`, category: "Muse Token", title: `Muse Token · ${p.label}`, priceCents: p.amountCents, supplier: p.id === "300" ? motherCard.id : null, sales: sales.results.filter(x => x.product === "muse-token" && x.title === `Muse Token · ${p.label}`).reduce((n,x) => n + x.sales,0) })),
@@ -1748,7 +1756,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const lastCosts = new Map(history.results.map(row => [row.plan, row]));
     const catalog = products.map(product => {
       const connected = product.key === token300Key || !!leadxusProduct(product.key);
-      const local = product.key === "mailCom" || product.key === muse310.id;
+      const local = product.key === museOld.id || product.key === "mailCom" || product.key === muse310.id;
       const keys = catalogStockKeys(product.key);
       const stock = batches.filter(batch => keys.includes(batch.product));
       stock.forEach(batch => remaining.delete(batch));
@@ -2092,6 +2100,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       const preview = await previewOwnerStock(env,order);
       if (preview) return preview;
     }
+    if (order.supplierPlan === museOld.id) throw new HttpError(409,"老号仅支持核款后从独立库存发货，请检查库存");
     if (input.stockOnly===true) throw new HttpError(409,"没有对应的手动入库卡密，未执行采购");
     if (order.supplierPlan === muse310.id) {
       if (input.directPurchase === true || !order.paidAt) throw new HttpError(409, "绝版号仅支持核款后从库存发货");
@@ -2136,7 +2145,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   if (path === "/api/admin/supplier-deliver" && request.method === "POST") {
     const input = await body(request), id = str(input.id, 64);
     const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first<Row>();
-    if (order && (input.stockOnly===true || String(input.expectedGoodsNo).startsWith("owner:"))) {
+    if (order && (order.supplierPlan === museOld.id || input.stockOnly===true || String(input.expectedGoodsNo).startsWith("owner:"))) {
       const product=ownerStockKey(order);
       const recipient=order.product==="muse-token"?order.contactEmail:order.target;
       if (!product || !order.paidAt || order.status!=="processing" || input.directPurchase===true ||
@@ -2419,7 +2428,7 @@ const worker = {
         const rows=await env.DB.prepare("SELECT product,supplierPlan,title,SUM(quantity) AS n FROM orders WHERE paidAt>=? AND status IN ('processing','complete') GROUP BY product,supplierPlan,title").bind(1793898022000).all<{product:string;supplierPlan:string|null;title:string;n:number}>();
         const counts:Record<string,number>={};
         for(const row of rows.results) {
-          const key=row.product === "muse" ? `muse:${row.supplierPlan === muse310.id ? muse310.id : row.supplierPlan === "museWarranty" ? "warranty" : "basic"}` : row.product === "muse-token" ? tokenPlans.find(p=>row.title===`Muse Token · ${p.label}`)?.id : row.product === "gpt" && row.supplierPlan ? `gpt:${row.supplierPlan}` : undefined;
+          const key=row.product === "muse" ? `muse:${row.supplierPlan === museOld.id ? museOld.id : row.supplierPlan === muse310.id ? muse310.id : row.supplierPlan === "museWarranty" ? "warranty" : "basic"}` : row.product === "muse-token" ? tokenPlans.find(p=>row.title===`Muse Token · ${p.label}`)?.id : row.product === "gpt" && row.supplierPlan ? `gpt:${row.supplierPlan}` : undefined;
           const fullKey=row.product === "muse-token" && key ? `token:${key}` : key;
           if(fullKey)counts[fullKey]=(counts[fullKey] || 0)+row.n;
         }
@@ -2456,7 +2465,9 @@ const worker = {
           try { for (const goodsNo of [plan.goodsNo,...(SUPPLIER_BACKUPS[key] || [])]) { const result = await supplierRequest({ appId: env.SUPPLIER_APP_ID!, secret: env.SUPPLIER_SECRET! }, "purchase", "quotePrice", { goods_no: goodsNo, quantity: 1 }) as {code:number;msg?:string;message?:string;data?:{available_quantity?:number}}; const n = result.data?.available_quantity; if (result.code !== 1 || !result.data) { if (unavailableSupplierMessages.has(safeSupplierMessage(result.msg || result.message))) continue; return [key,null] as const; } if (typeof n !== "number") return [key,null] as const; if (n >= (goodsNo === "G88230690" ? 3 : 1)) return [key,true] as const; } return [key,false] as const; }
           catch { return [key, null] as const; }
         })) : [];
-        return withCors(json({ stock: Object.fromEntries([...entries, ...await resellerEntries]) }));
+        const remaining = await env.DB.prepare("SELECT " + freeMuseAccounts + " AS remaining")
+          .bind(oldInventory, museOld.id, Date.now()).first<number>("remaining");
+        return withCors(json({ stock: { ...Object.fromEntries([...entries, ...await resellerEntries]), museOld: (remaining ?? 0) > 0 } }, 200, {"Cache-Control":"no-store"}));
       }
       if (path.startsWith("/api/admin/")) return withCors(await admin(env, request, path, syncTelegram));
       if (path === "/api/catalog/custom" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(); return withCors(json({items:rows.results})); }

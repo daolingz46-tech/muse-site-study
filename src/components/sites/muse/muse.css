@@ -1480,6 +1480,9 @@ body:has(.muse-buy[open]) { overflow: hidden; }
 }
 .muse-switch a,
 .muse-subtabs a,
+.muse-showcase .muse-offer:disabled { cursor: not-allowed; }
+.muse-showcase .muse-offer:disabled .muse-buy-action { background: #e5ebf4; color: #485a74; box-shadow: none; }
+
 .muse-showcase .muse-offer img {
   -webkit-user-drag: none;
 }

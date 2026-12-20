@@ -1,5 +1,5 @@
 export function isMuseAccount(key: string) {
-  return key === "muse310" || key === "museWarranty";
+  return key === "museOld" || key === "muse310" || key === "museWarranty";
 }
 
 const accountLabel = /^(?:登录邮箱|登录账号|账号邮箱|邮箱(?:地址|账号)?|账号|帐号|e-?mail)\s*[:：=]\s*/i;

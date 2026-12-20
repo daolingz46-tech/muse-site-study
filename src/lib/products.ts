@@ -30,14 +30,21 @@ export const retiredTokenPlans = [
   { id: "150", label: "150亿 Token", amountCents: 3150 },
   { id: "100", label: "100亿 Token", amountCents: 2030 },
 ] as const;
-export const accountPriceCents = 1200;
+export const accountPriceCents = 800;
 export const gptPlusPriceCents = 9000;
 export const codexPhone = {
   id: "codexPhone",
   title: "Codex Verify Phone · Codex 接码",
   priceCents: 590,
 } as const;
-export const accountTitle = "Muse AI · 成品账号 + 10亿 Token";
+export const accountTitle = "Muse AI · 新号 + 10亿 Token";
+
+export const museOld = {
+  id: "museOld",
+  title: "Muse AI · 超稳老号 + 10亿 Token",
+  priceCents: 1200,
+  guide: "请在 https://muse.ai/ 登录，使用随账号提供的接码网址获取验证码。账号自带 10 亿 Token，可再充满 300 亿 Token，充值卡需另购。封号可补，请保留订单号联系售后。",
+} as const;
 
 export const muse310 = {
   id: "muse310",
