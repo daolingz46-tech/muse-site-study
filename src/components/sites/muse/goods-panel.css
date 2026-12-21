@@ -123,3 +123,11 @@
   .goods-panel>nav button { flex-basis:45% }
   .goods-panel .hy-tools { padding:14px }
 }
+
+.goods-info .supply-switch,.goods-price button.edit-unit-cost { display:flex; font-size:12px; color:#2352b6; padding:5px 9px; background:#eef4ff; border:1px solid #d4e1ff; margin-top:6px; border-radius:8px }
+.goods-info .supply-switch[aria-pressed=true] { color:#08694d; background:#eafaf4; border-color:#bfeada }
+.goods-info .supply-switch::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:currentColor; margin-right:5px }
+.goods-price .goods-margin { color:#047857; font-weight:600 }
+.goods-price .goods-margin[data-loss=true] { color:#bb331a }
+.goods-price>button[title] { margin-top:5px; font-size:12px }
+.goods-price>button[title] b { font-size:13px }

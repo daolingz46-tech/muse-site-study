@@ -18,6 +18,7 @@ type Props = {
 };
 
 export function ProductStockDialog({item, editing, api, close, refresh}: Props) {
+  const [price,setPrice]=useState("");
   const ref = useRef<HTMLDialogElement>(null);
   const [options,setOptions] = useState<Options>();
   const [index,setIndex] = useState(0);
@@ -71,7 +72,7 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
       const result=await api("product-stock",{
         key:item.key,content,expiresOn,
         ...(editing && current ? {action:"update",product:current.product,tradeNo:current.tradeNo,updatedAt:current.updatedAt}
-          : {action:"import",cards,redeemUrl}),
+          : {action:"import",cards,redeemUrl,unitCents:price?Math.round(Number(price)*100):null}),
       }) as {added:number;skipped:number};
       setCards(""); setUrl("");
       setDone(editing ? "已更新该批次教程。待发订单可重新发货。" : `成功入库 ${result.added} 份，跳过重复或已使用的卡密 ${result.skipped} 份。`);
@@ -96,6 +97,10 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
           </select>
           <small>仅影响该批次未发出的卡密，已发送的邮件保持原样。</small>
         </label> : <>
+          <label>本批每份成本（元）
+            <input type="number" min="0" step="0.01" inputMode="decimal" placeholder="可选，按单份实际进价填写" value={price} onChange={e=>setPrice(e.target.value)}/>
+            <small>只用于新入库的卡密。分批拿货可分别设置单价。</small>
+          </label>
           <label>{muse?"Muse 账号":"卡密内容"} · {lines} / {parsed.limit} 份
             <textarea required autoComplete="off" spellCheck={false} rows={4} maxLength={muse?600000:28000} value={cards}
               onChange={e=>{setCards(e.target.value);setError("");}} placeholder={muse?"邮箱----接码网址\n或分两行粘贴：\n邮箱\n接码网址":"每行一份完整卡密，请勿导入已发出的内容"}/>

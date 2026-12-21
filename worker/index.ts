@@ -488,7 +488,9 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   }
   if (input.product === "muse" && input.planId === "basic") throw new HttpError(410, "该规格已下架，请选择封号质保款。");
   const supplierPlan = input.product === "gpt" ? String(input.planId) : input.product === "muse" ? (input.planId === museOld.id || input.planId === muse310.id ? input.planId : "museWarranty") : null;
-  const supplierProvider = (supplierPlan!=="museWarranty" && leadxusProduct(supplierPlan)) || (input.product === "muse-token" && input.planId === "300") ? "leadxus" : null;
+  const key=supplyKey(supplierPlan,title);
+  const supply=await env.DB.prepare("SELECT unitCents,upstream FROM product_supply WHERE productKey=?").bind(key).first<Supply>();
+  const supplierProvider = ((supplierPlan!=="museWarranty" || upstreamOn(key,supply)) && leadxusProduct(supplierPlan)) || (input.product === "muse-token" && input.planId === "300") ? "leadxus" : null;
   await limit(env, request, "create", 20, 3600);
   await expire(env);
   const now = Date.now(), id = `M${crypto.randomUUID().replaceAll("-", "")}`;
@@ -511,7 +513,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
         ? env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + freeMuseAccounts + " >= ?")
           .bind(...values, oldInventory, supplierPlan, now, quantity)
       : env.DB.prepare(insert + " VALUES(" + placeholders + ")").bind(...values);
-    const provisional = provisionalUnitCost(supplierPlan);
+    const provisional = supply?.unitCents;
     const [result] = await env.DB.batch([
       orderInsert,
       env.DB.prepare(`INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt,rateBps,memberId,splitMode,splitValue)
@@ -595,8 +597,31 @@ const replaceProvisional = ` ON CONFLICT(orderId) DO UPDATE SET
   source=CASE WHEN excluded.costCents IS NULL THEN 'provisional' ELSE excluded.source END
   WHERE order_procurement_cost.source='provisional'`;
 
-function provisionalUnitCost(plan: string | null) {
-  return plan === "philippinesTopup" ? 10500 : undefined;
+type Supply = {productKey:string; upstream:number|null; unitCents:number|null};
+async function supplyMap(env:Env) {
+  const rows=await env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply").all<Supply>();
+  return new Map(rows.results.map(row=>[row.productKey,row]));
+}
+function supplyKey(plan:string|null, title:string) {
+  return plan ?? "token:"+title.replace(/^Muse Token · /,"");
+}
+function agentSupplyKey(key:string,name:string) {
+  return key==="museAccount" ? "museWarranty" : key.startsWith("muse-token:") ? supplyKey(null,name) : key.replace(/^gpt:/,"");
+}
+function hasUpstream(key:string) {
+  return key===token300Key || !!leadxusProduct(key) || key==="philippinesTopup";
+}
+function upstreamOn(key:string, rule?:Supply|null) {
+  return rule?.upstream!=null ? rule.upstream===1 : key!=="museWarranty";
+}
+async function requireUpstream(env:Env, key:string) {
+  const rule=await env.DB.prepare("SELECT upstream FROM product_supply WHERE productKey=?").bind(key).first<Supply>();
+  if (!upstreamOn(key,rule)) throw new HttpError(409,"该商品已关闭上游，请补充本店库存或手动交付。");
+}
+function unitCost(value:unknown) {
+  if (value==null) return null;
+  if (typeof value!=="number" || !Number.isSafeInteger(value) || value<0 || value>100000000) throw new HttpError(400,"请填写有效的单份成本");
+  return value;
 }
 
 async function agentProducts(db: Env["DB"]) {
@@ -616,6 +641,7 @@ async function agentProducts(db: Env["DB"]) {
 }
 async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}) {
   const products = await agentProducts(env.DB);
+  const policies=await supplyMap(env);
   const payee = agent.partnerId ?? agent.id;
   const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?")
     .bind(payee).all<{productKey:string;rateBps:number}>();
@@ -634,9 +660,8 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
       AND (o.supplierPlan IS NOT 'muse310' OR c.source='manual')
       AND NOT EXISTS (SELECT 1 FROM commission_controls cc WHERE cc.orderId=o.id AND cc.state IN ('hold','refunded'))
   ) SELECT plan,cents FROM recent WHERE rn=1`).all<{plan:string;cents:number}>();
-  const stock = await env.DB.prepare(`SELECT CASE WHEN product='muse-7day' THEN 'owner:museWarranty' ELSE product END AS product, ROUND(AVG(costCents)) AS cents FROM current_inventory
-    WHERE orderId IS NULL AND batchOrderId IS NULL AND product IN (?, 'gpt:G24433963','owner:museWarranty','muse-7day')
-    GROUP BY 1 HAVING COUNT(costCents)=COUNT(*)`).bind(geminiInventory).all<{product:string;cents:number}>();
+  const stock = await env.DB.prepare(`SELECT product,COUNT(*) AS n,COUNT(costCents) AS priced,SUM(costCents) AS total FROM current_inventory
+    WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product`).all<{product:string;n:number;priced:number;total:number|null}>();
 
   return Promise.all(products.map(async ({productKey,priceCents,name}):Promise<EarningsEstimate>=>{
     const split=splits.results.find(r=>r.productKey===productKey);
@@ -652,12 +677,18 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
     if (rate?.rateBps===0) pool=0;
     else if (rate) {
       const plan=productKey===museOld.id?museOld.id:productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
-      const inventory=plan==="museWarranty"?newInventory:plan==="mailCom"?"gpt:G24433963":plan===geminiPro.id?geminiInventory:null;
-      const supplier=productKey==="muse-token:300" ? motherCard : await activeProduct(env, plan);
-      const provisional=provisionalUnitCost(plan);
-      let cost=provisional ?? stock.results.find(s=>s.product===inventory)?.cents;
-      source=provisional!=null ? "provisional" : "stock";
-      if (cost==null && supplier && leadxusConfigured(env.LEADXUS_RESELLER_API_KEY)) {
+      const key=agentSupplyKey(productKey,name);
+      const rule=policies.get(key);
+      const supplier=!upstreamOn(key,rule) ? undefined : key===token300Key ? motherCard : await activeProduct(env,key);
+      const batches=stock.results.filter(s=>catalogStockKeys(key).includes(s.product));
+      const count=batches.reduce((n,b)=>n+b.n,0);
+      const missingCount=batches.reduce((n,b)=>n+b.n-b.priced,0);
+      const provisional=rule?.unitCents;
+      let cost=count && (!missingCount || provisional!=null)
+        ? Math.round((batches.reduce((n,b)=>n+(b.total??0),0)+missingCount*(provisional??0))/count)
+        : provisional ?? undefined;
+      source=count && !missingCount ? "stock" : "provisional";
+      if (!count && cost==null && supplier && leadxusConfigured(env.LEADXUS_RESELLER_API_KEY)) {
         try {
           const quote=await leadxusListing(env.LEADXUS_RESELLER_API_KEY!,supplier.id);
           if (quote.available && (supplier !== motherCard || validMotherQuote(quote, 1))) {
@@ -666,7 +697,7 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
           }
         } catch { /* Only a recorded cost may replace an unavailable quote. */ }
       }
-      if (cost==null && plan!=="museWarranty") {
+      if (!count && cost==null && plan!=="museWarranty" && upstreamOn(key,rule)) {
         cost=history.results.find(r=>r.plan===plan)?.cents;
         source="history";
       }
@@ -898,6 +929,7 @@ function safeSupplierMessage(value: unknown): string {
 }
 const unavailableSupplierMessages = new Set(["商品已下架","该商品已下架","商品不存在","该商品不存在","商品不存在或已下架","货源商品不存在或已下架","商品已售罄","该商品已售罄","库存不足","商品库存不足","商品无库存","商品已删除"]);
 async function chooseSupplier(env: Env, order: Row, primary: string) {
+  await requireUpstream(env,supplyKey(order.supplierPlan,order.title));
   const candidates = [primary, ...(order.supplierPlan ? SUPPLIER_BACKUPS[order.supplierPlan] || [] : [])];
   const available: Array<{goodsNo:string;supplierName:string;total:number;unitPrice:number | undefined;quantity:number;costPerUnit:number;balanceEnough:boolean}> = [];
   for (const goodsNo of candidates) {
@@ -1171,7 +1203,7 @@ const preferredPlus = {
 };
 
 async function activeProduct(env: Env, plan: string | null) {
-  if (plan==="museWarranty") return undefined;
+  if (plan==="museWarranty" && !upstreamOn(plan,(await supplyMap(env)).get(plan))) return undefined;
   if (plan === "vietnamPlus30" &&
       await env.DB.prepare("SELECT 1 FROM plus_restock WHERE id=1 AND status='restored'").first()) {
     return preferredPlus;
@@ -1182,7 +1214,7 @@ async function activeProduct(env: Env, plan: string | null) {
 // The existing five-minute trigger runs at 00:00 UTC (08:00 Beijing).
 async function checkPlusRestock(env: Env, scheduledTime: number) {
   const timestamp = new Date(scheduledTime).toISOString();
-  if (timestamp.slice(11,16) !== "00:00") return;
+  if (timestamp.slice(11,16) !== "00:00" || !upstreamOn("vietnamPlus30",(await supplyMap(env)).get("vietnamPlus30"))) return;
   const day = timestamp.slice(0,10);
   const claim = await env.DB.prepare(
     "INSERT INTO plus_restock VALUES(1,?,'checking') ON CONFLICT(id) DO UPDATE SET checked_day=excluded.checked_day,status='checking' WHERE status!='restored' AND checked_day<excluded.checked_day RETURNING id"
@@ -1207,6 +1239,7 @@ async function leadxusSource(env: Env, order: Row) {
 
 async function quoteLeadxusOrder(env: Env, order: Row, key: string, productId: string) {
   const id = order.id;
+  await requireUpstream(env,supplyKey(order.supplierPlan,order.title));
   try {
     const quote = await leadxusQuote(key, productId, order.quantity);
     if (productId === motherCard.id && !validMotherQuote(quote, order.quantity)) {
@@ -1289,6 +1322,7 @@ async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknow
     if (current.micros !== reviewed.micros || current.variantId !== reviewed.variantId) {
       throw new HttpError(409, "货源报价或规格已变化，请先核查已有采购记录。");
     }
+    await requireUpstream(env,supplyKey(order.supplierPlan,order.title));
     let placed: Awaited<ReturnType<typeof placeLeadxusOrder>>;
     try {
       placed = await placeLeadxusOrder(key, reviewedProductId, reviewed.variantId, id, order.quantity);
@@ -1361,7 +1395,7 @@ async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknow
       "INSERT INTO muse_cdk_issues(fingerprint,orderId) SELECT ?,? WHERE changes()=1").bind(fingerprint,id)),
     ...accounts.map((account,index) => env.DB.prepare(`INSERT INTO muse310_pairs(inventoryId,orderId,position,cdk,redeemUrl)
       SELECT ?,?,?,?,? WHERE changes()=1`).bind(account.id,id,index+1,cdks[index].cdk,cdks[index].redeemUrl)),
-    env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) SELECT ?,?, 'Leadxus',?, 'supplier',? WHERE changes()=1")
+    env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) SELECT ?,?, 'Leadxus',?, 'supplier',? WHERE changes()=1"+replaceProvisional)
       .bind(id, reviewedProductId, costCents, now),
     env.DB.prepare("UPDATE orders SET stockIssue=0 WHERE id=? AND status='processing'").bind(id),
   ]);
@@ -1465,6 +1499,7 @@ async function manageStock(env: Env, request: Request) {
     throw new HttpError(400,"请填写 HTTPS 兑换网址，每张兑换码最多 256 字");
   }
   const product=cardProduct(key), tradeNo="IN-"+crypto.randomUUID();
+  const cents=unitCost(input.unitCents);
   const entries=await Promise.all(cards.map(async card=>({
     id:crypto.randomUUID(),card,hash:await hash(card),
     email:isMuseAccount(key) ? card.slice(0,card.indexOf("----")).toLowerCase() : null,
@@ -1473,14 +1508,14 @@ async function manageStock(env: Env, request: Request) {
   const inserts=[];
   for (let i=0;i<entries.length;i+=25) {
     inserts.push(env.DB.prepare(`INSERT OR IGNORE INTO inventory_cards
-      (id,product,tradeNo,card,cardHash,instruction,createdAt)
-      SELECT j.value->>'id',?,?,j.value->>'card',j.value->>'hash',?,?
+      (id,product,tradeNo,card,cardHash,instruction,createdAt,costCents)
+      SELECT j.value->>'id',?,?,j.value->>'card',j.value->>'hash',?,?,?
       FROM json_each(?) j
       WHERE NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE card=(j.value->>'card'))
       AND ((j.value->>'email') IS NULL OR NOT EXISTS (
         SELECT 1 FROM inventory_cards c WHERE c.product IN ('muse310','owner:museWarranty','owner:museOld','muse-7day')
         AND lower(substr(c.card,1,instr(c.card,'----')-1))=(j.value->>'email')
-      ))`).bind(product,tradeNo,key===geminiPro.id?url:content,now,JSON.stringify(entries.slice(i,i+25))));
+      ))`).bind(product,tradeNo,key===geminiPro.id?url:content,now,cents,JSON.stringify(entries.slice(i,i+25))));
   }
   const result = await env.DB.batch([...inserts,env.DB.prepare(`INSERT INTO inventory_guides(product,tradeNo,content,expiresOn,updatedAt)
     SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM inventory_cards WHERE product=? AND tradeNo=?)`).bind(product,tradeNo,content,expires,now,product,tradeNo)]);
@@ -1533,8 +1568,14 @@ async function reserveInventoryBatch(env: Env, order: Row, manual?: string): Pro
       instruction=? WHERE orderId=? AND state='ready' AND changes()=?`)
       .bind(Number(gemini),id,instructions,id,quantity),
     env.DB.prepare(`INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt)
-      SELECT ?, ?, '已导入库存', CASE WHEN COUNT(costCents)=? THEN SUM(costCents) END, 'inventory',?
-      FROM inventory_cards WHERE batchOrderId=? GROUP BY batchOrderId HAVING COUNT(*)=?${replaceProvisional}`).bind(id,manual ?? (gemini ? geminiPro.id : 'G24433963'),quantity,now,id,quantity),
+      SELECT ?, ?, '已导入库存',
+        CASE WHEN COUNT(costCents)=COUNT(*) THEN SUM(costCents)
+             WHEN COUNT(costCents)>0 THEN SUM(costCents)+(COUNT(*)-COUNT(costCents))*
+               (SELECT costCents/? FROM order_procurement_cost WHERE orderId=? AND source='provisional') END,
+        CASE WHEN COUNT(costCents) BETWEEN 1 AND COUNT(*)-1 AND EXISTS
+          (SELECT 1 FROM order_procurement_cost WHERE orderId=? AND source='provisional') THEN 'provisional' ELSE 'inventory' END,?
+      FROM inventory_cards WHERE batchOrderId=? GROUP BY batchOrderId HAVING COUNT(*)=?${replaceProvisional}`)
+      .bind(id,manual ?? (gemini ? geminiPro.id : 'G24433963'),quantity,id,id,now,id,quantity),
   ]);
   if (!claim.meta.changes) throw new HttpError(409, "库存数量已变化或订单正在处理，请刷新。");
   const task = await readSupplierTask(env, id);
@@ -1711,13 +1752,17 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({id,ok:true});
   }
   if (path === "/api/admin/agents" && request.method === "GET") {
-    const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC LIMIT 200").all();
+    const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC").all();
+    const members=await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status,t.partnerId,
+      EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin
+      FROM agents a JOIN agent_team t ON t.memberId=a.id ORDER BY a.createdAt DESC`).all();
     const rules = await env.DB.prepare("SELECT productKey,amountCents,updatedAt FROM agent_commission_rules ORDER BY productKey").all();
     const rates = await env.DB.prepare("SELECT agentId,productKey,rateBps FROM agent_product_rates").all();
+    const policies=await supplyMap(env);
     const products=(await agentProducts(env.DB)).map(p=>({
-      ...p, provisionalUnitCents: provisionalUnitCost(p.productKey.replace(/^gpt:/,"")),
+      ...p, provisionalUnitCents: policies.get(agentSupplyKey(p.productKey,p.name))?.unitCents,
     }));
-    return json({agents:agents.results,rules:rules.results,rates:rates.results,products});
+    return json({agents:agents.results,members:members.results,rules:rules.results,rates:rates.results,products},200,{"Cache-Control":"private, no-store"});
   }
   if (path === "/api/admin/refunded-agent-orders" && request.method === "GET") {
     const params=new URL(request.url).searchParams, page=Number(params.get("page") || 0); if(!Number.isSafeInteger(page)||page<0||page>10000) throw new HttpError(400,"页码无效");
@@ -1742,6 +1787,20 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const passwordHash=await deriveAgentPassword(password,salt);
     await env.DB.batch([env.DB.prepare("INSERT INTO agents(id,name,referralCode,status,createdAt) VALUES(?,?,?,'active',?)").bind(id,name,referralCode,now),env.DB.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)").bind(id,salt,passwordHash,now),env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('create',?,?)").bind(id,now)]);
     return json({id,name,referralCode},201);
+  }
+  if (path === "/api/admin/agent-reset" && request.method === "POST") {
+    await limit(env,request,"owner-agent-reset",20,3600);
+    const input=await body(request), id=str(input.id,64), password=input.password;
+    if (typeof password!=="string" || password.trim().length<12 || password.length>256) throw new HttpError(400,"密码需为 12 至 256 位");
+    if (!await env.DB.prepare("SELECT 1 FROM agents WHERE id=?").bind(id).first()) throw new HttpError(404,"代理不存在");
+    const salt=crypto.randomUUID().replaceAll("-",""), digest=await deriveAgentPassword(password,salt),now=Date.now();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)
+        ON CONFLICT(agentId) DO UPDATE SET salt=excluded.salt,passwordHash=excluded.passwordHash,iterations=excluded.iterations`).bind(id,salt,digest,now),
+      env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
+      env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('owner_password_reset',?,?)").bind(id,now),
+    ]);
+    return json({ok:true},200,{"Cache-Control":"no-store"});
   }
   if (path === "/api/admin/agent-status" && request.method === "POST") {
     const input=await body(request), id=str(input.id,64), status=input.status;
@@ -1869,7 +1928,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     ];
     const [inventory, history] = await env.DB.batch<Record<string, string | number | null>>([
       env.DB.prepare(`SELECT product, tradeNo, guideExpired,expiresOn, COUNT(*) AS available, COUNT(costCents) AS priced,
-        MIN(costCents) AS low, MAX(costCents) AS high FROM guided_inventory
+        SUM(costCents) AS total, MIN(costCents) AS low, MAX(costCents) AS high FROM guided_inventory
         WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product,tradeNo ORDER BY MAX(createdAt) DESC,tradeNo`),
       env.DB.prepare(`WITH costs AS (
         SELECT CASE WHEN o.product='muse-token' THEN 'token:' || substr(o.title,length('Muse Token · ')+1)
@@ -1883,12 +1942,15 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     ]);
     const batches = inventory.results.map(row => ({
       product: String(row.product), tradeNo: String(row.tradeNo), available: Number(row.available),
-      expired: !!row.guideExpired, expiresOn: row.expiresOn, priced: Number(row.priced), low: row.low, high: row.high,
+      expired: !!row.guideExpired, expiresOn: row.expiresOn, priced: Number(row.priced), total:Number(row.total), low: row.low, high: row.high,
     }));
     const remaining = new Set(batches);
     const lastCosts = new Map(history.results.map(row => [row.plan, row]));
+    const policies=await supplyMap(env);
     const catalog = products.map(product => {
-      const connected = product.key !== "museWarranty" && (product.key === token300Key || !!leadxusProduct(product.key));
+      const rule=policies.get(product.key);
+      const enabled=hasUpstream(product.key) && upstreamOn(product.key,rule);
+      const connected = enabled && (product.key === token300Key || !!leadxusProduct(product.key));
       const local = product.key === "museWarranty" || product.key === museOld.id || product.key === "mailCom";
       const keys = catalogStockKeys(product.key);
       const stock = batches.filter(batch => keys.includes(batch.product));
@@ -1902,11 +1964,14 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
         inventory: stock.length ? {
           available: usable.reduce((n,b) => n+b.available,0),
           priced: usable.reduce((n,b) => n+b.priced,0),
+          total:usable.reduce((n,b)=>n+b.total,0),
           low: prices.length ? Math.min(...prices) : null,
           high: prices.length ? Math.max(...prices) : null,
         } : null,
-        provisionalUnitCents: provisionalUnitCost(product.key),
-        lastCost: connected || product.key==="museWarranty" ? null : lastCosts.get(product.key) ?? null,
+        upstreamEnabled:hasUpstream(product.key)?enabled:null,
+        provisionalUnitCents:rule?.unitCents,
+        supplier:product.key==="museWarranty" && enabled ? leadxusProduct(product.key)?.id : product.supplier,
+        lastCost: connected || product.key==="museWarranty" || !upstreamOn(product.key,rule) ? null : lastCosts.get(product.key) ?? null,
       };
     });
     return json({ products: catalog, otherBatches: [...remaining] }, 200, { "Cache-Control": "private, no-store" });
@@ -1925,7 +1990,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   }
   if (path === "/api/admin/catalog-suppliers" && request.method === "POST") {
     const key = str((await body(request)).key, 80);
-    if (key==="museWarranty") return json({quantity:1,items:[]});
+    if (!upstreamOn(key,(await supplyMap(env)).get(key))) return json({quantity:1,items:[]});
     const resellerProduct = key === token300Key ? motherCard : await activeProduct(env, key);
     if (resellerProduct) {
       const credential = env.LEADXUS_RESELLER_API_KEY;
@@ -2031,7 +2096,11 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const rows = await env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50).all();
     const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values).first();
     const summary = await env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000).first();
-    return json({ orders: rows.results, count, summary, page });
+    const policies=await supplyMap(env);
+    return json({ orders: rows.results.map(row=>{
+      const key=supplyKey(row.supplierPlan as string|null,String(row.title));
+      return {...row,upstreamEnabled:hasUpstream(key)?upstreamOn(key,policies.get(key)):null};
+    }), count, summary, page });
   }
   if (path === "/api/admin/visits" && request.method === "GET") {
     const now = Date.now(), day = Math.floor((now + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;
@@ -2129,6 +2198,31 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const groups=await env.DB.prepare("SELECT product,COUNT(*) AS available FROM inventory_cards WHERE orderId IS NULL AND batchOrderId IS NULL AND (product LIKE 'gpt:G%' OR product LIKE 'unlinked:G%') GROUP BY product ORDER BY product").all();
     return json({ available: count?.available || 0, basicAvailable: basic?.available || 0, gpt:groups.results });
   }
+  if (path === "/api/admin/product-supply" && request.method === "POST") {
+    const input=await body(request), key=str(input.key,150);
+    await stockTemplate(env,key);
+    const now=Date.now();
+    if (input.action==="upstream") {
+      if (!hasUpstream(key) || typeof input.enabled!=="boolean") throw new HttpError(400,"该商品没有可切换的采购接口");
+      await env.DB.prepare(`INSERT INTO product_supply(productKey,upstream,updatedAt) VALUES(?,?,?)
+        ON CONFLICT(productKey) DO UPDATE SET upstream=excluded.upstream,updatedAt=excluded.updatedAt`)
+        .bind(key,Number(input.enabled),now).run();
+    } else if (input.action==="cost" && input.unitCents!==undefined) {
+      await env.DB.prepare(`INSERT INTO product_supply(productKey,unitCents,updatedAt) VALUES(?,?,?)
+        ON CONFLICT(productKey) DO UPDATE SET unitCents=excluded.unitCents,updatedAt=excluded.updatedAt`)
+        .bind(key,unitCost(input.unitCents),now).run();
+    } else if (input.action==="batch") {
+      const {product,tradeNo}=input;
+      const cents=unitCost(input.unitCents);
+      if (cents==null || typeof product!=="string" || !catalogStockKeys(key).includes(product) || typeof tradeNo!=="string")
+        throw new HttpError(400,"请核对商品、批次和单价");
+      const saved=await env.DB.prepare(`UPDATE inventory_cards SET costCents=? WHERE product=? AND tradeNo=?
+        AND orderId IS NULL AND batchOrderId IS NULL`).bind(cents,product,tradeNo).run();
+      if (!saved.meta.changes) throw new HttpError(409,"暂无可修改的未分配库存，请刷新");
+      return json({updated:saved.meta.changes});
+    } else throw new HttpError(400,"无效的商品设置");
+    return json({ok:true});
+  }
   if (path === "/api/admin/product-stock" && request.method === "POST") return manageStock(env,request);
   if (path === "/api/admin/inventory-delete" && request.method === "POST") return deleteStockCards(env,request);
   if (path === "/api/admin/inventory-cards" && request.method === "POST") {
@@ -2161,13 +2255,14 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (redeemUrl.protocol !== "https:" || redeemUrl.username || redeemUrl.password) throw new HttpError(400, "请填写可用的 HTTPS 兑换地址");
     const now = Date.now(), batch = crypto.randomUUID();
     const statements = await Promise.all(cards.map(async card => env.DB.prepare(
-      "INSERT OR IGNORE INTO inventory_cards(id,product,card,cardHash,tradeNo,instruction,createdAt) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE card=?)"
-    ).bind(crypto.randomUUID(), geminiInventory, card, await hash(card), batch, redeemUrl.href, now, card)));
+      "INSERT OR IGNORE INTO inventory_cards(id,product,card,cardHash,tradeNo,instruction,createdAt,costCents) SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE card=?)"
+    ).bind(crypto.randomUUID(), geminiInventory, card, await hash(card), batch, redeemUrl.href, now, unitCost(input.unitCents), card)));
     const added = (await env.DB.batch(statements)).reduce((n, entry) => n + entry.meta.changes, 0);
     return json({ added, skipped: cards.length - added });
   }
   if (path === "/api/admin/inventory-import" && request.method === "POST") {
-    const tradeNo = str((await body(request)).tradeNo, 128);
+    const input=await body(request), cents=unitCost(input.unitCents);
+    const tradeNo = str(input.tradeNo, 128);
     if (!tradeNo) throw new HttpError(400, "请填写 16688 采购订单编号");
     if (!env.SUPPLIER_APP_ID || !env.SUPPLIER_SECRET) throw new HttpError(503, "货源接口尚未配置");
     const existing = await env.DB.prepare("SELECT orderId FROM supplier_fulfillment WHERE tradeNo=?").bind(tradeNo).first();
@@ -2190,7 +2285,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       if (used) continue;
       const rawInstruction=typeof data.instruction === "string" ? data.instruction.trim() : "";
       const instructions=goodsNo === "G43844575" ? muse438Guide : goodsNo === "G43844575" ? muse438Guide : goodsNo === "G66668406" ? muse666Guide : goodsNo === "G24433963" ? "这是 Mail.com 邮箱账号，交付格式为邮箱和密码。请前往 https://www.mail.com/ 登录。" : goodsNo === "G88230690" ? [gmailBackupGuide,rawInstruction].filter(Boolean).join("\n\n") : goodsNo === "G30430004" ? [gmailAccountGuide,rawInstruction].filter(Boolean).join("\n\n") : goodsNo === "G82369242" ? vietnamPlusGuide : goodsNo === "G94215456" ? [plus15NewGuide,rawInstruction].filter(Boolean).join("\n\n") : goodsNo === "G39595340" ? [plusAccountGuide,rawInstruction].filter(Boolean).join("\n\n") : goodsNo === "G42078548" ? freeAccountGuide : goodsNo === "G95786160" ? newQualificationGuide : goodsNo === "G63757710" ? supplier637Guide : goodsNo === "G88655555" ? qualificationGuide : goodsNo === "G17614190" ? [halfPriceTopupGuide,rawInstruction || "（兑换说明未提供）"].join("\n\n") : goodsNo === "G24324524" ? [visaTopupGuide,rawInstruction || "（兑换说明未提供）"].join("\n\n") : goodsNo === "G53967132" ? [philippinesSupplierGuide,rawInstruction || "（兑换说明未提供）"].join("\n\n") : goodsNo === "G19335525" ? rawInstruction || "（兑换说明未提供）" : rawInstruction;
-      const saved = await env.DB.prepare("INSERT OR IGNORE INTO inventory_cards(id,product,card,cardHash,tradeNo,instruction,createdAt) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(), product, card, await hash(card), tradeNo, instructions, Date.now()).run();
+      const saved = await env.DB.prepare("INSERT OR IGNORE INTO inventory_cards(id,product,card,cardHash,tradeNo,instruction,createdAt,costCents) VALUES(?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(), product, card, await hash(card), tradeNo, instructions, Date.now(),cents).run();
       added += saved.meta.changes;
     }
     return json({ added, skipped: unique.length - added, goodsNo, linked:!product.startsWith("unlinked:") });
@@ -2234,6 +2329,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (input.planId==="museAccount") throw new HttpError(409,"新号仅使用本店库存");
     if (typeof input.planId !== "string" || (input.planId !== "museAccount" && !Object.hasOwn(GPT_SUPPLIER_PRODUCTS, input.planId))) throw new HttpError(400, "商品不存在");
     if (!env.SUPPLIER_APP_ID || !env.SUPPLIER_SECRET) throw new HttpError(503, "16688 接口凭证尚未配置");
+    await requireUpstream(env,input.planId);
     const plan = input.planId === "museAccount" ? MUSE_ACCOUNT_SUPPLIER : GPT_SUPPLIER_PRODUCTS[input.planId as keyof typeof GPT_SUPPLIER_PRODUCTS];
     try {
       const result = await supplierRequest({ appId: env.SUPPLIER_APP_ID, secret: env.SUPPLIER_SECRET }, "purchase", "quotePrice", { goods_no: plan.goodsNo, quantity: 1 }) as { code: number; data?: { total_amount?: number; unit_price?: number; fee?: number; balance_enough?: boolean; available_quantity?: number } };
@@ -2245,11 +2341,15 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const input=await body(request), order=await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(str(input.id,64)).first<Row>();
     if (order?.supplierPlan === muse310.id) throw new HttpError(409, "绝版号请核款后在 16688 手动采购，再使用手动发货。");
     if (!order || (!["gpt","muse"].includes(order.product) && !isMuseToken300(order) && input.stockOnly!==true) || order.status !== "processing") throw new HttpError(409,"请先核实收款并选择订单。");
+    if (input.directPurchase===true) await requireUpstream(env,supplyKey(order.supplierPlan,order.title));
     if (input.directPurchase !== true) {
       const preview = await previewOwnerStock(env,order);
       if (preview) return preview;
     }
-    if (order.supplierPlan==="museWarranty") throw new HttpError(409,"新号仅使用本店库存，请检查库存与发货记录，不会向上游采购");
+    if (order.supplierPlan==="museWarranty") {
+      await requireUpstream(env,"museWarranty");
+      if (order.supplierProvider!=="leadxus") throw new HttpError(409,"这笔新号订单仅使用本店库存");
+    }
     if (order.supplierPlan === museOld.id) throw new HttpError(409,"老号仅支持核款后从独立库存发货，请检查库存");
     if (input.stockOnly===true) throw new HttpError(409,"没有对应的手动入库卡密，未执行采购");
     if (isMuseToken300(order) || (order.supplierProvider === "leadxus" && order.supplierPlan !== geminiPro.id)) {
@@ -2292,7 +2392,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const input = await body(request), id = str(input.id, 64);
     const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first<Row>();
     if (order?.supplierPlan === muse310.id) throw new HttpError(409, "绝版号请核款后在 16688 手动采购，再使用手动发货。");
-    if (order && (order.supplierPlan==="museWarranty" || order.supplierPlan === museOld.id || input.stockOnly===true || String(input.expectedGoodsNo).startsWith("owner:"))) {
+    if (order && ((order.supplierPlan==="museWarranty" && (order.supplierProvider!=="leadxus" || !upstreamOn("museWarranty",(await supplyMap(env)).get("museWarranty")))) || order.supplierPlan === museOld.id || input.stockOnly===true || String(input.expectedGoodsNo).startsWith("owner:"))) {
       const product=ownerStockKey(order);
       const recipient=order.product==="muse-token"?order.contactEmail:order.target;
       if (!product || !order.paidAt || order.status!=="processing" || input.directPurchase===true ||
@@ -2386,6 +2486,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       catch(error) { if (error instanceof HttpError && error.message.includes("均缺货")) await env.DB.prepare("UPDATE orders SET stockIssue=1,updatedAt=? WHERE id=? AND status='processing'").bind(Date.now(),id).run(); throw error; }
       if (order.quantity > 1 && input.expectedGoodsNo === undefined) throw new HttpError(409, "请先确认批量采购数量和报价。");
       if (input.expectedGoodsNo !== undefined && (input.expectedGoodsNo !== selected.goodsNo || input.expectedCents !== Math.round(selected.total*100))) throw new HttpError(409,"货源或价格已变化，请重新询价确认，未执行采购。");
+      await requireUpstream(env,supplyKey(order.supplierPlan,order.title));
       const claimed = await env.DB.prepare("INSERT OR IGNORE INTO supplier_fulfillment(orderId,state,instruction,updatedAt) SELECT ?,'purchasing',?,? WHERE NOT EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=?)").bind(id, `source:${selected.goodsNo}`, Date.now(), id).run();
       if (!claimed.meta.changes) throw new HttpError(409, "该订单或备选货源采购正在处理中，请先核查采购记录，勿重复采购");
       await env.DB.prepare("UPDATE orders SET stockIssue=0 WHERE id=?").bind(id).run();
@@ -2597,11 +2698,14 @@ const worker = {
       if (path === "/api/availability" && request.method === "GET") {
         await limit(env, request, "availability", 90, 60);
         const museOnly = url.searchParams.get("category") === "muse";
-        const supplierProducts = museOnly ? [] : activeGptProducts().filter(([key]) => !leadxusProduct(key));
+        const policies=await supplyMap(env);
+        const enabled=(key:string)=>upstreamOn(key,policies.get(key));
+        const supplierProducts = museOnly ? [] : activeGptProducts().filter(([key]) => !leadxusProduct(key) && enabled(key));
         const resellerKey = env.LEADXUS_RESELLER_API_KEY;
         const resellerEntries = leadxusConfigured(resellerKey) ? Promise.all(Object.entries({
+          ...(enabled("museWarranty") ? {museAccount:"museWarranty"} : {}),
           ...(museOnly ? {} : { vietnamPlus30: "vietnamPlus30", gmailAccount: "gmailAccount", codexPhone: codexPhone.id }),
-        }).map(async ([key, plan]) => {
+        }).filter(([,plan])=>enabled(plan)).map(async ([key, plan]) => {
           try { await leadxusQuote(resellerKey, (await activeProduct(env, plan))!.id); return [key, true] as const; }
           catch (error) { return [key, error instanceof LeadxusError && error.code === "PRODUCT_UNAVAILABLE" ? false : null] as const; }
         })) : Promise.resolve([]);
@@ -2610,8 +2714,14 @@ const worker = {
           catch { return [key, null] as const; }
         })) : [];
         const available = await oldAccountAvailable(env.DB);
-        const fresh=await env.DB.prepare("SELECT 1 FROM current_inventory WHERE product IN ('owner:museWarranty','muse-7day') AND orderId IS NULL AND batchOrderId IS NULL LIMIT 1").first();
-        return withCors(json({ stock: { ...Object.fromEntries([...entries, ...await resellerEntries]), museOld: available, museAccount: !!fresh } }, 200, {"Cache-Control":"no-store"}));
+        const local=(await env.DB.prepare("SELECT DISTINCT product FROM current_inventory WHERE orderId IS NULL AND batchOrderId IS NULL").all<{product:string}>()).results;
+        const stock:Record<string,boolean|null>=Object.fromEntries([...entries,...await resellerEntries]);
+        for (const key of ["museWarranty","vietnamPlus30","gmailAccount",codexPhone.id,"philippinesTopup",geminiPro.id]) {
+          const field=key==="museWarranty"?"museAccount":key;
+          if (local.some(row=>catalogStockKeys(key).includes(row.product))) stock[field]=true;
+          else if (!enabled(key)) stock[field]=false;
+        }
+        return withCors(json({ stock:{...stock,museOld:available} }, 200, {"Cache-Control":"no-store"}));
       }
       if (path.startsWith("/api/admin/")) return withCors(await admin(env, request, path, syncTelegram));
       if (path === "/api/catalog/custom" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(); return withCors(json({items:rows.results})); }

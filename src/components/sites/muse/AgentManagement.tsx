@@ -7,11 +7,12 @@ import { Eye, EyeOff } from "lucide-react";
 import { formatMoney } from "./catalog";
 import { storeApiUrl } from "./store-api";
 
-type Agent = { id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
+type Agent = { hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
 type Rule = { productKey: string; amountCents: number; updatedAt: number };
 type Product = { provisionalUnitCents?: number; productKey: string; name: string; priceCents: number; category: string };
 type ProductRate = { agentId: string; productKey: string; rateBps: number };
-type AgentData = { rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
+type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin">;
+type AgentData = { members?:(LoginAccount & {partnerId:string})[]; rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
 type Api = (path: string, input?: unknown) => Promise<unknown>;
 type Withdrawal = { id: string; agentId: string; agentName: string; amountCents: number; status: string; requestedAt: number; approvedAt: number | null; dueAt: number | null; paidAt: number | null; payoutMethod: "alipay" | "wechat" | null; payoutCodeId:string|null };
 type Commission = { orderId: string; code: string; title: string; saleCents: number; agentName: string; amountCents: number | null; payoutInFlight: boolean; state: "active" | "held" | "refunded" | "unconfigured" | "unpaid" | "review" };
@@ -232,6 +233,46 @@ function RuleEditor({ product, rule, disabled, save }: { product: Product; rule?
   </form>;
 }
 
+function LoginDetails({account,api,member=false}:{account:LoginAccount;api:Api;member?:boolean}) {
+  const [issued,setIssued]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  const [configured,setConfigured]=useState(false);
+  useEffect(()=>{
+    if (!issued) return;
+    const clear=()=>{setIssued("");setMessage("");};
+    const timer=setTimeout(clear,120000);
+    window.addEventListener("pagehide",clear);
+    return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",clear);};
+  },[issued]);
+  async function reset() {
+    if (busy || !window.confirm("确定为 "+account.name+" 生成新密码？旧密码和现有登录会立即失效，新密码仅在本次显示。")) return;
+    const password=crypto.randomUUID().replaceAll("-","");
+    setBusy(true);setMessage("");
+    try {await api("agent-reset",{id:account.id,password});setIssued(password);setConfigured(true);}
+    catch(err){setMessage(err instanceof Error?err.message:"重置结果未确认，请核对后再试");}
+    finally {setBusy(false);}
+  }
+  async function copy(value:string,label:string) {
+    try {await navigator.clipboard.writeText(value);setMessage(label+"已复制");}
+    catch {setMessage("请手动选择并复制");}
+  }
+  return <div className="wb-login-detail">
+    <label>{member?"二级 · "+account.name+(account.status==="disabled"?"（停用）":""):"一级代理"} · 登录账号
+      <input readOnly value={account.referralCode} onFocus={e=>e.currentTarget.select()}/>
+    </label>
+    <div className="wb-agent-card-actions">
+      <button type="button" className="wb-action" onClick={()=>void copy(account.referralCode,"账号")}>复制账号</button>
+      {!issued && <><span>{configured || account.hasLogin?"密码已设置":"密码未设置"}</span>
+        <button type="button" disabled={busy} className="wb-action" onClick={()=>void reset()}>{busy?"保存中…":configured || account.hasLogin?"重置密码":"生成密码"}</button></>}
+    </div>
+    {issued && <><label>新密码 · 两分钟后隐藏<input readOnly autoComplete="off" value={issued} onFocus={e=>e.currentTarget.select()}/></label>
+      <div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={()=>void copy(issued,"新密码")}>复制新密码</button>
+        <button className="wb-action" type="button" onClick={()=>{setIssued("");setMessage("");}}>已保存，隐藏</button></div></>}
+    {message && <small role="status">{message}</small>}
+  </div>;
+}
+
 export function AgentManagement({ api, view }: { api: Api; view: string }) {
   const [data, setData] = useState<AgentData | null>(null);
   const [name, setName] = useState(""), [password, setPassword] = useState("");
@@ -294,7 +335,9 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
   }
   const [search, setSearch] = useState("");
   const agents = data?.agents || [];
-  const visibleAgents = agents.filter(agent => agent.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const childrenOf=(id:string)=>data?.members?.filter(m=>m.partnerId===id)??[];
+  const matches=(a:LoginAccount)=>[a.name,a.referralCode].some(s=>s.toLowerCase().includes(search.trim().toLowerCase()));
+  const visibleAgents = agents.filter(agent => matches(agent)||childrenOf(agent.id).some(matches));
   return <section className="wb-visitors wb-agents" id="agent-management" aria-label="代理管理">
     <WorkspaceView active={view==="commission-review"}><CommissionControls onRefund={()=>void load()}/><RefundedOrders api={api}/></WorkspaceView>
     <WorkspaceView active={view==="payout-review"}><WithdrawalManagement/></WorkspaceView>
@@ -314,12 +357,18 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
         <p>密码至少 12 位。代理登录账号为创建后显示的推广码；密码不会再次显示，请安全交给代理。</p>
         <button className="wb-primary" disabled={busy}>{busy ? "处理中…" : "确认创建"}</button>
       </form>}
-      {agents.length > 0 && <input type="search" className="owner-agent-search" aria-label="搜索代理名称" placeholder="搜索代理名称" value={search} onChange={e => setSearch(e.target.value)} />}
+      {agents.length > 0 && <input type="search" className="owner-agent-search" aria-label="搜索代理名称" placeholder="搜索一级、二级名称或账号" value={search} onChange={e => setSearch(e.target.value)} />}
       {agents.length > 0 && !visibleAgents.length && <p role="status">没有匹配的代理</p>}
       {!agents.length ? <p className="wb-agent-help">还没有代理，点击“创建代理”开始。</p> : <div className="wb-agent-list">{visibleAgents.map(agent => {
         const link = `https://musetoken.store/?ref=${encodeURIComponent(agent.referralCode)}`;
         return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><button className="wb-action" type="button" disabled={busy} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用" : "启用"}</button></div>
-          <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button><details><summary>查看代理登录账号</summary><code>{agent.referralCode}</code></details></div><AgentRate data={data} agent={agent} busy={busy} save={saveRate}/><AgentOrders agent={agent} api={api}/></article>;
+          <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button></div>
+          <LoginDetails account={agent} api={api}/>
+          {childrenOf(agent.id).length>0 && <details className="wb-agent-orders" open={!!search.trim()}>
+            <summary>二级代理账号与密码管理（{childrenOf(agent.id).length}）</summary>
+            {childrenOf(agent.id).map(m=><LoginDetails key={m.id} account={m} member api={api}/>)}
+          </details>}
+          <AgentRate data={data} agent={agent} busy={busy} save={saveRate}/><AgentOrders agent={agent} api={api}/></article>;
       })}</div>}
       </WorkspaceView>
       <WorkspaceView active={view==="agent-rules"}>

@@ -1293,6 +1293,20 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.equal((await call("/api/orders",legacy)).status,200);
         assert.equal(await db.prepare("SELECT costCents FROM order_procurement_cost WHERE orderId=?").bind(old.id).first(),null);
       });
+      await teamContext.test("店主管理二级账号，重置仅使本人旧会话和旧密码失效",async()=>{
+        const result=(await call("/api/admin/agents",undefined,session)).data;
+        assert.ok(result.members.some(m=>m.id===member.id && m.partnerId===parent && m.hasLogin===1));
+        assert.doesNotMatch(JSON.stringify(result),/passwordHash|salt/);
+        const path="/api/admin/agent-reset";
+        const next=randomUUID(), payload={id:member.id,password:next};
+        assert.equal((await call(path,payload,login.cookie)).status,401);
+        assert.equal((await call(path,{...payload,password:""},session)).status,400);
+        assert.equal((await call(path,payload,session)).status,200);
+        assert.equal((await call("/api/agent/me",undefined,child.cookie)).status,401);
+        assert.equal((await call("/api/agent/me",undefined,login.cookie)).status,200);
+        assert.equal((await call("/api/agent/login",{code:member.referralCode,password:key})).status,401);
+        assert.equal((await call("/api/agent/login",{code:member.referralCode,password:next})).status,200);
+      });
       const replacement=randomUUID();
       const reset={action:"resetPassword",memberId:member.id,password:replacement};
       assert.equal((await manage({...reset,memberId:parent})).status,403);
@@ -2058,7 +2072,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const cookie=(await call("/api/admin/login",{password})).cookie;
     const path="/api/admin/product-stock",key="gmailAccount";
     const stock=(args)=>call(path,{key,...args},cookie);
-    const item={action:"import",content:"旧版教程",cards:"GUIDE-FIXTURE-1\nGUIDE-FIXTURE-1",expiresOn:"2099-01-01"};
+    const item={action:"import",unitCents:340,content:"旧版教程",cards:"GUIDE-FIXTURE-1\nGUIDE-FIXTURE-1",expiresOn:"2099-01-01"};
     assert.equal((await call(path,{key,...item})).status,401);
     for (const invalid of [{content:""},{content:"<b>invalid</b>"},{expiresOn:"2000-01-01"},{key:"muse310"},{key:"geminiPro3m"},{key:"unknown"}]) {
       assert.equal((await stock({...item,...invalid})).status,400);
@@ -2069,6 +2083,16 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.ok(!JSON.stringify(list).includes("GUIDE-FIXTURE"));
     const batch=list.batches.find(b=>b.content===item.content);
     assert.ok(batch);
+    const endpoint="/api/admin/product-supply";
+    const change=options=>call(endpoint,{key,...options},cookie);
+    const setCost={action:"cost",unitCents:420};
+    assert.equal((await call(endpoint,{key,...setCost})).status,401);
+    assert.equal((await change({...setCost,unitCents:-1})).status,400);
+    assert.equal((await change(setCost)).status,200);
+    const batchCost={action:"batch",product:batch.product,tradeNo:batch.tradeNo,unitCents:380};
+    assert.equal((await change({...batchCost,key:"museWarranty"})).status,400);
+    assert.equal((await db.prepare("SELECT costCents FROM inventory_cards WHERE tradeNo=?").bind(batch.tradeNo).first()).costCents,340);
+    assert.equal((await change(batchCost)).data.updated,1);
     const update={action:"update",product:batch.product,tradeNo:batch.tradeNo,updatedAt:batch.updatedAt,content:"更新后的使用教程 https://example.com/help"};
     assert.equal((await stock({...update,key:"codexPhone"})).status,400);
     const email="stock-guide@example.com";
@@ -2077,6 +2101,13 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const deliver=()=>call("/api/admin/supplier-deliver",{id,expectedGoodsNo:batch.product,expectedInventory:true},cookie);
     assert.equal((await deliver()).status,409);
     assert.equal((await call("/api/admin/update",{id,action:"confirm"},cookie)).status,200);
+    const toggle=enabled=>change({action:"upstream",enabled});
+    assert.equal((await toggle(false)).status,200);
+    const getCost=()=>db.prepare("SELECT source,costCents FROM order_procurement_cost WHERE orderId=?").bind(id).first();
+    assert.deepEqual(await getCost(),{source:"provisional",costCents:420});
+    assert.equal((await call("/api/admin/supplier-preview",{id,directPurchase:true},cookie)).status,409);
+    assert.equal((await call("/api/admin/supplier-deliver",{id,directPurchase:true},cookie)).status,409);
+    assert.deepEqual((await call("/api/admin/catalog-suppliers",{key},cookie)).data.items,[]);
     assert.equal((await preview()).data.goodsNo,batch.product);
     await db.prepare("UPDATE inventory_guides SET expiresOn='2000-01-01' WHERE tradeNo=?").bind(batch.tradeNo).run();
     assert.equal((await preview()).status,409);
@@ -2090,6 +2121,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await deliver()).status,409);
     const mails=sentMessages.filter(m=>m.purpose==="buyer_delivery" && m.to===email);
     assert.equal(mails.length,1);
+    assert.deepEqual(await getCost(),{source:"inventory",costCents:380});
+    assert.equal((await change(batchCost)).status,409);
+    assert.equal((await toggle(true)).status,200);
+    assert.equal((await change({...setCost,unitCents:null})).status,200);
     assert.match(mails[0].text,/GUIDE-FIXTURE-1/);
     assert.match(mails[0].text,/更新后的使用教程/);
     assert.doesNotMatch(mails[0].text,/旧版教程/);

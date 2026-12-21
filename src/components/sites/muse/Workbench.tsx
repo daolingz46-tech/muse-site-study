@@ -26,6 +26,7 @@ const ProductManager = dynamic(() => import("./ProductManager").then(mod => mod.
 });
 
 type AdminOrder = {
+  upstreamEnabled?:boolean|null;
   id: string; code: string; product: "muse" | "muse-token" | "gpt"; title: string;
   amountCents: number; quantity?: number; target: string; method: "wechat" | "alipay";
   status: string; createdAt: number; reportedAt: number | null;
@@ -44,8 +45,9 @@ type DeliveryFile = { id: string; name: string; mime: string; size: number; uplo
 type CatalogProduct = { key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
   fulfillment: "leadxus" | "manual" | "recharge" | "inventory";
   batches: StockBatch[];
-  inventory: { available: number; priced: number; low: number | null; high: number | null } | null;
-  provisionalUnitCents?: number;
+  inventory: { available: number; priced: number; total:number; low: number | null; high: number | null } | null;
+  upstreamEnabled?:boolean|null;
+  provisionalUnitCents?: number|null;
   lastCost: { cents: number; recordedAt: number | null } | null;
 };
 type StockItem = { variantId?:string; productAvailable?:boolean; variantAvailable?:boolean; goodsNo:string; name:string; priority:string; stock:number|null; quoteQuantity:number; quoteMessage?:string; available?:boolean; usd?:string | null; };
@@ -667,7 +669,7 @@ export function Workbench() {
                 const supplierItem = (order.product === "muse" && order.supplierPlan !== "muse310") || supplierToken || (order.product === "gpt" && !customItem);
                 const fromGeminiStock = order.supplierPlan === "geminiPro3m";
                 const fromLeadxus = (order.supplierPlan!=="museWarranty" && order.supplierProvider === "leadxus") || (supplierToken && canStartDelivery);
-                const canBuyDirect = order.supplierPlan !== "museWarranty" && order.supplierPlan !== "museOld" && order.supplierPlan !== "muse310" && supplierItem && (supplierToken || !fromLeadxus) && !fromGeminiStock && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
+                const canBuyDirect = order.upstreamEnabled!==false && order.supplierPlan !== "museWarranty" && order.supplierPlan !== "museOld" && order.supplierPlan !== "muse310" && supplierItem && (supplierToken || !fromLeadxus) && !fromGeminiStock && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
                 const attention = outcomeUnknown || (order.status === "processing" && status === "attention");
                 return <tr key={order.id} className={attention ? "needs-review" : undefined}>
                   <td className="owner-item">
@@ -727,7 +729,7 @@ export function Workbench() {
                         type="button" className="wb-action wb-send" disabled={!!supplierBusy}
                         onClick={() => void supplierDeliver(order)}>
                         {supplierBusy === order.id ? "正在发货…" : canResumeDelivery ? "继续查询与发货" :
-                          order.supplierPlan === "museWarranty" ? "发新号库存" : order.supplierPlan === "museOld" ? "发老号库存" : supplierToken ? "优先库存并发货" : fromLeadxus ? "询价并发货" : order.product === "muse" ? "优先库存并发货" : (order.supplierPlan === "mailCom" || fromGeminiStock) ? "使用库存发货" : "采购并发邮件"}
+                          order.upstreamEnabled===false ? "使用库存发货" : order.supplierPlan === "museWarranty" ? "优先库存并发货" : order.supplierPlan === "museOld" ? "发老号库存" : supplierToken ? "优先库存并发货" : fromLeadxus ? "询价并发货" : order.product === "muse" ? "优先库存并发货" : (order.supplierPlan === "mailCom" || fromGeminiStock) ? "使用库存发货" : "采购并发邮件"}
                       </button>}
                       {canStartDelivery && canBuyDirect && <button type="button" className="wb-action wb-send"
                         disabled={!!supplierBusy} onClick={() => void supplierDeliver(order, true)}>{supplierToken ? "采购 30 次 CDK 并发货" : "一键采购并发货"}</button>}
@@ -986,6 +988,43 @@ function HongyunPanel({ products }: { products: CatalogProduct[] }) {
   </section>;
 }
 
+function CostEditor({item,close,refresh}:{item:CatalogProduct;close:()=>void;refresh:()=>void}) {
+  const modal=useRef<HTMLDialogElement>(null);
+  const [index,select]=useState(-1);
+  const [value,setValue]=useState(item.provisionalUnitCents==null?"":formatMoney(item.provisionalUnitCents));
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const batch=item.batches[index];
+  const cents=value.trim()===""?null:Math.round(Number(value)*100);
+  useEffect(()=>{const el=modal.current!;el.showModal();return ()=>el.close();},[]);
+  async function save(e:FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true); setError("");
+    try {
+      await api("product-supply",{key:item.key,action:batch?"batch":"cost",product:batch?.product,tradeNo:batch?.tradeNo,unitCents:cents});
+      refresh();close();
+    } catch(err) {setError(err instanceof Error?err.message:"保存失败");setBusy(false);}
+  }
+  return <dialog className="goods-entry" ref={modal} onCancel={e=>{e.preventDefault();if(!busy)close();}}>
+    <header><div><h2>修改成本</h2><p>{item.title}</p></div><button type="button" aria-label="关闭" disabled={busy} onClick={close}>×</button></header>
+    <form onSubmit={save}><fieldset disabled={busy}>
+      <label>修改范围<select value={index} onChange={e=>{
+        const i=Number(e.target.value), b=item.batches[i];
+        const cost=b ? b.low===b.high && b.priced===b.available ? b.low : null : item.provisionalUnitCents;
+        select(i);setValue(cost==null?"":formatMoney(cost));setError("");
+      }}>
+        <option value="-1">商品默认成本 · 仅新订单</option>
+        {item.batches.map((b,i)=><option key={i} value={i}>批次 {i+1} · {b.available} 份 · {b.tradeNo.slice(-12)}</option>)}
+      </select></label>
+      <small>{batch ? "仅修改这批尚未分配的卡密，已有单价也会替换。批次 "+batch.tradeNo : "新订单先按此成本计佣。实际采购或卡密批次成本优先。清空并保存可移除默认值。"}</small>
+      <label>每份成本（元）<input type="number" inputMode="decimal" min="0" max="1000000" step="0.01" required={!!batch} value={value} placeholder="未设置" onChange={e=>setValue(e.target.value)}/></label>
+      {item.priceCents!=null && <p>售价 ¥{formatMoney(item.priceCents)}　分佣前毛利 {cents==null?"待核实":"¥"+formatMoney(item.priceCents-cents)}</p>}
+      {error && <p role="alert">{error}</p>}
+    </fieldset><footer><button type="button" disabled={busy} onClick={close}>取消</button><button className="wb-primary" disabled={busy}>保存成本</button></footer></form>
+  </dialog>;
+}
+
 function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }: {
   products: CatalogProduct[]; other: StockBatch[]; prices: StockResults; busy: boolean;
   checked: number | null; refresh: () => void; inspect: (key: string) => void;
@@ -993,6 +1032,16 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
   const [tab, setTab] = useState("sale");
   const [filter, setFilter] = useState("");
   const [query, setQuery] = useState("");
+  const [editingCost,setEditingCost]=useState<CatalogProduct|null>(null);
+  const [switching,setSwitching]=useState("");
+  async function toggleUpstream(p:CatalogProduct) {
+    const enabled=!p.upstreamEnabled;
+    if (switching || !window.confirm(p.title+"\n"+(enabled?"开启上游后，库存不足时可询价采购。":"关闭后仅用本店库存或手动交付。已提交上游的采购不会撤销。"))) return;
+    setSwitching(p.key);
+    try {await api("product-supply",{key:p.key,action:"upstream",enabled});refresh();}
+    catch(err){window.alert(err instanceof Error?err.message:"操作未确认，请刷新核对");}
+    finally{setSwitching("");}
+  }
   const [entry,setEntry] = useState<{item:CatalogProduct;editing:boolean} | null>(null);
   const [selection, select] = useState<{title:string; batches:StockBatch[]; index:number} | null>(null);
   const category = (p: CatalogProduct) => p.key.startsWith("custom:") ? "自建商品"
@@ -1031,7 +1080,7 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
         })}
         <button aria-pressed={filter==="stock"} onClick={()=>setFilter("stock")}><Warehouse size={15}/>有库存 · {stock.length} 款</button>
       </div>
-      <div className="goods-columns goods-line"><span>商品 / 交付方式</span><span>售价</span><span>销量</span><span><Warehouse size={14}/>本店库存</span><span><ShoppingCart size={14}/>采购成本 / 件</span></div>
+      <div className="goods-columns goods-line"><span>商品 / 交付方式</span><span>售价</span><span>销量</span><span><Warehouse size={14}/>本店库存</span><span><ShoppingCart size={14}/>成本与毛利 / 份</span></div>
       {groups.map((name,i)=>{
         const rows=visible.filter(p=>category(p)===name);
         const Icon=icons[i];
@@ -1042,11 +1091,22 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
             const quote=prices[p.key]?.find(q=>q.goodsNo===p.supplier);
             const state=quote ? stockState(quote) : "unknown";
             const online=p.fulfillment==="leadxus";
+            const fallback=p.provisionalUnitCents;
+            const missing=local?local.available-local.priced:0;
+            const average=local?.available && (!missing || fallback!=null)
+              ? Math.round((local.total+missing*(fallback??0))/local.available) : null;
+            const quoteCents=online && quote?.unitPrice!=null && state==="available" ? Math.round(quote.unitPrice*100):null;
+            const cost=average ?? fallback ?? (local?.available ? null : quoteCents ?? (p.upstreamEnabled===false?null:p.lastCost?.cents));
+            const source=average!=null ? (missing?(local?.priced?"含暂定":"暂定成本"):"库存均价") : fallback!=null?"暂定成本":quoteCents!=null?"上游报价":"最近实付";
+            const profit=cost!=null && p.priceCents!=null ? p.priceCents-cost : null;
             const logo=p.key.startsWith("custom:") ? undefined : catalogIcons[p.category];
-            const method=p.key==="museWarranty"?"仅用本店卡密":p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"16688 手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
+            const method=p.upstreamEnabled===false?(p.key==="museWarranty"?"仅用本店卡密":"本店库存 / 手动交付"):p.key==="museWarranty"?"本店库存优先":p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"16688 手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
             return <article key={p.key} className="goods-line">
               <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
-                <div><strong>{p.title}</strong><small>{method}{p.key.startsWith("custom:") && " · "+p.category}</small></div>
+                <div><strong>{p.title}</strong><small>{method}{p.key.startsWith("custom:") && " · "+p.category}</small>
+                  {p.upstreamEnabled!=null && <button type="button" className="supply-switch" aria-pressed={p.upstreamEnabled} disabled={!!switching} onClick={()=>void toggleUpstream(p)}>
+                    {switching===p.key?"切换中…":p.upstreamEnabled?"上游已开 · 关闭":"上游已关 · 开启"}
+                  </button>}</div>
               </div>
               <div className="goods-money">{p.priceCents!=null ? "¥"+formatMoney(p.priceCents):"—"}</div>
               <div className="goods-sales">{p.sales}</div>
@@ -1061,17 +1121,15 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
                 {p.batches.some(b=>b.expired) && <small className="goods-expired">教程过期 · {p.batches.filter(b=>b.expired).reduce((sum,b)=>sum+b.available,0)} 份暂停</small>}
               </div>
               <div className="goods-price">
+                <b>{cost==null?"成本待补录":source+" ¥"+formatMoney(cost)}</b>
+                <small className="goods-margin" data-loss={profit!=null && profit<0}>毛利 {profit==null?"待核实":"¥"+formatMoney(profit)}{profit!=null && !!p.priceCents && " · "+(100*profit/p.priceCents).toFixed(1)+"%"}</small>
+                <button className="edit-unit-cost" type="button" onClick={()=>setEditingCost(p)}>修改成本</button>
                 {online && <button type="button" title="查看货源" onClick={()=>inspect(p.key)}>
                   <b>{quote?.usd?"$"+quote.usd:busy?"询价中":"查看货源"}</b>
                   <span data-state={state}>{{missing:"上游缺货",available:"上游有货",disabled:"暂停采购",unknown:"待核实"}[state]}</span><ChevronRight size={14}/>
                 </button>}
-                {quote?.unitPrice!=null && <small>约 ¥{quote.unitPrice.toFixed(2)} / 件</small>}
-                {p.provisionalUnitCents!=null && <>
-                  <b>暂定成本 ¥{formatMoney(p.provisionalUnitCents)} / 份</b>
-                  {p.priceCents!=null && <small>分佣前毛利 ¥{formatMoney(p.priceCents-p.provisionalUnitCents)}</small>}
-                </>}
-                {local?.low!=null && local.high!=null ? <small>库存 ¥{formatMoney(local.low)}{local.high!==local.low && "–"+formatMoney(local.high)} · 已记 {local.priced} 份</small>
-                  :p.key==="museWarranty" ? <small>{local?.available?"库存成本待补录":"请补充库存"}</small> :!online && p.provisionalUnitCents==null && (p.lastCost ? <><b>¥{formatMoney(p.lastCost.cents)}</b><small>最近实付 {p.lastCost.recordedAt && date(p.lastCost.recordedAt)}</small></>:<small>暂无记录</small>)}
+                {online && quote?.unitPrice!=null && quoteCents!==cost && <small>上游约 ¥{quote.unitPrice.toFixed(2)} / 份</small>}
+                {missing>0 && <small>库存 {missing} 份未填进价</small>}
               </div>
             </article>;
           })}
@@ -1081,10 +1139,11 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
       {extras.length>0 && (!filter || filter==="stock") && <details className="goods-other" open={!!term}><summary>其他库存 · 未关联或已下架（{extras.length} 批）</summary>
         {extras.map(b=><button key={JSON.stringify([b.product,b.tradeNo])} onClick={()=>open("其他库存",[b])}>{b.product} · {b.tradeNo} · {b.available} 份　查看卡密</button>)}
       </details>}
-      <footer>本店库存仅统计未分配卡密 · 采购价每 30 秒更新{checked && " · "+date(checked)}</footer>
+      <footer>毛利按每份售价减成本计算，未扣佣金和其他费用。库存仅统计未分配卡密 · 上游报价每 30 秒更新{checked && " · "+date(checked)}</footer>
     </section>}
     <div hidden={tab!=="import"}><InventoryManager onChange={refresh}/><GeminiInventoryImport onChange={refresh}/></div>
     {tab==="manage" && <><ProductManager api={api}/><NavigationEditor/></>}
+    {editingCost && <CostEditor item={editingCost} refresh={refresh} close={()=>setEditingCost(null)}/>}
     {entry && <ProductStockDialog item={entry.item} editing={entry.editing} api={api} refresh={refresh} close={()=>setEntry(null)}/>}
     {selection && <StockCards refresh={refresh} key={selection.index} batch={selection.batches[selection.index]} title={selection.title}
       batches={selection.batches} switchBatch={index=>select({...selection,index})} close={()=>select(null)}/>}
@@ -1092,7 +1151,7 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
 }
 
 
-type StockBatch = { expired:boolean; expiresOn:string|null; product:string; tradeNo:string; available:number };
+type StockBatch = { low:number|null; high:number|null; priced:number; expired:boolean; expiresOn:string|null; product:string; tradeNo:string; available:number };
 type StockCard = { id: string; card: string };
 
 function StockCards({ batch, title, batches, switchBatch, close, refresh }: {
@@ -1188,17 +1247,18 @@ function StockCards({ batch, title, batches, switchBatch, close, refresh }: {
 }
 
 function InventoryManager({ onChange }: { onChange: () => void }) {
+  const [price,setPrice]=useState("");
   const [tradeNo, setTradeNo] = useState(""), [message, setMessage] = useState(""), [busy, setBusy] = useState(false);
   async function submit(event: FormEvent) {
     event.preventDefault(); if (!window.confirm("请确认此采购订单中的卡密全部尚未发给任何客户。确认后导入库存？")) return;
     setBusy(true); setMessage("");
-    try { const result = await api("inventory-import", { tradeNo }); setMessage(`商品 ${result.goodsNo}：导入 ${result.added} 份，跳过 ${result.skipped} 份。${result.linked === false ? "该商品尚未关联店铺，库存暂不会自动发货。" : ""}`); setTradeNo(""); onChange(); }
+    try { const result = await api("inventory-import", { tradeNo,unitCents:price?Math.round(Number(price)*100):null });setPrice(""); setMessage(`商品 ${result.goodsNo}：导入 ${result.added} 份，跳过 ${result.skipped} 份。${result.linked === false ? "该商品尚未关联店铺，库存暂不会自动发货。" : ""}`); setTradeNo(""); onChange(); }
     catch (e) { setMessage(e instanceof Error ? e.message : "导入失败"); } finally { setBusy(false); }
   }
   return <section className="wb-visitors">
     <div className="wb-visitor-heading"><div><h2><PackagePlus size={19}/> 采购单入库</h2>
       <p>输入 16688 采购单号，仅导入未交付的卡密。未关联的库存可在「在售商品」底部查看。</p></div></div>
-    <form onSubmit={submit} style={{display:"flex",gap:8,flexWrap:"wrap"}}><input aria-label="16688 采购订单编号" value={tradeNo} onChange={e => setTradeNo(e.target.value)} placeholder="输入 16688 采购订单编号" maxLength={128} required/><button className="wb-primary" disabled={busy}>{busy ? "导入中…" : "导入未使用的采购单"}</button></form>{message && <p role="status">{message}</p>}</section>;
+    <form onSubmit={submit} style={{display:"flex",gap:8,flexWrap:"wrap"}}><input aria-label="16688 采购订单编号" value={tradeNo} onChange={e => setTradeNo(e.target.value)} placeholder="输入 16688 采购订单编号" maxLength={128} required/><input type="number" min="0" step="0.01" aria-label="每份成本" placeholder="每份成本（元）" value={price} onChange={e=>setPrice(e.target.value)}/><button className="wb-primary" disabled={busy}>{busy ? "导入中…" : "导入未使用的采购单"}</button></form>{message && <p role="status">{message}</p>}</section>;
 }
 function historyLabel(state:string) {
   switch(state) {
@@ -1229,6 +1289,7 @@ function CustomerTimeline({order,onClose}:{order:AdminOrder;onClose:()=>void}) {
 }
 
 function GeminiInventoryImport({ onChange }: { onChange: () => void }) {
+  const [price,setPrice]=useState("");
   const [cards, setCards] = useState("");
   const [redeemUrl, setRedeemUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1240,7 +1301,7 @@ function GeminiInventoryImport({ onChange }: { onChange: () => void }) {
     setBusy(true);
     setMessage("");
     try {
-      const result = await api("gemini-inventory", { cards, redeemUrl });
+      const result = await api("gemini-inventory", { cards, redeemUrl,unitCents:price?Math.round(Number(price)*100):null });setPrice("");
       setCards("");
       setMessage("已入库 " + result.added + " 份，跳过 " + result.skipped + " 份。");
       onChange();
@@ -1256,6 +1317,7 @@ function GeminiInventoryImport({ onChange }: { onChange: () => void }) {
     <details className="wb-inventory-details">
       <summary>导入卡密库存</summary>
       <form className="wb-gemini-stock-form" onSubmit={submit}>
+        <label>每份成本（元）<input type="number" min="0" step="0.01" value={price} onChange={e=>setPrice(e.target.value)}/></label>
         <label>兑换地址<input type="url" placeholder="https://" maxLength={500} value={redeemUrl} onChange={event => setRedeemUrl(event.target.value)} required /></label>
         <label>兑换码<textarea rows={4} maxLength={20000} placeholder="每行一张未使用的兑换码，最多 50 张" value={cards} onChange={event => setCards(event.target.value)} required /></label>
         <button type="submit" className="wb-primary" disabled={busy}>{busy ? "正在入库…" : "导入卡密"}</button>
