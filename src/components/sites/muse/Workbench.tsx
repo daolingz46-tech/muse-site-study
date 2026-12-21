@@ -665,8 +665,8 @@ export function Workbench() {
                 const supplierToken = order.product === "muse-token" && order.title === "Muse Token · 300亿 Token";
                 const supplierItem = (order.product === "muse" && order.supplierPlan !== "muse310") || supplierToken || (order.product === "gpt" && !customItem);
                 const fromGeminiStock = order.supplierPlan === "geminiPro3m";
-                const fromLeadxus = order.supplierProvider === "leadxus" || (supplierToken && canStartDelivery);
-                const canBuyDirect = order.supplierPlan !== "museOld" && order.supplierPlan !== "muse310" && supplierItem && (supplierToken || !fromLeadxus) && !fromGeminiStock && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
+                const fromLeadxus = (order.supplierPlan!=="museWarranty" && order.supplierProvider === "leadxus") || (supplierToken && canStartDelivery);
+                const canBuyDirect = order.supplierPlan !== "museWarranty" && order.supplierPlan !== "museOld" && order.supplierPlan !== "muse310" && supplierItem && (supplierToken || !fromLeadxus) && !fromGeminiStock && (order.product !== "gpt" || (!!order.supplierPlan && order.supplierPlan !== "mailCom"));
                 const attention = outcomeUnknown || (order.status === "processing" && status === "attention");
                 return <tr key={order.id} className={attention ? "needs-review" : undefined}>
                   <td className="owner-item">
@@ -726,7 +726,7 @@ export function Workbench() {
                         type="button" className="wb-action wb-send" disabled={!!supplierBusy}
                         onClick={() => void supplierDeliver(order)}>
                         {supplierBusy === order.id ? "正在发货…" : canResumeDelivery ? "继续查询与发货" :
-                          order.supplierPlan === "museOld" ? "发老号库存" : supplierToken ? "优先库存并发货" : fromLeadxus ? "询价并发货" : order.product === "muse" ? "优先库存并发货" : (order.supplierPlan === "mailCom" || fromGeminiStock) ? "使用库存发货" : "采购并发邮件"}
+                          order.supplierPlan === "museWarranty" ? "发新号库存" : order.supplierPlan === "museOld" ? "发老号库存" : supplierToken ? "优先库存并发货" : fromLeadxus ? "询价并发货" : order.product === "muse" ? "优先库存并发货" : (order.supplierPlan === "mailCom" || fromGeminiStock) ? "使用库存发货" : "采购并发邮件"}
                       </button>}
                       {canStartDelivery && canBuyDirect && <button type="button" className="wb-action wb-send"
                         disabled={!!supplierBusy} onClick={() => void supplierDeliver(order, true)}>{supplierToken ? "采购 30 次 CDK 并发货" : "一键采购并发货"}</button>}
@@ -1041,7 +1041,7 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
             const state=quote ? stockState(quote) : "unknown";
             const online=p.fulfillment==="leadxus";
             const logo=p.key.startsWith("custom:") ? undefined : catalogIcons[p.category];
-            const method=p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"16688 手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
+            const method=p.key==="museWarranty"?"仅用本店卡密":p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"16688 手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
             return <article key={p.key} className="goods-line">
               <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
                 <div><strong>{p.title}</strong><small>{method}{p.key.startsWith("custom:") && " · "+p.category}</small></div>
@@ -1065,7 +1065,7 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
                 </button>}
                 {quote?.unitPrice!=null && <small>约 ¥{quote.unitPrice.toFixed(2)} / 件</small>}
                 {local?.low!=null && local.high!=null ? <small>库存 ¥{formatMoney(local.low)}{local.high!==local.low && "–"+formatMoney(local.high)} · 已记 {local.priced} 份</small>
-                  :!online && (p.lastCost ? <><b>¥{formatMoney(p.lastCost.cents)}</b><small>最近实付 {p.lastCost.recordedAt && date(p.lastCost.recordedAt)}</small></>:<small>暂无记录</small>)}
+                  :p.key==="museWarranty" ? <small>{local?.available?"库存成本待补录":"请补充库存"}</small> :!online && (p.lastCost ? <><b>¥{formatMoney(p.lastCost.cents)}</b><small>最近实付 {p.lastCost.recordedAt && date(p.lastCost.recordedAt)}</small></>:<small>暂无记录</small>)}
               </div>
             </article>;
           })}

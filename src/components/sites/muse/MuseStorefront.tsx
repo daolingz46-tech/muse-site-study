@@ -961,7 +961,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 logo="muse-logo.svg"
                 amountCents={accountPriceCents}
                 details={newAccountDetails}
-                status={stock.museAccount === false ? "核款后由店主安排发货" : undefined}
+                status={stock.museAccount === false ? "库存不足，需等店主补货" : undefined}
                 onChoose={() => { setAccountPlan("warranty"); setError(""); }}
               />
               <ProductOfferCard onBuy={openCheckout}
