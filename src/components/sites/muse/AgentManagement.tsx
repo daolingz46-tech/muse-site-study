@@ -14,7 +14,7 @@ type ProductRate = { agentId: string; productKey: string; rateBps: number };
 type AgentData = { rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
 type Api = (path: string, input?: unknown) => Promise<unknown>;
 type Withdrawal = { id: string; agentId: string; agentName: string; amountCents: number; status: string; requestedAt: number; approvedAt: number | null; dueAt: number | null; paidAt: number | null; payoutMethod: "alipay" | "wechat" | null; payoutCodeId:string|null };
-type Commission = { orderId: string; code: string; agentName: string; amountCents: number | null; payoutInFlight: boolean; state: "active" | "held" | "refunded" | "unconfigured" };
+type Commission = { orderId: string; code: string; title: string; saleCents: number; agentName: string; amountCents: number | null; payoutInFlight: boolean; state: "active" | "held" | "refunded" | "unconfigured" | "unpaid" | "review" };
 type AgentOrderDetail = { code:string; title:string; status:string; amountCents:number; target:string; contactEmail:string|null; createdAt:number; paidAt:number|null; completedAt:number|null; commissionCents:number|null; settlement:string; availableAt:number|null };
 function agentActionError(cause: unknown, fallback: string) {
   return cause instanceof Error && "status" in cause && cause.status === 401 ? "工作台登录已过期，请重新登录。" : fallback;
@@ -48,11 +48,15 @@ function AgentOrders({ agent, api }: { agent:Agent; api:Api }) {
   </details>;
 }
 
-function CommissionControls() {
+function CommissionControls({onRefund}: {onRefund:()=>void}) {
   const [code, setCode] = useState(""), [reason, setReason] = useState("");
   const [commission, setCommission] = useState<Commission | null>(null), [searched, setSearched] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
-  const states: Record<Commission["state"], string> = { active: "正常", held: "已冻结", refunded: "已退款冲正", unconfigured: "未配置，需核查" };
+  const states: Record<Commission["state"], string> = {
+    active: "正常", held: "已冻结", refunded: "已退款冲正", unconfigured: "下单时未配置佣金",
+    unpaid: "尚未核实收款，无法登记退款", review: "订单或佣金金额异常，请先核对账本",
+  };
+  const refundOnly = commission?.state === "unconfigured";
   async function lookup(orderCode: string) {
     const data = await ownerApi(`commission?code=${encodeURIComponent(orderCode)}`) as { commission: Commission | null };
     setCommission(data.commission); setSearched(true);
@@ -71,24 +75,37 @@ function CommissionControls() {
     const note = reason.trim();
     if (note.length < 10 || note.length > 500) { setError("请填写 10 至 500 字的操作原因。"); return; }
     const actionText = operation === "hold" ? "冻结" : operation === "release" ? "解除冻结" : "确认退款冲正";
-    const warning = operation === "refund" ? "退款冲正后不可在此直接恢复，请确认客户退款已核实。" : operation === "hold" ? "冻结后，该订单佣金将暂停结算。" : "解除冻结后，佣金将按规则重新参与结算。";
+    const warning = operation === "refund"
+      ? (refundOnly ? "本单未计佣，代理余额不变。" : "") + "请确认已向客户退款。此操作只处理佣金，不会向客户转账，确认后无法直接恢复。"
+      : operation === "hold" ? "冻结后，该订单佣金将暂停结算。" : "解除冻结后，佣金将按规则重新参与结算。";
     if (!window.confirm(`确认对订单 ${commission.code} 执行“${actionText}”？${warning}`)) return;
     setBusy(true); setError(""); setNotice("");
     try {
       await ownerApi("commission-action", { orderId: commission.orderId, action: operation, reason: note, requestId: crypto.randomUUID() });
-      await lookup(commission.code); setReason(""); setNotice("佣金状态已更新。");
+      if (operation==="refund") onRefund();
+      await lookup(commission.code); setReason(""); setNotice(refundOnly ? "已登记退款冲正，扣回 ¥0.00，代理余额不变。" : "佣金状态已更新。");
     } catch { setCommission(null); setSearched(false); setError("操作结果未确认。请先重新查询订单状态核对，确认后再决定是否继续，系统不会自动重试。"); }
     finally { setBusy(false); }
   }
   return <div id="commission-review" className="wb-commission-controls"><h3>订单佣金风险管理</h3><p className="wb-agent-help">按平台订单码查询。退款冲正不能直接恢复，请核实后操作。</p>
-    <form className="wb-commission-search" onSubmit={search}><label>4 位订单码<input value={code} onChange={event => { setCode(event.target.value); setCommission(null); setSearched(false); }} inputMode="numeric" pattern="[0-9]{4}" maxLength={4} placeholder="例如 0123" required/></label><button className="wb-action" disabled={busy}>查询</button></form>
+    <form className="wb-commission-search" onSubmit={search}><label>4 位订单码<input disabled={busy} value={code} onChange={event => { setCode(event.target.value); setCommission(null); setSearched(false); setReason(""); setNotice(""); setError(""); }} inputMode="numeric" pattern="[0-9]{4}" maxLength={4} placeholder="例如 0123" required/></label><button className="wb-action" disabled={busy}>查询</button></form>
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-agent-success" role="status">{notice}</p>}
     {searched && !commission && <p className="wb-agent-help">未找到该订单对应的代理佣金。</p>}
-    {commission && <div className="wb-commission-result"><p><strong>订单 {commission.code} · 代理 {commission.agentName}</strong></p><p>订单佣金 {commission.amountCents == null ? "成本待核实" : "¥" + formatMoney(commission.amountCents)} · 状态：{states[commission.state] || "未知，请核查"}</p>
+    {commission && <div className="wb-commission-result">
+      <p><strong>订单 {commission.code} · 代理 {commission.agentName}</strong></p>
+      <p>{commission.title} · 订单金额 ¥{formatMoney(commission.saleCents)}</p>
+      <p>订单佣金 {commission.amountCents == null ? "成本待核实" : "¥" + formatMoney(commission.amountCents)} · {states[commission.state] || "未知，请核查"}</p>
       {commission.payoutInFlight && <p className="wb-error" role="alert"><strong>该代理有提现正在打款或等待核查，暂不能冻结、解冻或退款冲正。</strong> 这些操作不能撤回外部转账，请先核对流水并处理完相关提现，再重新查询。</p>}
-      {commission.state === "unconfigured" && <p className="wb-error">佣金未配置，暂不可操作，请联系店主核查。</p>}
+      {refundOnly && <p className="wb-agent-help">本单没有佣金入账。若已向客户退款，可在此登记冲正，扣回 ¥0.00。此操作不会补发佣金或向客户转账。</p>}
       {commission.state === "refunded" && <p className="wb-agent-help">此佣金已退款冲正，不可直接恢复。</p>}
-      {(commission.state === "active" || commission.state === "held") && <><label>操作原因（10 至 500 字）<textarea value={reason} onChange={event => setReason(event.target.value)} minLength={10} maxLength={500}/></label><div className="wb-withdrawal-actions">{commission.state === "active" ? <button className="wb-action" type="button" disabled={busy || commission.payoutInFlight} onClick={() => void action("hold")}>冻结佣金</button> : <button className="wb-action" type="button" disabled={busy || commission.payoutInFlight} onClick={() => void action("release")}>解除冻结</button>}<button className="wb-action" type="button" disabled={busy || commission.payoutInFlight} onClick={() => void action("refund")}>确认退款冲正</button></div></>}
+      {(commission.state === "active" || commission.state === "held" || refundOnly) && <>
+        <label>操作原因（10 至 500 字）<textarea disabled={busy} value={reason} onChange={event => setReason(event.target.value)} minLength={10} maxLength={500}/></label>
+        <div className="wb-withdrawal-actions">
+          {commission.state === "active" && <button className="wb-action" type="button" disabled={busy || commission.payoutInFlight} onClick={() => void action("hold")}>冻结佣金</button>}
+          {commission.state === "held" && <button className="wb-action" type="button" disabled={busy || commission.payoutInFlight} onClick={() => void action("release")}>解除冻结</button>}
+          <button className="wb-action" type="button" disabled={busy || commission.payoutInFlight} onClick={() => void action("refund")}>{refundOnly ? "登记退款冲正（¥0.00）" : "确认退款冲正"}</button>
+        </div>
+      </>}
     </div>}
   </div>;
 }
@@ -277,7 +294,7 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
   const agents = data?.agents || [];
   const visibleAgents = agents.filter(agent => agent.name.toLowerCase().includes(search.trim().toLowerCase()));
   return <section className="wb-visitors wb-agents" id="agent-management" aria-label="代理管理">
-    <WorkspaceView active={view==="commission-review"}><CommissionControls/><RefundedOrders api={api}/></WorkspaceView>
+    <WorkspaceView active={view==="commission-review"}><CommissionControls onRefund={()=>void load()}/><RefundedOrders api={api}/></WorkspaceView>
     <WorkspaceView active={view==="payout-review"}><WithdrawalManagement/></WorkspaceView>
     {view==="agent-list" && <>
     <div className="wb-visitor-heading"><div><h2 id="agent-heading">代理概览</h2><p>管理代理、推广链接与每个商品的佣金规则。</p></div><button className="wb-action" type="button" onClick={() => void load()} disabled={busy}>刷新</button></div>

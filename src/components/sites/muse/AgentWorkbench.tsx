@@ -11,7 +11,7 @@ import {
   FileImage, HandCoins, Link2, LogOut, MessageCircle, ReceiptText, RefreshCw, Search,
   ShieldCheck, Smartphone, Store, Tags, Users, UploadCloud, Wallet,
 } from "lucide-react";
-import { memberShare, type EarningsEstimate, type ShareMode } from "@/lib/agent-earnings";
+import { catalogEarnings, memberShare, type AgentPrice, type EarningsEstimate, type ShareMode } from "@/lib/agent-earnings";
 import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
 
@@ -74,7 +74,6 @@ function recoverWithdrawal(agentId: string): PendingWithdrawal | null {
 const withdrawalStatus: Record<string, string> = { pending: "待店主审核", approved: "已批准，等待人工打款", paying: "打款处理中", paid: "已打款", rejected: "已拒绝", unknown: "待店主核实" };
 
 
-type AgentPrice = { available?: boolean; details?: readonly string[]; splitBps?:number|null; rateBps?: number; productKey: string; name: string; priceCents: number; category: string; commissionCents: number | null };
 
 function PushGuide() {
   return <details className="agent-push-guide">
@@ -175,9 +174,10 @@ type TeamData = {
   products:Pick<AgentPrice,"name"|"priceCents"|"productKey">[];
 };
 
-const estimateLabels = {quote:"当前报价",stock:"库存均价",history:"历史采购价",fixed:"固定佣金",missing:"成本或佣金待确认"};
+const estimateLabels = {quote:"当前报价",stock:"库存均价",history:"历史采购价",fixed:"固定佣金",missing:"暂无法估算"};
+const missingLabels = {unset:"未设佣金",upstream:"上级未配置",cost:"待核成本",review:"待核佣金"};
 
-function useEstimates(agentId:string, enabled:boolean) {
+function useEstimates(agentId:string, enabled:boolean, revision="") {
   const [items,setItems]=useState<EarningsEstimate[]>([]);
   const [status,setStatus]=useState("正在估算…");
   useEffect(()=>{
@@ -198,7 +198,7 @@ function useEstimates(agentId:string, enabled:boolean) {
     const timer=setInterval(load,60000);
     document.addEventListener("visibilitychange",load);
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
-  },[agentId,enabled]);
+  },[agentId,enabled,revision]);
   return {items,status};
 }
 
@@ -231,7 +231,7 @@ function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview}:{
     const give=amount==null?null:preview===null?saved:memberShare(amount,"percent",preview);
     return <div className="team-summary">
       {item}
-      <div>{amount!=null && give!=null ? <>给二级 {money(give)}<strong>自己留 {money(amount-give)}</strong></> : "暂无预估"}</div>
+      <div>{amount!=null && give!=null ? <><small>总佣金 {money(amount)}</small><br/>给二级 {money(give)}<strong>自己留 {money(amount-give)}</strong></> : estimate?.reason ? missingLabels[estimate.reason] : status}</div>
       {preview===null ? <button className="agent-secondary" disabled={busy} onClick={()=>setEditing(true)}>{rule?"修改":"设置"}</button> : <span>试算 {preview/100}%</span>}
     </div>;
   }
@@ -251,7 +251,7 @@ function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview}:{
       required value={input} onChange={e=>setInput(e.target.value)}/>
     <button className="agent-secondary" disabled={busy || !valid || !changed}>保存</button>
     <div className="agent-trial" aria-live="polite">
-      <small>{estimate?estimateLabels[estimate.source]:status}　{changed?"未保存试算":"按 1 件预估"}
+      <small>{estimate?.reason?missingLabels[estimate.reason]:estimate?estimateLabels[estimate.source]:status}　{changed?"未保存试算":"按 1 件预估"}
         {changed && pool!=null && "　原规则自己留 "+money(pool-saved)}</small>
       {estimate?.cents==null && <label>假设分配前能赚（仅试算）
         <input type="number" min="0" step="0.01" inputMode="decimal" placeholder="输入金额" value={trial} onChange={e=>setTrial(e.target.value)}/>
@@ -461,69 +461,130 @@ async function loadAgentDashboard() {
     nextWithdrawals:member?[]:readWithdrawals(withdrawals,current.id)};
 }
 
+function catalogRule(item: AgentPrice, member: boolean) {
+  if (member && item.splitBps!=null) return "一级佣金的 "+item.splitBps/100+"%";
+  if (!member && item.rateBps!=null) return "毛利的 "+item.rateBps/100+"%";
+  if (item.commissionCents==null) return member ? "待一级设置" : "待店主设置";
+  return member ? "每件最高 "+money(item.commissionCents) : "每单固定 "+money(item.commissionCents);
+}
+
 function AgentCatalog({agent}:{agent:Agent}) {
   const member=agent.role==="member";
-  const estimates=useEstimates(agent.id,member || agent.role==="partner");
+  const partner=agent.role==="partner";
   const [prices, setPrices] = useState<AgentPrice[] | null>(null);
+  const [team,setTeam]=useState<TeamData|null>(null);
+  const [channel,setChannel]=useState("");
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
+  const [category,setCategory]=useState("");
+  const [byIncome,setByIncome]=useState(false);
+  const revision=JSON.stringify(prices?.map(p=>[p.productKey,p.priceCents,p.rateBps,p.splitBps,p.commissionCents]));
+  const estimates=useEstimates(agent.id,!!prices && (member || prices.some(p=>p.rateBps!=null)),revision);
   useEffect(() => {
-    let active = true;
+    let active = true, running=false;
     const load = async () => {
+      if (running || document.hidden) return;
+      running=true;
       try {
-        const data = await agentRequest("/api/agent/prices") as { items: AgentPrice[] };
-        if (!Array.isArray(data?.items)) throw new Error("缺少商品信息");
-        if (active) { setPrices(data.items); setFailed(false); }
-      } catch { if (active) setFailed(true); }
+        const [data,group] = await Promise.all([
+          agentRequest("/api/agent/prices") as Promise<{agentId:string;items:AgentPrice[]}>,
+          partner ? agentRequest("/api/agent/team") as Promise<TeamData> : null,
+        ]);
+        if (data.agentId!==agent.id || !Array.isArray(data.items) || (partner && group?.agentId!==agent.id)) throw new Error();
+        if (active) { setPrices(data.items); setTeam(group); setFailed(false); }
+      } catch { if (active) {setFailed(true); setPrices(null); setTeam(null);} }
+      finally {running=false;}
     };
     void load();
-    const refresh = () => { if (!document.hidden) void load(); };
-    const timer = window.setInterval(refresh, 10000);
-    document.addEventListener("visibilitychange", refresh);
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, []);
-  const matching = prices?.filter(item => ([item.category, item.name, ...(item.details ?? [])].join(" ")).toLowerCase().includes(query.trim().toLowerCase())) ?? [];
-  const groups = new Map<string, AgentPrice[]>();
-  for (const item of matching) {
-    const group = groups.get(item.category);
-    if (group) group.push(item);
-    else groups.set(item.category, [item]);
-  }
+    const timer = window.setInterval(load, 10000);
+    document.addEventListener("visibilitychange", load);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", load); };
+  }, [agent,partner]);
+
+  const members=team?.members.filter(m=>m.status==="active") ?? [];
+  const selected=members.find(m=>m.id===channel);
+  const categories=Array.from(new Set(prices?.map(p=>p.category)));
+  const currentCategory=categories.includes(category)?category:"";
+  const rows=(prices ?? []).filter(item=>
+    (!currentCategory || item.category===currentCategory) &&
+    [item.category,item.name,...(item.details ?? [])].join(" ").toLowerCase().includes(query.trim().toLowerCase())
+  ).map(item=>{
+    const estimate=catalogEarnings(item,member,estimates.items);
+    const pool=estimate?.cents;
+    const split=selected && team?.rules.find(r=>r.memberId===selected.id && r.productKey===item.productKey);
+    const give=pool!=null && split ? memberShare(pool,split.mode,split.value) : 0;
+    return {item,estimate,pool,split,give,net:pool==null?null:pool-give};
+  });
+  if (byIncome) rows.sort((a,b)=>(b.net ?? -1)-(a.net ?? -1));
+
   return <section className="agent-card" id="agent-catalog">
     <div className="agent-card-heading">
-      <h2><Tags/>{member?"统一售价与我的佣金":"商品价格与佣金"}</h2>
-      <label className="agent-search"><Search/><input type="search" aria-label="搜索推广商品" value={query} onChange={event => setQuery(event.target.value)} placeholder="输入商品名或分类"/></label>
+      <h2><Tags/>商品佣金 <small>按一单 1 件计算</small></h2>
+      {partner && members.length>0 && <label className="catalog-channel">推广来源
+        <select value={selected?.id ?? ""} onChange={e=>setChannel(e.target.value)}>
+          <option value="">我直接推广</option>
+          {members.map(m=><option key={m.id} value={m.id}>二级代理 · {m.name}</option>)}
+        </select>
+      </label>}
     </div>
-    <p className="agent-hint">{member?"由一级合伙人直接给你结算。比例按一级本单佣金计算，固定金额按件计算，总额不超过一级本单佣金。以下单时设置为准。":"毛利分佣按整单成交额扣除实际采购成本后计算，亏损不计佣金。比例以下单时为准，成本待核实时暂不结算。"}</p>
+    <p className="agent-hint">{member
+      ? "一级代理向你结算，分成最多为一级本单佣金。"
+      : selected ? "平台将总佣金结给你。你支付二级分成后，剩余金额归你。未设分成时全部归你。"
+      : "毛利等于成交额减去实际采购成本。按毛利分佣时，亏损不计佣金。"} 预估金额供参考，实际按下单时的规则结算。</p>
+    <div className="catalog-tools">
+      <label className="agent-search"><Search/><input type="search" aria-label="搜索推广商品" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索商品名或分类"/></label>
+      <select aria-label="商品分类" value={currentCategory} onChange={e=>setCategory(e.target.value)}>
+        <option value="">全部分类</option>
+        {categories.map(c=><option key={c}>{c}</option>)}
+      </select>
+      <button type="button" className="agent-secondary" aria-pressed={byIncome} onClick={()=>setByIncome(v=>!v)}>收益从高到低</button>
+    </div>
     {failed && <p className="agent-error" role="alert">暂时无法更新商品信息，系统将自动重试。</p>}
     {!prices && !failed && <p role="status">正在读取商品…</p>}
-    {prices && !matching.length && <div className="agent-empty">{prices.length ? "没有匹配的商品" : "暂无推广商品"}</div>}
-    {[...groups].map(([category, items]) => <div className="agent-category" key={category}>
-      <h3>{category}</h3>
-      <div className="agent-price-grid">{items.map(item => {
-        const estimate=estimates.items.find(i=>i.productKey===item.productKey && i.priceCents===item.priceCents);
-        return <article key={item.productKey}>
-        <strong>{item.name}</strong>
-        {item.available != null && <b className="agent-stock-label" data-ready={!failed && item.available}>
-          {failed ? "库存待确认" : item.available ? "有货" : "售罄"}
-        </b>}
-        {item.details?.map(detail => <span key={detail}>{detail}</span>)}
-        <span>售价 {money(item.priceCents)}</span>
-        <span>{member ? <b>{item.splitBps != null ? "一级佣金的 "+item.splitBps/100+"%" : item.commissionCents==null?"未设置佣金":money(item.commissionCents)+" / 件"}</b> : item.rateBps != null ? <>毛利分佣 <b>{item.rateBps / 100}%</b></> : <>每单佣金 <b>{item.commissionCents === null ? "店主尚未设置" : money(item.commissionCents)}</b></>}</span>
-        {(member || agent.role==="partner") && <strong className="agent-estimate">
-          {estimate?.cents!=null ? <>预计{member?"我能赚":"直推收益"} {money(estimate.cents)} / 件 <small>按{estimateLabels[estimate.source]}</small></>
-            : estimate?"暂无收益预估":estimates.status}
-        </strong>}
-      </article>;})}</div>
-    </div>)}
+    {prices && !rows.length && <div className="agent-empty">{prices.length ? "没有匹配的商品" : "暂无推广商品"}</div>}
+    {!!rows.length && <table className="catalog-list" data-team={!!selected} aria-label="商品单件佣金">
+      <thead><tr>
+        <th scope="col">商品</th><th scope="col">售价</th><th scope="col">{selected?"总佣金":"分佣规则"}</th>
+        {selected && <th scope="col">给二级</th>}
+        <th scope="col">{selected?"我留多少":"我能赚"}</th>
+      </tr></thead>
+      <tbody>{rows.map(({item,estimate,pool,split,give,net})=>{
+        const missing=estimate?.reason;
+        const variable=estimate && estimate.source!=="fixed" && estimate.source!=="missing";
+        return <tr key={item.productKey}>
+          <th scope="row">
+            <strong>{item.name}</strong>
+            <div className="catalog-meta">
+              <span>{item.category}</span>
+              {item.available!=null && <span data-stock={item.available}>{item.available?"有货":"售罄"}</span>}
+              {!!item.details?.length && <details><summary>商品说明</summary>{item.details.map(d=><p key={d}>{d}</p>)}</details>}
+            </div>
+          </th>
+          <td className="catalog-price"><small>售价 </small>{money(item.priceCents)}</td>
+          <td className="catalog-rule">
+            {selected && <><small>总佣金 </small><b>{pool!=null?money(pool):"—"}</b></>}
+            <span>{catalogRule(item,member)}</span>
+          </td>
+          {selected && <td className="catalog-share">
+            <small>给二级 </small><b>{!split?"未设分成":pool==null?"—":money(give)}</b>
+            {split && <span>{split.mode==="percent"?"总佣金的 "+split.value/100+"%":"每件最高 "+money(split.value)}</span>}
+          </td>}
+          <td className="agent-estimate" data-type={net==null?"missing":net===0?"zero":"amount"}>
+            <small className="catalog-mobile-label">{selected?"我留多少":"我能赚"}</small>
+            <strong>{net!=null ? money(net) : missing ? missingLabels[missing] : estimates.status}</strong>
+            {net!=null && <small>{variable?"按"+estimateLabels[estimate.source]+"预估":net===0?"本单无收益":"按固定金额"}</small>}
+          </td>
+        </tr>;
+      })}</tbody>
+    </table>}
   </section>;
 }
 
 function commissionLabel(order: AgentOrder, member:boolean) {
-  if (order.ruleVersion === 0 || order.commissionState==="unconfigured") return "未配置佣金";
-  if (order.commissionState === "review") return "佣金待店主核查";
+  if (order.commissionState === "refunded") return order.ruleVersion===0 ? "已登记退款 · 无佣金扣回" : "佣金已冲正";
   if (order.commissionState === "hold") return "佣金已冻结";
-  if (order.commissionState === "refunded") return "佣金已冲正";
+  if (order.commissionState === "review") return "佣金待店主核查";
+  if (order.ruleVersion === 0 || order.commissionState==="unconfigured") return "下单时未配置佣金";
   if (order.commissionCents === null) return "成本待核实，暂不结算";
   if (member) return order.commissionState==="awaiting"?"等待核款及交付":"一级应付 "+money(order.commissionCents);
   const stage = order.commissionState === "pending" ? "待结算（T+1）" : order.commissionState === "matured" ? "已到结算日" : "等待核款及交付";
@@ -574,7 +635,7 @@ function OrderHistory({ orders,member,partner }: { orders: AgentOrder[];member:b
           <span>{commissionLabel(order,member)}</span>
           {order.memberName && <span>二级代理 {order.memberName}</span>}
           {order.splitMode && <span>{order.splitMode==="fixed"?money(order.splitValue ?? 0)+" × "+order.quantity+" 件":"按一级佣金的 "+(order.splitValue ?? 0)/100+"%"}</span>}
-          {order.memberName && !order.splitMode && <span>未设置二级佣金</span>}
+          {order.memberName && !order.splitMode && order.commissionState!=="refunded" && <span>下单时未设置二级佣金</span>}
           {partner && !order.memberName && <span>本人直推</span>}
           {partner && order.commissionCents!=null && ["pending","matured"].includes(order.commissionState) &&
             <EarningsRow pool={order.commissionCents} share={order.memberCents ?? 0}/>}

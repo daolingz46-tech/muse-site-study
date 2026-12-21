@@ -1060,6 +1060,32 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/owner-commission-action",{orderId:preRefund.id,action:"refund",reason:"客户退款已经确认并需要冲正",requestId:randomUUID()},session)).status,200);
     assert.equal((await call("/api/agent/balance",undefined,secondLogin.cookie)).data.availableCents,0);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_ledger WHERE orderId=?").bind(preRefund.id).first()).n,0);
+    await context.test("未配置佣金的已收款订单可登记退款，仅写一次冲正记录且不动余额",async()=>{
+      const lookup=async()=> (await call("/api/admin/owner-commission?code="+unset.code,undefined,session)).data.commission;
+      const request={...refund,orderId:unset.id,requestId:randomUUID()};
+      const send=(input=request)=>call("/api/admin/owner-commission-action",input,session);
+      assert.equal((await lookup()).state,"unpaid");
+      assert.equal((await send()).status,409);
+      assert.equal((await call("/api/admin/update",{id:unset.id,action:"confirm"},session)).status,200);
+      assert.equal((await call("/api/admin/update",{id:unset.id,action:"complete",checked:true},session)).status,200);
+      const item=await lookup();
+      assert.equal(item.state,"unconfigured");
+      assert.equal(item.amountCents,0);
+      assert.equal((await call("/api/admin/owner-commission-action",request,secondLogin.cookie)).status,401);
+      for (const action of ["hold","release"]) assert.equal((await send({...request,action})).status,409);
+      assert.equal((await send({...request,reason:"短"})).status,400);
+      const before=(await call("/api/agent/balance",undefined,secondLogin.cookie)).data;
+      assert.equal((await send()).status,200);
+      assert.equal((await send()).data.replay,true);
+      assert.equal((await send({...request,requestId:randomUUID()})).status,409);
+      assert.equal((await lookup()).state,"refunded");
+      const history=(await call("/api/agent/orders",undefined,secondLogin.cookie)).data.orders;
+      assert.equal(history.find(o=>o.code===unset.code).commissionState,"refunded");
+      assert.deepEqual((await call("/api/agent/balance",undefined,secondLogin.cookie)).data,before);
+      assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_ledger WHERE orderId=?").bind(unset.id).first()).n,0);
+      assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM commission_control_audit WHERE orderId=? AND applied=1 AND stateAfter='refunded'").bind(unset.id).first()).n,1);
+      assert.equal((await db.prepare("SELECT status FROM orders WHERE id=?").bind(unset.id).first()).status,"complete");
+    });
     await call("/api/admin/agent-rule",{productKey:"museAccount",amountCents:400},session);
     assert.equal((await db.prepare("SELECT commissionCents FROM agent_order_attribution WHERE orderId=?").bind(orders[0].data.id).first()).commissionCents,200);
     await db.prepare("DELETE FROM rate_limits").run();
@@ -1071,6 +1097,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const price = (await call("/api/agent/prices",undefined,login.cookie)).data.items[0];
     assert.equal(price.rateBps,1234);
     assert.equal(price.commissionCents,null);
+    const direct=(await call("/api/agent/estimates",undefined,login.cookie)).data;
+    assert.equal(direct.agentId,created.data.id);
+    assert.deepEqual(direct.items.find(i=>i.productKey==="museAccount").rule,{mode:"percent",value:1234});
+    assert.doesNotMatch(JSON.stringify(direct),/costCents|supplier|memberCents/);
     const items = (await call("/api/agent/prices",undefined,login.cookie)).data.items;
     assert.equal(items.find(p=>p.productKey==="muse-token:10").commissionCents,100);
     assert.equal((await call("/api/admin/agent-rate",{id:created.data.id,rateBps:2000},session)).status,400);
@@ -1098,7 +1128,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await snapshot()).commissionCents,99);
     const next = (await call("/api/orders",{...checkout,requestId:randomUUID()})).data;
     assert.equal((await db.prepare("SELECT commissionCents FROM agent_order_commissions WHERE orderId=?").bind(next.id).first()).commissionCents,400);
-    await context.test("二级专属链接按件或按一级佣金分账，只有一级入账",async()=>{
+    await context.test("二级专属链接按件或按一级佣金分账，只有一级入账",async teamContext=>{
       await db.prepare("DELETE FROM rate_limits").run();
       const team="/api/agent/team";
       assert.equal((await call(team,undefined,login.cookie)).status,403);
@@ -1202,6 +1232,33 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(splits.filter(r=>r.memberId===member.id && r.mode==="percent" && r.value===2500).length,productKeys.length);
       assert.equal((await manage(rule)).status,200);
       assert.deepEqual((await call("/api/agent/orders",undefined,child.cookie)).data.orders.map(o=>o.commissionCents).sort((a,b)=>a-b),[80,160,240]);
+      await teamContext.test("二级估算区分缺分成、缺上级佣金和缺完整成本，不向二级公开一级比例",async()=>{
+        const estimate=async()=> (await call("/api/agent/estimates",undefined,child.cookie)).data.items.find(i=>i.productKey==="muse310");
+        // Start this member with just the rule under test, without quoting unrelated products.
+        await db.prepare("DELETE FROM agent_team_rules WHERE memberId=?").bind(member.id).run();
+        assert.equal((await estimate()).reason,"unset");
+        await db.prepare("DELETE FROM agent_product_rates WHERE productKey='muse310' AND agentId=?").bind(parent).run();
+        assert.equal((await manage({...rule,productKey:"muse310",mode:"percent",value:2500})).status,200);
+        assert.equal((await estimate()).reason,"upstream");
+        const order=(await call("/api/orders",{...checkout,planId:"muse310",referralCode:member.referralCode,requestId:randomUUID()})).data;
+        await db.prepare("UPDATE orders SET status='complete',paidAt=?,completedAt=? WHERE id=?").bind(Date.now(),Date.now(),order.id).run();
+        await db.prepare("INSERT INTO order_procurement_cost(orderId,goodsNo,costCents,source,updatedAt) VALUES(?,'test',450,'supplier',?)").bind(order.id,Date.now()).run();
+        assert.equal((await ownerRate(parent,7500)).status,200);
+        assert.equal((await estimate()).reason,"cost");
+        assert.equal((await call("/api/admin/order-cost",{id:order.id,supplierName:"fixture",costCents:3500},session)).status,200);
+        const result=await estimate();
+        assert.deepEqual(result.rule,{mode:"percent",value:2500});
+        assert.equal(result.source,"history");
+        assert.equal(result.cents,375);
+        const action={orderId:order.id,action:"refund",reason:"已核实退款，仅登记零佣金冲正",requestId:randomUUID()};
+        assert.equal((await call("/api/admin/owner-commission-action",action,session)).status,200);
+        for (const cookie of [child.cookie,login.cookie]) {
+          const record=(await call("/api/agent/orders",undefined,cookie)).data.orders.find(o=>o.code===order.code);
+          assert.equal(record.commissionState,"refunded");
+          assert.equal(record.ruleVersion,0);
+        }
+        assert.equal((await estimate()).reason,"cost");
+      });
       const replacement=randomUUID();
       const reset={action:"resetPassword",memberId:member.id,password:replacement};
       assert.equal((await manage({...reset,memberId:parent})).status,403);

@@ -6,6 +6,7 @@ const browser = await chromium.launch({ channel: "chrome", headless: true });
 const referralCode = "a".repeat(32);
 let agentLoggedIn = false;
 let ordersAgentId = "test";
+let zeroRefund;
 
 let withdrawalRequest;
 const pending = {id:"f".repeat(64),agentId:"test",agentName:"测试代理",amountCents:100,status:"pending",requestedAt:Date.now(),approvedAt:null,dueAt:null,paidAt:null};
@@ -37,7 +38,22 @@ try {
     if (url.pathname === "/api/admin/agent-rule") { const input = route.request().postDataJSON(); rules.splice(0, rules.length, { ...input, updatedAt: Date.now() }); return respond({ ok: true }); }
     if (url.pathname === "/api/admin/agent-status") { agents[0].status = route.request().postDataJSON().status; return respond({ ok: true }); }
     if (url.pathname === "/api/admin/withdrawal-count") return respond({count:0});
-    if (url.pathname === "/api/agent/prices") return respond({ items:[] });
+    if (url.pathname === "/api/admin/owner-commission") return respond({commission:{
+      code:"1234",orderId:"demo",title:"示例商品",saleCents:5500,agentName:"测试代理",amountCents:0,
+      payoutInFlight:false,state:zeroRefund?"refunded":"unconfigured",
+    }});
+    if (url.pathname === "/api/admin/owner-commission-action") { zeroRefund=route.request().postDataJSON(); return respond({ok:true}); }
+    if (url.pathname === "/api/agent/prices") return respond({ agentId:"test",items:[
+      {...products[0],commissionCents:200},
+      {productKey:"none",name:"未设置商品",priceCents:800,category:"其他",commissionCents:null},
+      {productKey:"zero",name:"零元佣金",priceCents:1000,category:"其他",commissionCents:0},
+      {productKey:"profit",name:"毛利商品",priceCents:6800,category:"其他",rateBps:6000,commissionCents:null},
+      {productKey:"pending",name:"待核算商品",priceCents:5700,category:"其他",rateBps:6000,commissionCents:null},
+    ] });
+    if (url.pathname === "/api/agent/estimates") return respond({agentId:"test",items:[
+      {productKey:"profit",priceCents:6800,rule:{mode:"percent",value:6000},source:"quote",cents:1350},
+      {productKey:"pending",priceCents:5700,rule:{mode:"percent",value:6000},source:"missing",reason:"cost",cents:null},
+    ]});
     if (url.pathname === "/api/admin/visits") return respond({ summary: { total: 0, today: 0, last7Days: 0 }, recent: [] });
     if (url.pathname === "/api/admin/catalog") return respond({ products: [], otherBatches: [] });
     if (url.pathname === "/api/admin/tutorial") return respond({ title: "教程", blocks: [], updatedAt: null });
@@ -62,6 +78,16 @@ try {
   await expect(section.getByRole("button", { name: "锁定并开始人工打款" })).toBeDisabled();
   await admin.getByRole("link",{name:"风险管理"}).click();
   await expect(section.locator("#commission-review")).toBeVisible();
+  const risk=section.locator("#commission-review");
+  await risk.getByLabel("4 位订单码").fill("1234");
+  await risk.getByRole("button",{name:"查询"}).click();
+  await expect(risk.getByText("冻结佣金")).toHaveCount(0);
+  await expect(risk).toContainText("不会补发佣金");
+  await risk.getByLabel("操作原因").fill("已核实示例订单的客户退款记录");
+  await risk.getByRole("button",{name:/登记退款冲正/}).click();
+  await expect(risk).toContainText("代理余额不变");
+  expect(zeroRefund.action).toBe("refund");
+  await expect(risk.getByRole("button",{name:/登记退款冲正/})).toHaveCount(0);
   await expect(section.locator("#payout-review")).toBeHidden();
   await admin.getByRole("link",{name:"代理列表"}).click();
   await section.getByRole("button", { name: "创建代理" }).click();
@@ -101,6 +127,18 @@ try {
   await agent.getByRole("button", { name: "登录", exact: true }).click();
   await expect(agent.getByText("你好，测试代理")).toBeVisible();
   await expect(agent.getByText("未配置佣金")).toBeVisible();
+  await agent.getByRole("link",{name:"商品佣金"}).click();
+  const catalog=agent.locator("#agent-catalog");
+  await expect(catalog).toContainText("未设佣金");
+  await expect(catalog).toContainText("¥0.00");
+  await expect(catalog).toContainText("待核成本");
+  await expect(catalog).toContainText("毛利的 60%");
+  await catalog.getByRole("button",{name:"收益从高到低"}).click();
+  await expect(catalog.locator("tbody tr").first()).toContainText("¥13.50");
+  await catalog.getByLabel("商品分类").selectOption("Muse");
+  await expect(catalog.locator("tbody tr")).toHaveCount(1);
+  await expect(catalog).toContainText("每单固定 ¥2.00");
+  expect(await agent.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await agent.getByRole("link",{name:"推广链接"}).click();
   await expect(agent.locator("#agent-orders")).toBeHidden();
   await expect(agent.getByLabel("你的推广链接")).toHaveValue(`https://musetoken.store/?ref=${referralCode}`);
@@ -112,6 +150,7 @@ try {
   expect(withdrawalRequest.expectedAgentId).toBe("test");
   await expect(agent.getByText("提现申请已提交，等待店主审核。")).toBeVisible();
   expect(await agent.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(agent.getByRole("button",{name:"刷新"}).first()).toBeEnabled();
   ordersAgentId = "different-agent";
   await agent.getByRole("button", { name: "刷新" }).first().click();
   await expect(agent.getByText("代理账号状态已变化，请重新登录")).toBeVisible();

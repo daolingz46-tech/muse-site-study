@@ -613,6 +613,9 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
         ORDER BY o.completedAt DESC,o.id DESC) AS rn
     FROM order_procurement_cost c JOIN orders o ON o.id=c.orderId
     WHERE o.status='complete' AND c.costCents>=0 AND o.quantity>0
+      -- The old paired delivery recorded the recharge card alone, without the account.
+      AND (o.supplierPlan IS NOT 'muse310' OR c.source='manual')
+      AND NOT EXISTS (SELECT 1 FROM commission_controls cc WHERE cc.orderId=o.id AND cc.state IN ('hold','refunded'))
   ) SELECT plan,cents FROM recent WHERE rn=1`).all<{plan:string;cents:number}>();
   const stock = await env.DB.prepare(`SELECT product, ROUND(AVG(costCents)) AS cents FROM inventory_cards
     WHERE orderId IS NULL AND batchOrderId IS NULL AND product IN (?, 'gpt:G24433963')
@@ -620,14 +623,19 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
 
   return Promise.all(products.map(async ({productKey,priceCents,name}):Promise<EarningsEstimate>=>{
     const split=splits.results.find(r=>r.productKey===productKey);
-    const empty:EarningsEstimate={productKey,priceCents,cents:null,source:"missing"};
-    if (agent.partnerId && !split) return empty;
     const rate=rates.results.find(r=>r.productKey===productKey);
     let pool=defaults.results.find(r=>r.productKey===productKey)?.amountCents;
+    const rule:EarningsEstimate["rule"]=agent.partnerId
+      ? split && {mode:split.mode,value:split.value}
+      : rate ? {mode:"percent",value:rate.rateBps} : pool!=null ? {mode:"fixed",value:pool} : undefined;
+    const missing=(reason:EarningsEstimate["reason"]):EarningsEstimate=>({productKey,priceCents,rule,cents:null,source:"missing",reason});
+    if (!rule) return missing("unset");
+    if (!rate && pool==null) return missing("upstream");
     let source:EarningsEstimate["source"]="fixed";
-    if (rate) {
+    if (rate?.rateBps===0) pool=0;
+    else if (rate) {
       const plan=productKey===museOld.id?museOld.id:productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
-      const inventory=plan===muse310.id?muse310.id:plan==="mailCom"?"gpt:G24433963":plan===geminiPro.id?geminiInventory:null;
+      const inventory=plan==="mailCom"?"gpt:G24433963":plan===geminiPro.id?geminiInventory:null;
       const supplier=productKey==="muse-token:300" ? motherCard : await activeProduct(env, plan);
       let cost=stock.results.find(s=>s.product===inventory)?.cents;
       source="stock";
@@ -644,11 +652,11 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
         cost=history.results.find(r=>r.plan===plan)?.cents;
         source="history";
       }
-      if (cost==null) return empty;
+      if (cost==null) return missing("cost");
       pool=Math.floor((Math.max(0,priceCents-cost)*rate.rateBps+5000)/10000);
     }
-    if (pool==null || pool>priceCents) return empty;
-    return {productKey,priceCents,source,cents:split?memberShare(pool,split.mode,split.value):pool};
+    if (pool==null || pool>priceCents) return missing("review");
+    return {productKey,priceCents,rule,source,cents:split?memberShare(pool,split.mode,split.value):pool};
   }));
 }
 
@@ -691,7 +699,6 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     return json({wechat,qq,qrKey});
   }
   if (path === "/api/agent/estimates" && request.method === "GET") {
-    if (!agent.isPartner && !agent.partnerId) throw new HttpError(403,"该账号使用商品佣金表");
     await limit(env,request,"earnings-"+agent.id,12,60);
     return json({agentId:agent.id,items:await agentEstimates(env,agent)},200,{"Cache-Control":"private,no-store"});
   }
@@ -789,7 +796,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
         const rule=rules.results.find(r=>r.productKey===p.productKey);
         return {...p,commissionCents:rule?.mode==="fixed"?rule.value:null,splitBps:rule?.mode==="percent"?rule.value:null};
       });
-      return json({items},200,{"Cache-Control":"no-store"});
+      return json({agentId:agent.id,items},200,{"Cache-Control":"no-store"});
     }
     const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?").bind(agent.id).all<{productKey:string;rateBps:number}>();
     const rules = await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules").all<{productKey:string;amountCents:number}>();
@@ -798,7 +805,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
       const rule = rules.results.find(r => r.productKey === p.productKey);
       return {...p, rateBps:rate?.rateBps, commissionCents:rate ? null : rule?.amountCents ?? null};
     });
-    return json({items},200,{"Cache-Control":"no-store"});
+    return json({agentId:agent.id,items},200,{"Cache-Control":"no-store"});
   }
   if (path === "/api/agent/orders" && request.method === "GET") {
     const fields=agent.partnerId
@@ -1588,6 +1595,11 @@ async function customerThreads(env:Env,email:string) {
   return {messages:result.messages,mailError:undefined};
 }
 
+// Missing rules can only be closed as a verified refund. There is no ledger entry to reverse.
+const unconfiguredRefund = `a.ruleVersion=0 AND a.commissionCents=0 AND o.paidAt IS NOT NULL
+  AND o.status IN ('processing','complete')
+  AND NOT EXISTS (SELECT 1 FROM agent_ledger l WHERE l.orderId=a.orderId)`;
+
 async function authenticatedAdmin(env: Env, request: Request, path: string) {
   if (path === "/api/admin/traffic" && request.method === "GET") {
     const days=Number(new URL(request.url).searchParams.get("days") || "7");
@@ -1604,14 +1616,25 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (path === "/api/admin/owner-commission" && request.method === "GET") {
       const code=new URL(request.url).searchParams.get("code") || "";
       if (!/^\d{4}$/.test(code)) throw new HttpError(400,"请输入 4 位订单码");
-      const row=await env.DB.prepare("SELECT o.id AS orderId,o.code,g.name AS agentName,a.commissionCents AS amountCents,EXISTS(SELECT 1 FROM agent_withdrawals w WHERE w.agentId=a.agentId AND w.status IN ('paying','unknown')) AS payoutInFlight,CASE WHEN a.ruleVersion=0 OR a.commissionCents>o.amountCents THEN 'unconfigured' WHEN c.state='hold' THEN 'held' WHEN c.state='refunded' THEN 'refunded' ELSE 'active' END AS state FROM orders o JOIN agent_order_commissions a ON a.orderId=o.id JOIN agents g ON g.id=a.agentId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE o.code=?").bind(code).first<{payoutInFlight:number;[key:string]:unknown}>();
+      const row=await env.DB.prepare(`SELECT o.id AS orderId,o.code,o.title,o.amountCents AS saleCents,
+        g.name AS agentName,a.commissionCents AS amountCents,
+        EXISTS(SELECT 1 FROM agent_withdrawals w WHERE w.agentId=a.agentId AND w.status IN ('paying','unknown')) AS payoutInFlight,
+        CASE WHEN c.state='refunded' THEN 'refunded'
+          WHEN ${unconfiguredRefund} THEN 'unconfigured'
+          WHEN a.ruleVersion=0 AND o.paidAt IS NULL THEN 'unpaid'
+          WHEN a.ruleVersion=0 OR a.commissionCents>o.amountCents THEN 'review'
+          WHEN c.state='hold' THEN 'held' ELSE 'active' END AS state
+        FROM orders o JOIN agent_order_commissions a ON a.orderId=o.id JOIN agents g ON g.id=a.agentId
+        LEFT JOIN commission_controls c ON c.orderId=o.id WHERE o.code=?`).bind(code).first<{payoutInFlight:number;[key:string]:unknown}>();
       return json({commission:row ? {...row,payoutInFlight:!!row.payoutInFlight} : null});
     }
     if (path === "/api/admin/owner-commission-action" && request.method === "POST") {
       const input=await body(request), orderId=str(input.orderId,64), action=str(input.action,10), reason=str(input.reason,500), requestId=str(input.requestId,64);
       if (!/^M[a-f0-9]{32}$/.test(orderId) || !["hold","release","refund"].includes(action) || reason.length<10 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) throw new HttpError(400,"佣金操作或原因无效");
-      const row=await env.DB.prepare("SELECT a.orderId FROM agent_order_commissions a JOIN orders o ON o.id=a.orderId WHERE a.orderId=? AND a.ruleVersion>0 AND (a.commissionCents IS NULL OR a.commissionCents<=o.amountCents)").bind(orderId).first();
-      if (!row) throw new HttpError(409,"佣金未配置或需核查，暂不能操作");
+      const row=await env.DB.prepare(`SELECT a.orderId FROM agent_order_commissions a JOIN orders o ON o.id=a.orderId
+        WHERE a.orderId=? AND ((a.ruleVersion>0 AND (a.commissionCents IS NULL OR a.commissionCents<=o.amountCents))
+          OR (?='refund' AND ${unconfiguredRefund}))`).bind(orderId,action).first();
+      if (!row) throw new HttpError(409,"请核对收款和佣金记录。未配置佣金的已收款订单仅可登记退款冲正。");
       const result=await applyCommissionControl(env.DB,{orderId,operationId:requestId,action:action as CommissionControlAction,reason,now:Date.now()});
       if (!result.ok) throw new HttpError(409,"佣金状态已变更，或该代理有打款中、待核查的提现，请先核对后重新查询");
       return json({ok:true,replay:result.replay});

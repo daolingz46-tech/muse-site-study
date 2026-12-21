@@ -34,8 +34,8 @@ try {
         }
         return send({members,rules,products:[product,...Array.from({length:12},(_,i)=>({...product,productKey:"demo"+i,name:"演示商品"+i}))]});
       }
-      if(path==="estimates")return send({items:[{productKey:"test",priceCents:9000,cents:role==="member"?569:1138,source:"quote"}]});
-      if(path==="prices")return send({items:[{...product,category:"测试",splitBps:5000,commissionCents:null}]});
+      if(path==="estimates")return send({items:[{productKey:"test",priceCents:9000,cents:role==="member"?569:1138,source:"quote",rule:{mode:"percent",value:role==="member"?5000:6000}}]});
+      if(path==="prices")return send({items:[{...product,category:"测试",...(role==="member"?{splitBps:5000}:{rateBps:6000}),commissionCents:null}]});
       if(path==="orders")return send({orders:[{title:"测试商品",status:"complete",code:"test",createdAt:Date.now(),commissionState:"matured",ruleVersion:1,splitMode:"percent",splitValue:5000,
         ...role==="member"?{commissionCents:569}:{commissionCents:1138,memberId:"member",memberName:"代理乙",memberCents:569}}]});
       if(path==="balance")return send({hasHold:false,availableCents:0,pendingCents:0,reservedCents:0,paidCents:0,debtCents:0,reserveShortfallCents:0});
@@ -104,6 +104,14 @@ try {
       await expect(bulk).toHaveValue("");
       expect(rules.length).toBe(13);
       await expect(first).toContainText("已设 25%");
+      await page.getByRole("link",{name:"商品佣金"}).click();
+      const catalog=page.locator("#agent-catalog");
+      await expect(catalog.locator(".agent-estimate")).toContainText("11.38");
+      await catalog.getByLabel("推广来源").selectOption("member");
+      await expect(catalog.locator(".catalog-share")).toContainText("2.85");
+      await expect(catalog.locator(".agent-estimate")).toContainText("8.53");
+      await expect(catalog).toContainText("总佣金的 25%");
+      await page.getByRole("link",{name:"二级代理"}).click();
       await page.getByText("＋ 新建代理").click();
       await page.getByLabel("二级代理名称").fill("代理丙");
       await page.getByText("创建二级账号").click();

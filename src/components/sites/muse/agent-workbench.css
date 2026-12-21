@@ -24,7 +24,6 @@
 
 .agent-payout-label{display:block;font-weight:700;font-size:14px;margin:16px 0 9px}.agent-payout-methods{display:flex;gap:10px;flex-wrap:wrap}.agent-payout-method{display:flex;align-items:center;gap:10px;min-width:150px;padding:10px 14px;border:1px solid #c6d5e9;border-radius:10px;background:white;color:#213a60;cursor:pointer}.agent-payout-method.selected{border:2px solid #2762bb;background:#f0f6ff}.agent-payout-method small{margin-left:8px;color:#3166b5}.agent-payment-logo{width:32px;height:32px;display:grid;place-items:center;border-radius:7px;color:white;font-weight:700;font-size:22px}.agent-payment-logo.alipay{background:#1677ff}.agent-payment-logo.wechat{background:#07c160}.agent-withdraw .agent-upload-box{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:min(100%,220px);min-height:125px;padding:16px;border:1.5px dashed #8daedb;border-radius:12px;background:#f7faff;color:#275590;text-align:center;cursor:pointer;overflow-wrap:anywhere}.agent-upload-box small{color:#526782;font-weight:400}.agent-upload-box input[type=file]{position:absolute;width:1px;height:1px;opacity:0;margin:0;padding:0}.agent-upload-box:focus-within{outline:3px solid #91b7ff}.agent-upload-box.disabled{opacity:.6;cursor:not-allowed}
 
-.agent-price-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.agent-price-item{padding:14px;border:1px solid #cddcf0;border-radius:10px;background:#f7faff}.agent-price-item p{margin:8px 0 0;color:#526784}.agent-price-item b{color:#176642}
 
 .agent-poster{display:block;width:min(100%,280px);height:auto;border-radius:12px;margin:14px 0}.agent-poster-buttons{display:flex;gap:8px}.agent-poster-buttons [aria-pressed=true]{outline:2px solid #3267bd}.agent-poster-download{display:inline-block;text-decoration:none}
 
@@ -118,13 +117,65 @@
 .agent-upload-box small { font-weight:400; overflow-wrap:anywhere; }
 .agent-upload-box input { position:absolute; inset:0; opacity:0; height:100%; cursor:pointer; }
 .agent-upload-box:has(:focus-visible) { outline:3px solid #88aaff; }
-.agent-category h3 { margin-top:18px; }
-.agent-price-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(205px,1fr)); gap:10px; margin-top:10px; }
-.agent-price-grid article { display:grid; gap:5px; font-size:13px; padding:14px; background:#f6f9ff; color:#586982; border-radius:12px; overflow-wrap:anywhere; }
-.agent-price-grid strong { color:#14223b; }
-.agent-price-grid b { color:#1551bf; }
-.agent-price-grid .agent-stock-label { justify-self:start; padding:2px 9px; border-radius:12px; background:#e6eaf1; color:#49566e; }
-.agent-price-grid .agent-stock-label[data-ready="true"] { color:#006447; background:#dff5eb; }
+.catalog-channel,.catalog-tools,.catalog-meta { display:flex; align-items:center; gap:10px; }
+.catalog-channel { min-width:0; font-size:13px; color:#50617d; }
+.agent-page .catalog-channel select { max-width:240px; color:#174fbb; font-weight:600; }
+.catalog-tools { margin:18px 0 14px; }
+.catalog-tools .agent-search { flex:1; min-width:0; }
+.catalog-tools .agent-secondary[aria-pressed=true] { background:#214dc1; border-color:#214dc1; color:#fff; }
+.catalog-list { width:100%; border-collapse:collapse; font-size:14px; text-align:left; font-variant-numeric:tabular-nums; }
+.catalog-list th,.catalog-list td { text-align:left; padding:16px 12px; vertical-align:middle; overflow-wrap:anywhere; }
+.catalog-list thead th { padding-block:11px; color:#526786; font-size:13px; font-weight:600; background:#f1f5fc; }
+.catalog-list thead th:first-child { border-radius:9px 0 0 9px; }
+.catalog-list thead th:last-child { border-radius:0 9px 9px 0; color:#006447; }
+.catalog-list tbody tr { border-bottom:1px solid var(--line); }
+.catalog-list tbody tr:last-child { border:0; }
+.catalog-list tbody tr:hover { background:#f8fbff; }
+.catalog-list tbody th { width:38%; line-height:1.5; font-weight:400; }
+.catalog-list[data-team=true] tbody th { width:31%; }
+.catalog-list strong { color:#14223b; font-size:15px; font-weight:650; }
+.catalog-meta { margin-top:5px; flex-wrap:wrap; gap:4px 10px; color:#586982; font-size:12px; }
+.catalog-meta [data-stock] { color:#8d5205; }
+.catalog-meta [data-stock=true] { color:#006447; }
+.catalog-meta summary { color:#1e54b7; cursor:pointer; }
+.catalog-meta p { margin-top:4px; }
+.catalog-list .catalog-price { font-weight:600; color:#354968; }
+.catalog-list td > small { display:none; }
+.catalog-rule,.catalog-share { color:#344b6b; line-height:1.5; }
+.catalog-list b + span { display:block; font-size:12px; color:#586982; margin-top:2px; }
+.catalog-list th:last-child,.catalog-list .agent-estimate { text-align:right; }
+.catalog-list .agent-estimate strong { color:#007052; font-size:21px; line-height:1.3; }
+.catalog-list [data-type=zero] strong { color:#50617b; }
+.catalog-list [data-type=missing] strong { font-size:14px; color:#915005; }
+.catalog-list .agent-estimate small:not(.catalog-mobile-label) { display:block; margin-top:3px; }
+@media(max-width:760px) {
+  .agent-page .catalog-channel select { flex:1; max-width:100%; }
+  .catalog-channel { width:100%; white-space:nowrap; }
+  .catalog-tools { flex-wrap:wrap; gap:8px; }
+  .catalog-tools .agent-search { flex-basis:100%; }
+  .catalog-tools select { flex:1; }
+  .catalog-list,.catalog-list tbody { display:block; }
+  .catalog-list thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+  .catalog-list tbody tr {
+    display:grid; grid-template-columns:minmax(0,1fr) minmax(90px,35%); gap:5px 8px;
+    grid-template-areas:"name income" "price income" "rule income"; border-top:1px solid var(--line);
+    padding:16px 0; border-bottom:0;
+  }
+  .catalog-list tbody tr:last-child { border-top:1px solid var(--line); padding-bottom:0; }
+  .catalog-list[data-team=true] tbody tr { grid-template-areas:"name income" "price income" "rule rule" "share share"; }
+  .catalog-list tbody th,.catalog-list[data-team=true] tbody th { width:auto; grid-area:name; }
+  .catalog-list td,.catalog-list th { min-width:0; padding:0; font-size:13px; }
+  .catalog-list strong { font-size:14px; }
+  .catalog-list .catalog-price { grid-area:price; font-weight:500; }
+  .catalog-list td > small { display:inline; color:#52647e; font-size:12px; }
+  .catalog-list .catalog-rule { grid-area:rule; }
+  .catalog-list .catalog-share { grid-area:share; }
+  .catalog-list b + span { display:inline; margin-left:8px; }
+  .catalog-list .agent-estimate { grid-area:income; align-self:center; }
+  .catalog-list .agent-estimate strong { font-size:19px; }
+  .catalog-list [data-type=missing] strong { font-size:14px; }
+  .catalog-list .agent-estimate small.catalog-mobile-label { display:block; margin:0 0 2px; }
+}
 .agent-auth { display:grid; place-items:center; }
 .agent-login { width:min(430px,100%); }
 .agent-auth-icon { width:48px; height:48px; display:grid; place-items:center; border-radius:14px; background:#edf3ff; color:var(--blue); margin-bottom:16px; }
@@ -160,7 +211,6 @@
   .agent-order-end { font-size:12px; }
   .agent-order { gap:9px; }
   .agent-order strong { font-size:13px; }
-  .agent-category h3 { font-size:14px; }
   .agent-hint { font-size:12px; }
 }
 
@@ -178,15 +228,14 @@
 }
 
 .agent-trial,.agent-total { grid-column:1/-1; background:#f5f8fe; padding:12px; border-radius:12px; }
-.agent-trial small,.agent-total small,.agent-estimate small { color:#53637c; font-weight:400; font-size:12px; }
+.agent-trial small,.agent-total small,.agent-estimate small,.team-summary small { color:#53637c; font-weight:400; font-size:12px; }
 .agent-trial label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px; font-size:13px; }
 .agent-trial label input { flex:0 1 132px; }
 .agent-earnings { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; margin-block:7px; text-align:left; font-variant-numeric:tabular-nums; }
 .agent-earnings > span,.agent-order-end .agent-earnings > span { display:grid; gap:4px; background:#edf2fb; padding:9px; border-radius:8px; color:#445574; font-size:12px; font-weight:500; overflow-wrap:anywhere; }
 .agent-earnings span strong { font-size:17px; color:#152e52; }
 .agent-earnings > span:last-child,.agent-order-end .agent-earnings > span:last-child { background:#dbf5eb; color:#006447; }
-.agent-earnings > span:last-child strong,.agent-price-grid article .agent-estimate { color:#006447; }
-.agent-estimate small { display:block; margin-top:4px; }
+.agent-earnings > span:last-child strong { color:#006447; }
 .team-rule .agent-warning { color:#9f3c08; font-weight:600; }
 .agent-order-end .agent-earnings { width:min(100%,420px); min-width:300px; }
 .agent-order-end { flex-wrap:wrap; }
