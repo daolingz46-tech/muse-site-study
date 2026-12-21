@@ -206,6 +206,13 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const list = await call("/api/admin/orders", undefined, session); assert.equal(list.data.summary.awaiting, 1); assert.equal(list.data.summary.revenueCents, 0);
     assert.equal("tokenHash" in list.data.orders[0], false);
   });
+  await t.test("鸿运工具须登录，缺少密钥或尝试提交真实卡时停止", async () => {
+    const path = "/api/admin/hongyun";
+    assert.equal((await call(path,{action:"me"})).status,401);
+    assert.equal((await call(path,{action:"me"},session)).status,400);
+    const request = {action:"sandbox",id:"demo-"+randomUUID(),value:"other",key:"hyv3_"+"demo".repeat(5)};
+    assert.equal((await call(path,request,session)).status,400);
+  });
   await t.test("核实收款的交易号选填，填写后不能重复使用", async () => {
     assert.equal((await call("/api/admin/update", { id: order.id, action: "complete", checked: true }, session)).status, 409);
     assert.equal((await call("/api/admin/update", { id: order.id, action: "confirm" }, session)).status, 200);

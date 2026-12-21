@@ -922,6 +922,68 @@ function TutorialEditor({ tutorial, onSaved }: { tutorial: Tutorial; onSaved: (v
   </section>;
 }
 
+function HongyunPanel({ products }: { products: CatalogProduct[] }) {
+  const credential = useRef<HTMLInputElement>(null);
+  const card = useRef<HTMLInputElement>(null);
+  const [id,setId] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [result,setResult] = useState("");
+  const [demo,setDemo] = useState("TEST-OK-0001");
+  const [costs,setCosts] = useState<Record<string,string>>({});
+  const matches = products.filter(p => p.key === "philippinesTopup" ||
+    (p.key.startsWith("custom:") && p.category === "GPT" && p.title === "GPT Pro 100 美元档 · 30 天直充"));
+
+  async function run(action: "me" | "check" | "sandbox" | "lookup") {
+    if (busy) return;
+    const order = action === "sandbox" ? "demo-" + crypto.randomUUID() : id.trim();
+    if (action === "sandbox") setId(order);
+    setBusy(true);
+    setResult("");
+    try {
+      const data = await api("hongyun", {
+        action, key: credential.current?.value.trim(),
+        id: action === "sandbox" || action === "lookup" ? order : undefined,
+        value: action === "check" ? card.current?.value.trim() : action === "sandbox" ? demo : undefined,
+      });
+      setResult(data.message);
+    } catch (error) {
+      setResult(error instanceof Error ? error.message : "结果未确认，请查单");
+    } finally {
+      if (card.current) card.current.value = "";
+      setBusy(false);
+    }
+  }
+
+  return <section className="goods-sheet hy-tools">
+    <h2>鸿运充值 <small>API v3</small></h2>
+    <p>上游按卡密识别套餐，未提供购卡报价。填入实际进价可试算毛利，不会改动售价或发货渠道。</p>
+    <div className="hy-grid">{matches.map(p=>{
+      const price=p.priceCents ?? 0;
+      const cost=Number(costs[p.key]);
+      return <article key={p.key}>
+        <strong>{p.title}</strong>
+        <small>{p.key==="philippinesTopup" ? "Plus 月付 · 已有采购渠道" : "Pro 直充 · 需核对卡种、倍率和质保"}</small>
+        <div>售价 ¥{formatMoney(price)} · 目标毛利 20% 时进价上限 ¥{formatMoney(Math.floor(price*0.8))}</div>
+        <label>每张进价（元）<input type="number" min="0" step="0.01" value={costs[p.key] ?? ""}
+          onChange={e=>setCosts({...costs,[p.key]:e.target.value})}/></label>
+        {costs[p.key] && cost>=0 && price>0 && <output>单份毛利 ¥{((price/100)-cost).toFixed(2)} · {((1-cost*100/price)*100).toFixed(1)}%</output>}
+      </article>;
+    })}</div>
+    <small>另支持 Go 月付、Pro 5x / 20x / 50x、Codex 250 / 500 / 1000 / 2500 点。点数与手机接码是不同商品。</small>
+    <h3>连接与验卡</h3>
+    <p>仅限鸿运商户密钥和鸿运卡。临时密钥仅在当前面板使用，留空使用服务端配置。请勿输入买家登录资料。</p>
+    <fieldset disabled={busy}>
+      <label>临时密钥<input type="password" autoComplete="off" ref={credential}/><button type="button" onClick={()=>run("me")}>验证连接</button></label>
+      <label>单张卡密<input type="password" autoComplete="off" ref={card}/><button type="button" onClick={()=>run("check")}>只读验卡</button></label>
+      <label>免费沙箱<select value={demo} onChange={e=>setDemo(e.target.value)}>
+        <option value="TEST-OK-0001">模拟成功</option><option value="TEST-FAIL-0001">模拟失败</option><option value="TEST-VERIFY-0001">模拟核验</option>
+      </select><button type="button" onClick={()=>run("sandbox")}>提交测试</button></label>
+      <label>鸿运单号<input value={id} onChange={e=>setId(e.target.value)}/><button type="button" disabled={!id.trim()} onClick={()=>run("lookup")}>查询状态</button></label>
+    </fieldset>
+    <output role="status">{busy?"连接中…":result}</output>
+  </section>;
+}
+
 function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }: {
   products: CatalogProduct[]; other: StockBatch[]; prices: StockResults; busy: boolean;
   checked: number | null; refresh: () => void; inspect: (key: string) => void;
@@ -946,11 +1008,13 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
   const tabs = [
     { key:"sale", label:"在售商品", icon:Store },
     { key:"import", label:"采购入库", icon:PackagePlus },
+    { key:"hongyun", label:"鸿运充值", icon:Coins },
     { key:"manage", label:"商品设置", icon:SlidersHorizontal },
   ];
   return <div className="goods-panel">
     <nav aria-label="商品工作区">{tabs.map(({key,label,icon:Icon})=>
       <button type="button" key={key} aria-pressed={tab===key} onClick={()=>{ if (tab!=="sale" && key==="sale") refresh(); setTab(key); }}><Icon size={17}/>{label}</button>)}</nav>
+    {tab==="hongyun" && <HongyunPanel products={products}/>}
     {tab==="sale" && <section className="goods-sheet">
       <div className="goods-toolbar">
         <h2>在售商品 <small>{products.length}</small></h2>

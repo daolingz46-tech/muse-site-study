@@ -1,3 +1,4 @@
+import { hongyun, HongyunError } from "./hongyun";
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "../src/lib/products";
 import { memberShare, type EarningsEstimate, type ShareMode } from "../src/lib/agent-earnings";
@@ -19,7 +20,7 @@ import { applyCommissionControl, type CommissionControlAction } from "./commissi
 
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
 
-type Env = TelegramOrderEnv & { ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type Env = TelegramOrderEnv & { HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -1863,6 +1864,18 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       };
     });
     return json({ products: catalog, otherBatches: [...remaining] }, 200, { "Cache-Control": "private, no-store" });
+  }
+  if (path === "/api/admin/hongyun" && request.method === "POST") {
+    await limit(env, request, "hongyun", 60, 60);
+    const input = await body(request, 1024);
+    const key = str(input.key, 160) || env.HONGYUN_API_KEY || "";
+    try {
+      const message = await hongyun(key, input);
+      return json({ message }, 200, {"Cache-Control":"private, no-store"});
+    } catch (error) {
+      if (error instanceof HongyunError) throw new HttpError(400, error.message);
+      throw new HttpError(502, "鸿运响应未确认。如已提交测试，请使用原单号查单");
+    }
   }
   if (path === "/api/admin/catalog-suppliers" && request.method === "POST") {
     const key = str((await body(request)).key, 80);

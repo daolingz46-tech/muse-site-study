@@ -108,3 +108,18 @@
   .wb-stock-dialog .stock-row-actions { flex-direction:column; gap:4px }
   .wb-stock-dialog .stock-row-actions button { padding:5px 7px }
 }
+
+.goods-panel>nav { flex-wrap:wrap }
+.goods-panel>nav button { white-space:nowrap }
+.goods-panel .hy-tools { display:grid; gap:14px; padding:22px; line-height:1.6 }
+.hy-tools .hy-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr)); gap:14px }
+.hy-tools article { display:grid; gap:10px; padding:16px; background:#f7faff; border:1px solid var(--line); border-radius:14px }
+.hy-tools fieldset { display:grid; gap:10px; min-width:0; border:0; padding:0 }
+.hy-tools label { flex-wrap:wrap }
+.hy-tools input,.hy-tools select { flex:1; min-width:90px; padding:9px; border:1px solid #cddbf0; border-radius:8px; background:white }
+.hy-tools button { border:1px solid var(--line); background:#edf3ff }
+.hy-tools output { color:var(--blue); font-weight:600 }
+@container (max-width:440px) {
+  .goods-panel>nav button { flex-basis:45% }
+  .goods-panel .hy-tools { padding:14px }
+}
