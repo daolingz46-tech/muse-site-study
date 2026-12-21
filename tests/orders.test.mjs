@@ -1131,6 +1131,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(newMember.status,201);
       const member=(await call(team,undefined,login.cookie)).data.members[0];
       assert.equal(member.id,newMember.data.id);
+      assert.deepEqual(newMember.data.member,member);
       const child=await call("/api/agent/login",{code:member.referralCode,password:key});
       assert.equal((await call("/api/agent/me",undefined,child.cookie)).data.role,"member");
       for (const auth of [login.cookie, child.cookie]) {
@@ -1196,7 +1197,9 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal((await mf.dispatchFetch(url)).status,404);
       assert.equal((await referral()).qq,"1234567");
       const place=async(mode,value,cost)=>{
-        assert.equal((await manage({...rule,mode,value})).status,200);
+        const saved=await manage({...rule,mode,value});
+        assert.equal(saved.status,200);
+        assert.deepEqual(saved.data.rules,[{memberId:member.id,productKey:rule.productKey,mode,value}]);
         const input={...checkout,referralCode:member.referralCode,requestId:randomUUID(),quantity:2};
         const order=(await call("/api/orders",input)).data;
         assert.equal((await call("/api/orders",input)).data.id,order.id);

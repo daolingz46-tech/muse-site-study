@@ -11,6 +11,7 @@ try {
     const members=Array.from({length:5},(_,i)=>({id:String(i),name:"测试"+i,referralCode:String(i).repeat(32),status:"active"}));
     const product={productKey:"museAccount",priceCents:800,name:"样品",category:"GPT",commissionCents:100};
     const errors=[];
+    let reads=0,rules=[];
     page.on("pageerror",e=>errors.push(e.message));
     page.on("dialog",d=>d.accept());
     await page.route("**/*",route=>{
@@ -22,14 +23,26 @@ try {
       const key=path.split("/").at(-1);
       if(key==="team" && req.method()==="POST"){
         const input=req.postDataJSON();
+        if(input.action==="create"){
+          const member={id:"new",name:input.name,status:"active",referralCode:"b".repeat(32)};
+          members.unshift(member);
+          return route.fulfill({json:{id:member.id,member}});
+        }
+        if(input.action==="rule"){
+          const {mode,value,memberId}=input;
+          assert.equal(memberId,"new");
+          rules=[{memberId,mode,value,productKey:product.productKey}];
+          return route.fulfill({json:{ok:true,rules}});
+        }
         assert.equal(input.memberId,"3");
         if(input.action==="remove") members.splice(3,1);
         else members[3].status=input.status;
         return route.fulfill({json:{ok:true}});
       }
+      if(key==="team") reads++;
       const payload={
         me:{id:"test",name:"示例",role:"partner",referralCode:"a".repeat(32)},
-        team:{members,products:[product],rules:[]},
+        team:{members,products:[product],rules},
         balance:{availableCents:0,pendingCents:0,reservedCents:0,paidCents:0,debtCents:0,reserveShortfallCents:0,hasHold:false},
         orders:{orders:[]},withdrawals:{withdrawals:[]},
         estimates:{items:[{...product,stockStatus:"soldOut",cents:100,source:"fixed"}]},
@@ -56,6 +69,36 @@ try {
     await click("确认删除");
     await page.getByText(/已删除「测试3」/).waitFor();
     assert.equal(members.length,4);
+    await click("＋ 新建代理");
+    await page.getByLabel("二级代理名称").fill("新成员");
+    const field=page.getByLabel("二级登录密码");
+    await field.fill(crypto.randomUUID());
+    await click("显示密码");
+    assert.equal(await field.getAttribute("type"),"text");
+    await click("隐藏密码");
+    assert.equal(await field.getAttribute("type"),"password");
+    await click("创建二级账号");
+    await page.getByText("新成员 · 分佣设置").waitFor();
+    const bulk=page.getByLabel("全部商品分佣比例");
+    await bulk.fill("35");
+    await click("应用到全部 1 款");
+    await page.locator(".team-current").filter({hasText:"35%"}).waitFor();
+    assert.equal(await bulk.inputValue(),"35");
+    await click("修改");
+    const value=page.getByLabel("样品分配数值");
+    await value.fill("40");
+    await click("保存");
+    await page.locator(".team-rule button[data-saved=true]").waitFor();
+    assert.equal(await value.inputValue(),"40");
+    await page.locator(".team-roster button").filter({hasText:"测试0"}).click();
+    assert.equal(await bulk.inputValue(),"");
+    await page.locator(".team-roster button").filter({hasText:"新成员"}).click();
+    assert.equal(await bulk.inputValue(),"40");
+    assert.equal(reads,1);
+    await page.reload();
+    await page.locator(".team-current").filter({hasText:"40%"}).waitFor();
+    assert.equal(await bulk.inputValue(),"40");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.deepEqual(errors,[]);
     await page.close();
     console.log(width,"passed");

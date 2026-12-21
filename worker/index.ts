@@ -774,11 +774,14 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   if (path === "/api/agent/team") {
     if (!agent.isPartner || agent.partnerId) throw new HttpError(403,"仅一级合伙人可管理二级代理");
     if (request.method === "GET") {
-      const members = await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status
-        FROM agent_team t JOIN agents a ON a.id=t.memberId WHERE t.partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId) ORDER BY a.status,a.createdAt DESC`).bind(agent.id).all();
-      const rules = await env.DB.prepare(`SELECT r.* FROM agent_team_rules r
-        JOIN agent_team t ON r.memberId=t.memberId WHERE t.partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId)`).bind(agent.id).all();
-      return json({agentId:agent.id,members:members.results,rules:rules.results,products:await agentProducts(env.DB)},200,{"Cache-Control":"no-store"});
+      const [members,rules,products]=await Promise.all([
+        env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status
+        FROM agent_team t JOIN agents a ON a.id=t.memberId WHERE t.partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId) ORDER BY a.status,a.createdAt DESC`).bind(agent.id).all(),
+        env.DB.prepare(`SELECT r.* FROM agent_team_rules r
+        JOIN agent_team t ON r.memberId=t.memberId WHERE t.partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId)`).bind(agent.id).all(),
+        agentProducts(env.DB),
+      ]);
+      return json({agentId:agent.id,members:members.results,rules:rules.results,products},200,{"Cache-Control":"no-store"});
     }
     if (request.method !== "POST") throw new HttpError(405,"无效操作");
     const data=await body(request), now=Date.now();
@@ -795,7 +798,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
         env.DB.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)").bind(id,salt,digest,now),
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('team_create',?,?)").bind(id,now),
       ]);
-      return json({id},201);
+      return json({id,member:{id,name,referralCode:code,status:"active"}},201,{"Cache-Control":"no-store"});
     }
     const id=str(data.memberId,64);
     if (!await env.DB.prepare("SELECT 1 FROM agent_team t WHERE memberId=? AND partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId)").bind(id,agent.id).first()) throw new HttpError(403,"无权管理该账号");
@@ -846,7 +849,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,productKey,amountCents,rateBps,createdAt) VALUES(?,?,?,?,?,?)")
           .bind("team_"+mode,id,product.productKey,mode==="fixed"?value:null,mode==="percent"?value:null,now),
       ]));
-      return json({ok:true});
+      return json({ok:true,rules:targets.map(({productKey})=>({memberId:id,productKey,mode,value}))});
     }
     throw new HttpError(400,"无效操作");
   }

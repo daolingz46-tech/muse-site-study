@@ -332,3 +332,15 @@
   .member-actions button { flex:1; padding:9px 4px; }
   .team-login .team-choice button { flex:auto; }
 }
+
+.team-password { position:relative; flex:2 1 300px; min-width:0; }
+.team-panel .team-password input { width:100%; padding-right:46px; }
+.team-password button { position:absolute; inset:0 0 0 auto; width:44px; display:grid; place-items:center; color:#355788; cursor:pointer; border-radius:9px; }
+.team-password button:hover { background:#edf4ff; }
+.team-panel .team-current,.team-rule button[data-saved=true]:disabled { color:#076047; opacity:1; }
+.team-rule button[data-saved=true]:disabled { background:#e4f8ed; border-color:#79ccab; }
+.team-panel .team-error { position:sticky; top:12px; z-index:2; background:#fff1f2; }
+@media(max-width:600px) {
+  .team-panel .team-password { flex-basis:100%; }
+  .team-panel .team-password input { font-size:16px; }
+}

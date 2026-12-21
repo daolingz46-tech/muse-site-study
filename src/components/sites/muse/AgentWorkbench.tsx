@@ -215,11 +215,11 @@ function EarningsRow({pool,share}:{pool:number;share:number}) {
   </div>;
 }
 
-function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview}:{
-  preview:number|null;product:TeamData["products"][number];rule?:TeamRule;estimate?:EarningsEstimate;
+function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview,saving,justSaved}:{
+  saving:boolean;justSaved:boolean;preview:number|null;product:TeamData["products"][number];rule?:TeamRule;estimate?:EarningsEstimate;
   status:string;busy:boolean;submit:(mode:ShareMode,value:number)=>void;
 }) {
-  const [editing,setEditing]=useState(false);
+  const [editing,setEditing]=useState(justSaved);
   const [mode,setMode]=useState<ShareMode>(rule?.mode ?? "fixed");
   const [input,setInput]=useState(rule?String(rule.value/100):"");
   const [trial,setTrial]=useState("");
@@ -246,15 +246,15 @@ function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview}:{
   }}>
     <div className="team-item">{item}<button type="button" className="agent-secondary" disabled={busy} onClick={()=>{
       setMode(rule?.mode ?? "fixed");setInput(rule?String(rule.value/100):"");setTrial("");setEditing(false);
-    }}>取消</button></div>
-    <select aria-label={p.name+"分配方式"} name="mode" value={mode} onChange={e=>{
+    }}>{changed?"取消":"收起"}</button></div>
+    <select disabled={busy} aria-label={p.name+"分配方式"} name="mode" value={mode} onChange={e=>{
       setMode(e.target.value as ShareMode);setInput("");
     }}>
       <option value="fixed">固定（元/件）</option><option value="percent">佣金比例（%）</option>
     </select>
-    <input name="value" type="number" min="0" step="0.01" max={limit/100} inputMode="decimal" aria-label={p.name+"分配数值"}
+    <input disabled={busy} name="value" type="number" min="0" step="0.01" max={limit/100} inputMode="decimal" aria-label={p.name+"分配数值"}
       required value={input} onChange={e=>setInput(e.target.value)}/>
-    <button className="agent-secondary" disabled={busy || !valid || !changed}>保存</button>
+    <button className="agent-secondary" disabled={busy || !valid || !changed} data-saved={!changed && !!rule}>{saving?"保存中…":!changed && rule?"✓ 已保存":"保存"}</button>
     <div className="agent-trial" aria-live="polite">
       <small>{estimate?.reason?missingLabels[estimate.reason]:estimate?estimateLabels[estimate.source]:status}　{changed?"未保存试算":"按 1 件预估"}
         {changed && pool!=null && "　原规则自己留 "+money(pool-saved)}</small>
@@ -330,9 +330,11 @@ function TeamManager({agentId}:{agentId:string}) {
   const [search,setSearch]=useState("");
   const confirmRef=useRef<HTMLDialogElement>(null);
   const [removing,setRemoving]=useState(false);
-  const [bulk,setBulk]=useState("");
-  const [revision,setRevision]=useState(0);
-  const preview=/^\d+(\.\d{1,2})?$/.test(bulk) && Number(bulk)<=100 ? Math.round(Number(bulk)*100) : null;
+  const [bulk,setBulk]=useState<string|null>(null);
+  const [showInitial,setShowInitial]=useState(false);
+  const [pending,setPending]=useState("");
+  const [savedKey,setSavedKey]=useState("");
+  const version=useRef(0);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
@@ -343,11 +345,23 @@ function TeamManager({agentId}:{agentId:string}) {
   },[agentId]);
   useEffect(()=>{
     let active=true;
-    read().then(result=>{if(active)setData(result);}).catch(e=>{if(active)setError(errorMessage(e));});
+    const start=version.current;
+    read().then(result=>{if(active && start===version.current)setData(result);}).catch(e=>{if(active && start===version.current)setError(errorMessage(e));});
     return ()=>{active=false;};
   },[read]);
   const matches=data?.members.filter(m=>[m.name,m.referralCode].some(v=>v.toLowerCase().includes(search.trim().toLowerCase())));
   const member=matches?.find(m=>m.id===selected) ?? matches?.[0];
+  const memberRules=new Map(data?.rules.filter(r=>r.memberId===member?.id).map(r=>[r.productKey,r]));
+  const first=memberRules.get(data?.products[0]?.productKey ?? "");
+  const uniform=first?.mode==="percent" && data?.products.every(p=>{
+    const rule=memberRules.get(p.productKey);
+    return rule?.mode==="percent" && rule.value===first.value;
+  }) ? String(first.value/100) : "";
+  const draft=bulk!==null && bulk!==uniform;
+  const preview=draft && /^\d+(\.\d{1,2})?$/.test(bulk) && Number(bulk)<=100 ? Math.round(Number(bulk)*100) : null;
+  const counts=new Map<string,number>();
+  const keys=new Set(data?.products.map(p=>p.productKey));
+  for(const r of data?.rules ?? []) if(keys.has(r.productKey)) counts.set(r.memberId,(counts.get(r.memberId) ?? 0)+1);
   const [issued,setIssued]=useState<{id:string;password:string}|null>(null);
   const password=issued?.id===member?.id?issued?.password:undefined;
   useEffect(()=>{
@@ -360,54 +374,79 @@ function TeamManager({agentId}:{agentId:string}) {
     catch {window.prompt("请手动复制",text);}
   }
   async function save(input:{action:string;[key:string]:unknown},form?:HTMLFormElement,newPassword?:string) {
-    if (busy) return;
-    setBusy(true); setError(""); setNotice("");
+    if (busy || !data) return;
+    setBusy(true); setError(""); setNotice("");setSavedKey("");
+    const target=String(input.productKey ?? input.action);
+    setPending(target);
     try {
-      const result=await agentRequest("/api/agent/team",{...input,expectedAgentId:agentId}) as {id?:string};
-      if (result.id) {setSearch("");setSelected(result.id);setCreating(false);form?.reset();}
-      if (newPassword && (result.id || member)) {
-        setIssued({id:result.id ?? member!.id,password:newPassword});
+      const result=await agentRequest("/api/agent/team",{...input,expectedAgentId:agentId}) as {
+        member?:TeamData["members"][number];rules?:TeamRule[];
+      };
+      version.current++;
+      if (input.action==="create") {
+        const created=result.member;
+        if (!created || !newPassword) throw new Error("创建结果不完整");
+        setData({...data,members:[created,...data.members]});
+        setIssued({id:created.id,password:newPassword});
+        setSearch("");setSelected(created.id);setCreating(false);setShowInitial(false);form?.reset();
+        setNotice("已创建「"+created.name+"」，请将登录信息私下发给本人。");
+      } else if(input.action==="rule"){
+        const rules=result.rules;
+        if(!rules?.length) throw new Error("未收到分佣结果");
+        const updated=new Set(rules.map(r=>r.productKey));
+        setData({...data,rules:[...data.rules.filter(r=>r.memberId!==input.memberId || !updated.has(r.productKey)),...rules]});
+        setSavedKey(target);
+        if(form) setBulk(null);
+      } else if(input.action==="resetPassword" && member && newPassword){
+        setIssued({id:member.id,password:newPassword});
+      } else if(input.action==="remove") {
+        setIssued(null);setSelected("");setBulk(null);setSearch("");
+        setData({...data,members:data.members.filter(m=>m.id!==input.memberId),rules:data.rules.filter(r=>r.memberId!==input.memberId)});
+      } else if(input.action==="status"){
+        setIssued(null);
+        setData({...data,members:data.members.map(m=>m.id===input.memberId?{...m,status:String(input.status)}:m)});
       }
-      if (input.action==="remove" || input.action==="status") setIssued(null);
-      if (input.action==="remove") {
-        setSelected("");setBulk("");setSearch("");setData(null);
-      }
-      setData(await read());
-      if (form) {setBulk("");setRevision(n=>n+1);}
+      if(newPassword || input.action==="rule") return;
       const who=member?.name ?? "";
-      setNotice(newPassword ? "" : input.action==="remove" ? "已删除「"+who+"」，历史订单和分账已保留。" :
+      setNotice(input.action==="remove" ? "已删除「"+who+"」，历史订单和分账已保留。" :
         input.action==="status" ? "已"+(input.status==="active"?"启用":"停用")+"「"+who+"」" : "已保存「"+who+"」的分佣，历史订单不变。");
     } catch(e) {setError(errorMessage(e)+" 如提交结果不明，请先刷新核实。");}
-    finally {setBusy(false);}
+    finally {setBusy(false);setPending("");}
   }
   return <section id="agent-team" className="agent-card team-panel">
     <div className="team-item">
-      <h2>二级代理 <small>{data?.members.length ?? 0} 人</small></h2>
-      {!!data?.members.length && <button className="agent-primary" disabled={busy} aria-expanded={creating} onClick={()=>setCreating(!creating)}>{creating?"取消创建":"＋ 新建代理"}</button>}
+      <h2>二级代理 <small>{data ? data.members.length+" 人" : ""}</small></h2>
+      {!!data?.members.length && <button className="agent-primary" disabled={busy} aria-expanded={creating} onClick={()=>{setCreating(!creating);setShowInitial(false);setNotice("");setError("");setBulk(null);setSavedKey("");setIssued(null);}}>{creating?"取消创建":"＋ 新建代理"}</button>}
     </div>
+    {!data && !error && <p role="status">正在加载代理列表…</p>}
     {data && (!data.members.length || creating) && <form onSubmit={e=>{
       e.preventDefault();
       const fields=new FormData(e.currentTarget);
       const initial=String(fields.get("password") || crypto.randomUUID().replaceAll("-","").slice(0,18));
       void save({action:"create",name:fields.get("name"),password:initial},e.currentTarget,initial);
     }}>
-      <input name="name" aria-label="二级代理名称" placeholder="代理名称" maxLength={80} required/>
-      <input name="password" aria-label="二级登录密码" placeholder="留空自动生成密码，或自设至少 12 位" type="password" autoComplete="new-password" minLength={12} maxLength={256}/>
-      <button className="agent-primary" disabled={busy}>创建二级账号</button>
+      <input disabled={busy} name="name" aria-label="二级代理名称" placeholder="代理名称" maxLength={80} required/>
+      <div className="team-password">
+        <input disabled={busy} name="password" aria-label="二级登录密码" placeholder="留空自动生成，或自设至少 12 位" type={showInitial?"text":"password"} autoComplete="new-password" minLength={12} maxLength={256}/>
+        <button type="button" aria-label={showInitial?"隐藏密码":"显示密码"} onClick={()=>setShowInitial(v=>!v)}>
+          {showInitial?<EyeOff size={19}/>:<Eye size={19}/>}
+        </button>
+      </div>
+      <button className="agent-primary" disabled={busy}>{busy?"正在创建…":"创建二级账号"}</button>
     </form>}
-    {error && <p role="alert" className="agent-error">{error}</p>}
+    {error && <p role="alert" className="agent-error team-error">{error}</p>}
     {notice && <p role="status" className="agent-notice">{notice}</p>}
     {data && data.members.length>4 && !creating && <input type="search" disabled={busy} className="member-search" placeholder="搜索名称或账号尾号" aria-label="搜索二级代理" value={search} onChange={e=>{
-      setSearch(e.target.value);setIssued(null);setBulk("");setNotice("");setError("");
+      setSearch(e.target.value);setSavedKey("");setIssued(null);setBulk(null);setNotice("");setError("");
     }}/>}
     {!!data?.members.length && !member && !creating && <p role="status">未找到匹配的代理</p>}
     {data && member && !creating && <>
       <div className="team-roster" aria-label="二级代理列表">
         {matches?.map(m=>{
-          const count=data.products.filter(p=>data.rules.some(r=>r.memberId===m.id && r.productKey===p.productKey)).length;
+          const count=counts.get(m.id) ?? 0;
           return <button key={m.id} disabled={busy} aria-pressed={member.id===m.id} onClick={()=>{
             if (member.id===m.id) return;
-            setSelected(m.id);setIssued(null);setBulk("");setNotice("");setError("");
+            setSelected(m.id);setSavedKey("");setIssued(null);setBulk(null);setNotice("");setError("");
           }}>
             <strong>{m.name}</strong><span className="member-state" data-active={m.status==="active"}>{m.status==="active"?"启用中":"已停用"}</span>
             <small>尾号 {m.referralCode.slice(-4)} · 已设佣金 {count}/{data.products.length} 款</small>
@@ -465,17 +504,18 @@ function TeamManager({agentId}:{agentId:string}) {
         void save({action:"rule",memberId:member.id,productKeys:data.products.map(p=>p.productKey),mode:"percent",value:preview},e.currentTarget);
       }}>
         <label>全部商品 · 从我的佣金中分给二级
-          <input aria-label="全部商品分佣比例" inputMode="decimal" placeholder="0–100" disabled={busy} value={bulk} onChange={e=>{setBulk(e.target.value);setNotice("");}}/> %
+          <input aria-label="全部商品分佣比例" inputMode="decimal" placeholder="0–100" disabled={busy} value={bulk ?? uniform} onChange={e=>{setBulk(e.target.value);setNotice("");setSavedKey("");}}/> %
         </label>
-        <button className="agent-primary" disabled={busy || preview===null || !data.products.length}>应用到全部 {data.products.length} 款</button>
-        {bulk && <button type="button" disabled={busy} className="agent-secondary" onClick={()=>setBulk("")}>取消</button>}
-        {bulk && <small role="status">{preview===null?"请输入 0 到 100，最多两位小数。":"下方为试算。应用后覆盖现有规则，后续新品需另设。"}</small>}
+        <button className="agent-primary" disabled={busy || preview===null || !data.products.length}>{pending==="rule"?"保存中…":"应用到全部 "+data.products.length+" 款"}</button>
+        {draft && <button type="button" disabled={busy} className="agent-secondary" onClick={()=>setBulk(null)}>取消</button>}
+        {draft ? <small role="status">{preview===null?"请输入 0 到 100，最多两位小数。":"下方为试算。应用后覆盖现有规则，后续新品需另设。"}</small> :
+          <small className="team-current" role="status">{uniform ? "✓ 已保存 · 当前全部 "+data.products.length+" 款均为 "+uniform+"%" : memberRules.size ? "按商品单独设置，已保存 "+(counts.get(member.id) ?? 0)+" 款" : "尚未设置分佣"}</small>}
       </form>
       <h3>单件收益预估</h3>
       <p className="agent-hint">未设置时佣金全归你。二级佣金由你支付。库存每 30 秒刷新。</p>
       {data.products.map(p=>{
-        const rule=data.rules.find(r=>r.memberId===member.id && r.productKey===p.productKey);
-        return <TeamRuleEditor key={[revision,member.id,p.productKey,rule?.mode,rule?.value].join(":")}
+        const rule=memberRules.get(p.productKey);
+        return <TeamRuleEditor key={[member.id,p.productKey,rule?.mode,rule?.value].join(":")} saving={pending===p.productKey} justSaved={savedKey===p.productKey}
           product={p} rule={rule} preview={preview} busy={busy} status={estimates.status}
           estimate={estimates.items.find(i=>i.productKey===p.productKey && i.priceCents===p.priceCents)}
           submit={(mode,value)=>void save({action:"rule",memberId:member.id,productKey:p.productKey,mode,value})}/>;
