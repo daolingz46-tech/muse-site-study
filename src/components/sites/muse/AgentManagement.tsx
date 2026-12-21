@@ -9,7 +9,7 @@ import { storeApiUrl } from "./store-api";
 
 type Agent = { id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
 type Rule = { productKey: string; amountCents: number; updatedAt: number };
-type Product = { productKey: string; name: string; priceCents: number; category: string };
+type Product = { provisionalUnitCents?: number; productKey: string; name: string; priceCents: number; category: string };
 type ProductRate = { agentId: string; productKey: string; rateBps: number };
 type AgentData = { rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
 type Api = (path: string, input?: unknown) => Promise<unknown>;
@@ -187,7 +187,7 @@ function AgentRate({ agent, data, busy, save }: {
   const valid = rate !== null && rate <= 10000;
   return <details className="wb-agent-orders">
     <summary>商品分佣 · {rates.length ? rates.length + " 项专属比例" : "按商品默认佣金"}</summary>
-    <p>佣金 =（整单成交额 − 实际采购成本）× 比例。亏损按 0 元计，缺成本暂不结算。</p>
+    <p>佣金 =（整单成交额 − 订单成本）× 比例。优先按实际成本，设有暂定成本的商品可按暂定成本计佣。亏损按 0 元计，缺成本暂不结算。</p>
     <label>选择商品
       <select value={key} disabled={busy} onChange={event => { setKey(event.target.value); setDraft(null); }}>
         <option value="">请选择商品</option>
@@ -204,7 +204,9 @@ function AgentRate({ agent, data, busy, save }: {
     }}>
       <p>{all ? "覆盖当前全部商品的分佣设置，以后上新的商品需另设。" : current ? "当前按毛利的 " + current.rateBps / 100 + "% 分佣" : "当前使用商品默认佣金"}</p>
       <label>毛利分佣比例（%）<input inputMode="decimal" value={value} placeholder="例如 12.5" onChange={event => setDraft(event.target.value)} disabled={busy}/></label>
-      {valid ? <p>例如成交 ¥100，成本 ¥60，佣金 ¥{formatMoney(Math.round(rate * 0.4))}</p> : <p>请输入 0 到 100，最多两位小数。</p>}
+      {valid && product?.provisionalUnitCents!=null
+        ? <p>售价 ¥{formatMoney(product.priceCents)} · 暂定成本 ¥{formatMoney(product.provisionalUnitCents)} · 预计佣金 ¥{formatMoney(Math.round(Math.max(0,product.priceCents-product.provisionalUnitCents)*rate/10000))}</p>
+        : valid ? <p>例如成交 ¥100，成本 ¥60，佣金 ¥{formatMoney(Math.round(rate * 0.4))}</p> : <p>请输入 0 到 100，最多两位小数。</p>}
       <div className="wb-agent-card-actions">
         <button className="wb-action" disabled={busy || !valid || rate === current?.rateBps}>{all ? "应用到全部商品" : "保存比例"}</button>
         {current && product && <button type="button" className="wb-action" disabled={busy} onClick={() => { void save(agent, product, null); setDraft(null); }}>恢复商品固定佣金</button>}
@@ -224,7 +226,7 @@ function RuleEditor({ product, rule, disabled, save }: { product: Product; rule?
     await save(product.productKey, cents);
   }
   return <form className="wb-agent-rule" onSubmit={submit}>
-    <div><strong>{product.name}</strong><span>售价 ¥{formatMoney(product.priceCents)} · {rule ? `当前佣金 ¥${formatMoney(rule.amountCents)}` : "未配置（订单暂按 0 元记录）"}</span>{rule && rule.amountCents > product.priceCents && <p className="wb-error" role="alert">当前佣金高于商品售价，请及时调整。</p>}</div>
+    <div><strong>{product.name}</strong><span>售价 ¥{formatMoney(product.priceCents)}{product.provisionalUnitCents!=null && " · 暂定成本 ¥"+formatMoney(product.provisionalUnitCents)} · {rule ? `当前佣金 ¥${formatMoney(rule.amountCents)}` : "未配置（订单暂按 0 元记录）"}</span>{rule && rule.amountCents > product.priceCents && <p className="wb-error" role="alert">当前佣金高于商品售价，请及时调整。</p>}</div>
     <div className="wb-agent-rule-input"><label htmlFor={`rule-${product.productKey}`}>每单佣金（元）</label><input id={`rule-${product.productKey}`} inputMode="decimal" value={value} placeholder="0.00" onChange={e => setValue(e.target.value)} disabled={disabled}/><button className="wb-action" disabled={disabled}>保存</button></div>
     {error && <p className="wb-error" role="alert">{error}</p>}
   </form>;

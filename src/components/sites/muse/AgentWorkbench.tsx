@@ -174,7 +174,7 @@ type TeamData = {
   products:Pick<AgentPrice,"name"|"priceCents"|"productKey">[];
 };
 
-const estimateLabels = {quote:"当前报价",stock:"库存均价",history:"历史采购价",fixed:"固定佣金",missing:"暂无法估算"};
+const estimateLabels = {provisional:"暂定成本",quote:"当前报价",stock:"库存均价",history:"历史采购价",fixed:"固定佣金",missing:"暂无法估算"};
 const missingLabels = {unset:"未设佣金",upstream:"上级未配置",cost:"待核成本",review:"待核佣金"};
 
 function useEstimates(agentId:string, enabled:boolean, revision="") {
@@ -530,7 +530,7 @@ function AgentCatalog({agent}:{agent:Agent}) {
     <p className="agent-hint">{member
       ? "一级代理向你结算，分成最多为一级本单佣金。"
       : selected ? "平台将总佣金结给你。你支付二级分成后，剩余金额归你。未设分成时全部归你。"
-      : "毛利等于成交额减去实际采购成本。按毛利分佣时，亏损不计佣金。"} 预估金额供参考，实际按下单时的规则结算。</p>
+      : "毛利等于成交额减去订单成本。设有暂定成本的商品优先按实际成本计佣，未录入实付时按暂定成本计佣。按毛利分佣时，亏损不计佣金。"} 预估金额供参考，实际按下单时的规则结算。</p>
     <div className="catalog-tools">
       <label className="agent-search"><Search/><input type="search" aria-label="搜索推广商品" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索商品名或分类"/></label>
       <select aria-label="商品分类" value={currentCategory} onChange={e=>setCategory(e.target.value)}>

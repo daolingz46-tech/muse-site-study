@@ -45,6 +45,7 @@ type CatalogProduct = { key: string; category: string; title: string; priceCents
   fulfillment: "leadxus" | "manual" | "recharge" | "inventory";
   batches: StockBatch[];
   inventory: { available: number; priced: number; low: number | null; high: number | null } | null;
+  provisionalUnitCents?: number;
   lastCost: { cents: number; recordedAt: number | null } | null;
 };
 type StockItem = { variantId?:string; productAvailable?:boolean; variantAvailable?:boolean; goodsNo:string; name:string; priority:string; stock:number|null; quoteQuantity:number; quoteMessage?:string; available?:boolean; usd?:string | null; };
@@ -750,7 +751,7 @@ export function Workbench() {
                       {!!order.contactedAt && <span className="wb-done">已联系</span>}{order.status === "complete" && <span className="wb-done">已交付 · 可售后</span>}
                     </div>
                     <div className="owner-detail-bar">
-                      <details className="wb-cost"><summary>{order.costCents == null ? "成本待核实" : order.agentId && (!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents || order.commissionControlState === "refunded") ? "毛利待核实" : `毛利 ¥${formatMoney(order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))} · 毛利率 ${order.amountCents ? (((order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))/order.amountCents)*100).toFixed(1) : "0.0"}%`}</summary><div className="wb-cost-details"><span>货源：{order.costSupplierName || "待核实"}</span><span>商品编号：{order.costGoodsNo || "待核实"}</span><span>采购总成本：{order.costCents == null ? "待核实" : `¥${formatMoney(order.costCents)}`}</span>{order.agentId && <span>代理佣金：{!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents ? "待核实" : `¥${formatMoney(order.commissionCents)}`}{order.commissionControlState === "refunded" ? "（已冲正，请核实）" : order.commissionControlState === "hold" ? "（已冻结）" : ""}</span>}<small>毛利按订单金额减采购成本{order.agentId ? "及代理佣金" : ""}计算；未扣其他费用</small>{["processing","complete"].includes(order.status) && <button className="wb-action" onClick={() => openCost(order)}>{order.costCents == null ? "补录成本" : "修改成本"}</button>}</div></details>
+                      <details className="wb-cost"><summary>{order.costSource==="provisional" && "暂定成本 · "}{order.costCents == null ? "成本待核实" : order.agentId && (!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents || order.commissionControlState === "refunded") ? "毛利待核实" : `毛利 ¥${formatMoney(order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))} · 毛利率 ${order.amountCents ? (((order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))/order.amountCents)*100).toFixed(1) : "0.0"}%`}</summary><div className="wb-cost-details"><span>货源：{order.costSupplierName || "待核实"}</span><span>商品编号：{order.costGoodsNo || "待核实"}</span><span>{order.costSource==="provisional"?"暂定总成本":"采购总成本"}：{order.costCents == null ? "待核实" : `¥${formatMoney(order.costCents)}`}</span>{order.agentId && <span>代理佣金：{!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents ? "待核实" : `¥${formatMoney(order.commissionCents)}`}{order.commissionControlState === "refunded" ? "（已冲正，请核实）" : order.commissionControlState === "hold" ? "（已冻结）" : ""}</span>}<small>毛利按订单金额减采购成本{order.agentId ? "及代理佣金" : ""}计算；未扣其他费用</small>{["processing","complete"].includes(order.status) && <button className="wb-action" onClick={() => openCost(order)}>{order.costCents == null ? "补录成本" : "修改成本"}</button>}</div></details>
                       <details className="owner-actions">
                         <summary>更多操作<ChevronDown size={14}/></summary>
                         <div className="wb-order-actions">
@@ -835,7 +836,7 @@ export function Workbench() {
           <p>商品：{item.productAvailable ? "可采购" : "不可采购"} · 规格：{item.variantAvailable ? "可采购" : "不可采购"}</p>
         </>}
         <div className="owner-cost-price"><b>{item.usd && "$" + item.usd}</b>参考单价：{item.unitPrice == null ? "暂未获取" : `¥${item.unitPrice.toFixed(2)} / 件`}</div><p>询价数量：{item.quoteQuantity} 件</p><p>本次询价：{item.total == null ? "暂未获取" : item.usd ? `$${item.usd}（参考约 ¥${item.total.toFixed(2)}）` : `¥${item.total.toFixed(2)}（含手续费）`}</p><small>库存：{item.stock == null || item.variantId ? item.quoteMessage || "未确认" : item.stock === 0 ? "缺货" : `${item.stock} 件`}</small>{item.balanceEnough === false && <small className="wb-error">运营钱包余额不足</small>}</article>)}</>}</dialog>}
-    {costOrder && <dialog ref={costDialog} className="wb-dialog wb-mail-dialog" onCancel={e=>{if(costBusy)e.preventDefault();else setCostOrder(null);}}><button type="button" className="wb-close" aria-label="关闭" disabled={costBusy} onClick={()=>setCostOrder(null)}><X size={18}/></button><form onSubmit={saveCost}><h2>补录采购成本 · 订单 {costOrder.code}</h2><p>填写该订单实际采购信息；总成本包含货源手续费。毛利分佣订单缺少成本时暂停结算。佣金入账后，修改成本不会追溯调整已入账佣金。</p><label>货源商<input required maxLength={100} value={costSupplier} onChange={e=>setCostSupplier(e.target.value)} placeholder="例如：货源商名称"/></label><label>商品编号（选填）<input maxLength={30} value={costGoods} onChange={e=>setCostGoods(e.target.value)} placeholder="例如 G12345678"/></label><label>实际采购总成本（元）<input required inputMode="decimal" value={costValue} onChange={e=>setCostValue(e.target.value)} placeholder="包含手续费"/></label>{costError && <p role="alert" className="wb-error">{costError}</p>}<button className="wb-primary" disabled={costBusy}>{costBusy?"保存中…":"保存采购信息"}</button></form></dialog>}
+    {costOrder && <dialog ref={costDialog} className="wb-dialog wb-mail-dialog" onCancel={e=>{if(costBusy)e.preventDefault();else setCostOrder(null);}}><button type="button" className="wb-close" aria-label="关闭" disabled={costBusy} onClick={()=>setCostOrder(null)}><X size={18}/></button><form onSubmit={saveCost}><h2>补录采购成本 · 订单 {costOrder.code}</h2>{costOrder.costSource==="provisional" && <p>当前暂定总成本 ¥{formatMoney(costOrder.costCents!)}，保存后按实际成本记账。</p>}<p>填写该订单实际采购信息；总成本包含货源手续费。毛利分佣订单缺少成本时暂停结算。佣金入账后，修改成本不会追溯调整已入账佣金。</p><label>货源商<input required maxLength={100} value={costSupplier} onChange={e=>setCostSupplier(e.target.value)} placeholder="例如：货源商名称"/></label><label>商品编号（选填）<input maxLength={30} value={costGoods} onChange={e=>setCostGoods(e.target.value)} placeholder="例如 G12345678"/></label><label>实际采购总成本（元）<input required inputMode="decimal" value={costValue} onChange={e=>setCostValue(e.target.value)} placeholder="包含手续费"/></label>{costError && <p role="alert" className="wb-error">{costError}</p>}<button className="wb-primary" disabled={costBusy}>{costBusy?"保存中…":"保存采购信息"}</button></form></dialog>}
     {externalOrder && <dialog ref={externalDialog} className="wb-dialog wb-mail-dialog" onCancel={e => { if (externalBusy) e.preventDefault(); else setExternalOrder(null); }} aria-labelledby="wb-external-title">
       <button type="button" className="wb-close" aria-label="关闭" disabled={externalBusy} onClick={() => setExternalOrder(null)}><X size={18}/></button>
       <form onSubmit={confirmExternal}><h2 id="wb-external-title">确认已交付 · 订单 {externalOrder.code}</h2><p>{externalOrder.title}</p><p>客户邮箱：{externalOrder.product==="muse-token" ? externalOrder.contactEmail : externalOrder.target}</p><p>仅用于已通过“联系客户”或其他邮件交付的订单。请先检查发件箱及客户收件情况；此操作不会再次采购或发送邮件。</p>
@@ -959,14 +960,15 @@ function HongyunPanel({ products }: { products: CatalogProduct[] }) {
     <p>上游按卡密识别套餐，未提供购卡报价。填入实际进价可试算毛利，不会改动售价或发货渠道。</p>
     <div className="hy-grid">{matches.map(p=>{
       const price=p.priceCents ?? 0;
-      const cost=Number(costs[p.key]);
+      const value=costs[p.key] ?? (p.provisionalUnitCents==null ? "" : String(p.provisionalUnitCents/100));
+      const cost=Number(value);
       return <article key={p.key}>
         <strong>{p.title}</strong>
-        <small>{p.key==="philippinesTopup" ? "Plus 月付 · 已有采购渠道" : "Pro 直充 · 需核对卡种、倍率和质保"}</small>
+        <small>{p.key==="philippinesTopup" ? p.provisionalUnitCents!=null ? "Plus 月付 · 暂定成本，可修改试算" : "Plus 月付 · 已有采购渠道" : "Pro 直充 · 需核对卡种、倍率和质保"}</small>
         <div>售价 ¥{formatMoney(price)} · 目标毛利 20% 时进价上限 ¥{formatMoney(Math.floor(price*0.8))}</div>
-        <label>每张进价（元）<input type="number" min="0" step="0.01" value={costs[p.key] ?? ""}
+        <label>每张进价（元）<input type="number" min="0" step="0.01" value={value}
           onChange={e=>setCosts({...costs,[p.key]:e.target.value})}/></label>
-        {costs[p.key] && cost>=0 && price>0 && <output>单份毛利 ¥{((price/100)-cost).toFixed(2)} · {((1-cost*100/price)*100).toFixed(1)}%</output>}
+        {value && cost>=0 && price>0 && <output>单份毛利 ¥{((price/100)-cost).toFixed(2)} · {((1-cost*100/price)*100).toFixed(1)}%</output>}
       </article>;
     })}</div>
     <small>另支持 Go 月付、Pro 5x / 20x / 50x、Codex 250 / 500 / 1000 / 2500 点。点数与手机接码是不同商品。</small>
@@ -1064,8 +1066,12 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
                   <span data-state={state}>{{missing:"上游缺货",available:"上游有货",disabled:"暂停采购",unknown:"待核实"}[state]}</span><ChevronRight size={14}/>
                 </button>}
                 {quote?.unitPrice!=null && <small>约 ¥{quote.unitPrice.toFixed(2)} / 件</small>}
+                {p.provisionalUnitCents!=null && <>
+                  <b>暂定成本 ¥{formatMoney(p.provisionalUnitCents)} / 份</b>
+                  {p.priceCents!=null && <small>分佣前毛利 ¥{formatMoney(p.priceCents-p.provisionalUnitCents)}</small>}
+                </>}
                 {local?.low!=null && local.high!=null ? <small>库存 ¥{formatMoney(local.low)}{local.high!==local.low && "–"+formatMoney(local.high)} · 已记 {local.priced} 份</small>
-                  :p.key==="museWarranty" ? <small>{local?.available?"库存成本待补录":"请补充库存"}</small> :!online && (p.lastCost ? <><b>¥{formatMoney(p.lastCost.cents)}</b><small>最近实付 {p.lastCost.recordedAt && date(p.lastCost.recordedAt)}</small></>:<small>暂无记录</small>)}
+                  :p.key==="museWarranty" ? <small>{local?.available?"库存成本待补录":"请补充库存"}</small> :!online && p.provisionalUnitCents==null && (p.lastCost ? <><b>¥{formatMoney(p.lastCost.cents)}</b><small>最近实付 {p.lastCost.recordedAt && date(p.lastCost.recordedAt)}</small></>:<small>暂无记录</small>)}
               </div>
             </article>;
           })}

@@ -511,6 +511,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
         ? env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + freeMuseAccounts + " >= ?")
           .bind(...values, oldInventory, supplierPlan, now, quantity)
       : env.DB.prepare(insert + " VALUES(" + placeholders + ")").bind(...values);
+    const provisional = provisionalUnitCost(supplierPlan);
     const [result] = await env.DB.batch([
       orderInsert,
       env.DB.prepare(`INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt,rateBps,memberId,splitMode,splitValue)
@@ -521,6 +522,9 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
         LEFT JOIN agent_team_rules t ON t.memberId=a.id AND t.productKey=?
         WHERE a.referralCode=? AND changes()=1`).bind(id,productKey,now,productKey,productKey,productKey,referralCode),
       trafficOrderStatement(env.DB,id,requestHash,input.trafficId,now),
+      // Snapshot only this new order. A duplicate request keeps its original cost (or lack of one).
+      ...(provisional == null ? [] : [env.DB.prepare(`INSERT INTO order_procurement_cost(orderId,goodsNo,costCents,source,updatedAt)
+        SELECT id,'',quantity*?,'provisional',? FROM orders WHERE id=? AND requestHash=?`).bind(provisional,now,id,requestHash)]),
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
     if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(await publicOrder(env, row, token), result.meta.changes ? 201 : 200); }
@@ -584,6 +588,17 @@ async function oldAccountAvailable(db: Env["DB"]) {
   return (remaining ?? 0) > 0;
 }
 
+// Real inventory and purchase totals can supersede the estimate, never a manual or actual cost.
+const replaceProvisional = ` ON CONFLICT(orderId) DO UPDATE SET
+  goodsNo=excluded.goodsNo,supplierName=excluded.supplierName,updatedAt=excluded.updatedAt,
+  costCents=COALESCE(excluded.costCents,order_procurement_cost.costCents),
+  source=CASE WHEN excluded.costCents IS NULL THEN 'provisional' ELSE excluded.source END
+  WHERE order_procurement_cost.source='provisional'`;
+
+function provisionalUnitCost(plan: string | null) {
+  return plan === "philippinesTopup" ? 10500 : undefined;
+}
+
 async function agentProducts(db: Env["DB"]) {
   const custom = await db.prepare("SELECT id,title,priceCents,category FROM custom_products WHERE active=1 ORDER BY createdAt DESC")
     .all<{id:string;title:string;priceCents:number;category:string}>();
@@ -614,7 +629,7 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
       ROW_NUMBER() OVER (PARTITION BY o.product,CASE WHEN o.product='muse-token' THEN o.title ELSE o.supplierPlan END
         ORDER BY o.completedAt DESC,o.id DESC) AS rn
     FROM order_procurement_cost c JOIN orders o ON o.id=c.orderId
-    WHERE o.status='complete' AND c.costCents>=0 AND o.quantity>0
+    WHERE o.status='complete' AND c.source!='provisional' AND c.costCents>=0 AND o.quantity>0
       -- The old paired delivery recorded the recharge card alone, without the account.
       AND (o.supplierPlan IS NOT 'muse310' OR c.source='manual')
       AND NOT EXISTS (SELECT 1 FROM commission_controls cc WHERE cc.orderId=o.id AND cc.state IN ('hold','refunded'))
@@ -639,8 +654,9 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
       const plan=productKey===museOld.id?museOld.id:productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
       const inventory=plan==="museWarranty"?newInventory:plan==="mailCom"?"gpt:G24433963":plan===geminiPro.id?geminiInventory:null;
       const supplier=productKey==="muse-token:300" ? motherCard : await activeProduct(env, plan);
-      let cost=stock.results.find(s=>s.product===inventory)?.cents;
-      source="stock";
+      const provisional=provisionalUnitCost(plan);
+      let cost=provisional ?? stock.results.find(s=>s.product===inventory)?.cents;
+      source=provisional!=null ? "provisional" : "stock";
       if (cost==null && supplier && leadxusConfigured(env.LEADXUS_RESELLER_API_KEY)) {
         try {
           const quote=await leadxusListing(env.LEADXUS_RESELLER_API_KEY!,supplier.id);
@@ -1518,7 +1534,7 @@ async function reserveInventoryBatch(env: Env, order: Row, manual?: string): Pro
       .bind(Number(gemini),id,instructions,id,quantity),
     env.DB.prepare(`INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt)
       SELECT ?, ?, '已导入库存', CASE WHEN COUNT(costCents)=? THEN SUM(costCents) END, 'inventory',?
-      FROM inventory_cards WHERE batchOrderId=? GROUP BY batchOrderId HAVING COUNT(*)=?`).bind(id,manual ?? (gemini ? geminiPro.id : 'G24433963'),quantity,now,id,quantity),
+      FROM inventory_cards WHERE batchOrderId=? GROUP BY batchOrderId HAVING COUNT(*)=?${replaceProvisional}`).bind(id,manual ?? (gemini ? geminiPro.id : 'G24433963'),quantity,now,id,quantity),
   ]);
   if (!claim.meta.changes) throw new HttpError(409, "库存数量已变化或订单正在处理，请刷新。");
   const task = await readSupplierTask(env, id);
@@ -1698,7 +1714,10 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC LIMIT 200").all();
     const rules = await env.DB.prepare("SELECT productKey,amountCents,updatedAt FROM agent_commission_rules ORDER BY productKey").all();
     const rates = await env.DB.prepare("SELECT agentId,productKey,rateBps FROM agent_product_rates").all();
-    return json({agents:agents.results,rules:rules.results,rates:rates.results,products:await agentProducts(env.DB)});
+    const products=(await agentProducts(env.DB)).map(p=>({
+      ...p, provisionalUnitCents: provisionalUnitCost(p.productKey.replace(/^gpt:/,"")),
+    }));
+    return json({agents:agents.results,rules:rules.results,rates:rates.results,products});
   }
   if (path === "/api/admin/refunded-agent-orders" && request.method === "GET") {
     const params=new URL(request.url).searchParams, page=Number(params.get("page") || 0); if(!Number.isSafeInteger(page)||page<0||page>10000) throw new HttpError(400,"页码无效");
@@ -1857,7 +1876,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
                     ELSE o.supplierPlan END AS plan,
                ROUND(c.costCents*1.0/o.quantity) AS cents, o.completedAt AS recordedAt, o.id
         FROM order_procurement_cost c JOIN orders o ON o.id=c.orderId
-        WHERE o.status='complete' AND c.costCents>=0 AND o.quantity>0
+        WHERE o.status='complete' AND c.source!='provisional' AND c.costCents>=0 AND o.quantity>0
       ), ranked AS (
         SELECT *, ROW_NUMBER() OVER (PARTITION BY plan ORDER BY recordedAt DESC,id DESC) AS rn FROM costs
       ) SELECT plan,cents,recordedAt FROM ranked WHERE rn=1`),
@@ -1886,6 +1905,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
           low: prices.length ? Math.min(...prices) : null,
           high: prices.length ? Math.max(...prices) : null,
         } : null,
+        provisionalUnitCents: provisionalUnitCost(product.key),
         lastCost: connected || product.key==="museWarranty" ? null : lastCosts.get(product.key) ?? null,
       };
     });
@@ -2352,7 +2372,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
         env.DB.prepare("UPDATE inventory_cards SET orderId=? WHERE id=(SELECT inventoryId FROM supplier_fulfillment WHERE orderId=?) AND orderId IS NULL AND batchOrderId IS NULL").bind(id, id),
         env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) SELECT ?,substr(product,5),'AI贝贝',costCents,'supplier',? FROM inventory_cards WHERE id=(SELECT inventoryId FROM supplier_fulfillment WHERE orderId=?) AND product='gpt:G88230690'").bind(id,Date.now(),id),
         env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) SELECT ?,substr(product,5),CASE product WHEN 'gpt:G95786160' THEN 'huaiyesu' WHEN 'gpt:G88655555' THEN 'lzz_ai小铺' WHEN 'gpt:G63757710' THEN '692972690@qq.com' ELSE '原货源商（名称待核实）' END,costCents,'supplier',? FROM inventory_cards WHERE id=(SELECT inventoryId FROM supplier_fulfillment WHERE orderId=?) AND product IN ('gpt:G95786160','gpt:G88655555','gpt:G75777360','gpt:G63757710')").bind(id,Date.now(),id),
-        env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) SELECT ?,?,?,costCents,'inventory',? FROM inventory_cards WHERE id=(SELECT inventoryId FROM supplier_fulfillment WHERE orderId=?) AND costCents IS NOT NULL AND ?<>''").bind(id,inventoryGoodsNo(product),supplierNames[inventoryGoodsNo(product)] || "已导入库存",Date.now(),id,inventoryGoodsNo(product)),
+        env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) SELECT ?,?,?,costCents,'inventory',? FROM inventory_cards WHERE id=(SELECT inventoryId FROM supplier_fulfillment WHERE orderId=?) AND costCents IS NOT NULL AND ?<>''"+replaceProvisional).bind(id,inventoryGoodsNo(product),supplierNames[inventoryGoodsNo(product)] || "已导入库存",Date.now(),id,inventoryGoodsNo(product)),
       ]);
       task = await readSupplierTask(env, id);
       if (task) break;
@@ -2379,7 +2399,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       const actual = Number(purchase.data.total_amount);
       await env.DB.batch([
         env.DB.prepare("UPDATE supplier_fulfillment SET state='awaiting',tradeNo=?,batchCostCents=?,updatedAt=? WHERE orderId=?").bind(purchase.data.trade_no,selected.goodsNo === "G88230690" && Number.isFinite(actual) && actual > 0 ? Math.round(actual*100) : null,Date.now(),id),
-        env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) VALUES(?,?,?,?, 'supplier',?)").bind(id,selected.goodsNo,selected.supplierName,selected.goodsNo !== "G88230690" && Number.isFinite(actual) && actual > 0 ? Math.round(actual*100) : null,Date.now()),
+        env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) VALUES(?,?,?,?, 'supplier',?)"+replaceProvisional).bind(id,selected.goodsNo,selected.supplierName,selected.goodsNo !== "G88230690" && Number.isFinite(actual) && actual > 0 ? Math.round(actual*100) : null,Date.now()),
       ]);
       task = { state: "awaiting", tradeNo: purchase.data.trade_no, card: null, instruction: `source:${selected.goodsNo}` };
     }
@@ -2389,7 +2409,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       catch { throw new HttpError(502, "采购订单查询失败，请稍后重新点击发货，不会重复采购"); }
       if (result.code !== 1 || !result.data || ![4, 5].includes(Number(result.data.status))) throw new HttpError(409, "货源尚未发货，请稍后重新点击发货");
       const actualCost = Number(result.data.total_amount);
-      if (task.instruction !== "source:G88230690" && Number.isFinite(actualCost) && actualCost > 0) await env.DB.prepare("UPDATE order_procurement_cost SET costCents=?,updatedAt=? WHERE orderId=? AND source='supplier' AND costCents IS NULL").bind(Math.round(actualCost*100),Date.now(),id).run();
+      if (task.instruction !== "source:G88230690" && Number.isFinite(actualCost) && actualCost > 0) await env.DB.prepare("UPDATE order_procurement_cost SET costCents=?,source='supplier',updatedAt=? WHERE orderId=? AND ((source='supplier' AND costCents IS NULL) OR source='provisional')").bind(Math.round(actualCost*100),Date.now(),id).run();
       const cards = Array.isArray(result.data.cards) ? result.data.cards : [];
       const credentials = cards.map(value => typeof value === "object" && value !== null && "code" in value && typeof value.code === "string" ? value.code.trim() : "").filter(Boolean);
       if (order.quantity > 1 && (credentials.length !== order.quantity || new Set(credentials).size !== credentials.length)) {

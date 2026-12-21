@@ -496,6 +496,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
           ? "recharge"
         : key === "philippinesTopup" ? "manual" : "leadxus");
     }
+    assert.deepEqual(catalog.filter(p=>p.provisionalUnitCents!=null).map(p=>[p.key,p.provisionalUnitCents]),[["philippinesTopup",10500]]);
     assert.ok(!catalog.some(item => ["museBasic", "halfPriceTopup", "halfPriceAccountOneMonth"].includes(item.key)));
     const detailPath = "/api/admin/leadxus-catalog?id=" + leadxusProducts.vietnamPlus30.id;
     assert.equal((await call(detailPath)).status,401);
@@ -1209,6 +1210,25 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const ownerRate=(id,rateBps)=>call("/api/admin/agent-rate",{id,productKeys,rateBps},session);
       assert.equal((await ownerRate(member.id,4000)).status,403);
       assert.equal((await ownerRate(parent,null)).status,400);
+      await teamContext.test("Plus 代充按暂定进价预估一级和二级收益，独立于其他商品及历史采购",async()=>{
+        const productKey="gpt:philippinesTopup";
+        const products=(await call("/api/admin/agents",undefined,session)).data.products;
+        assert.equal(products.find(p=>p.productKey===productKey).provisionalUnitCents,10500);
+        const estimate=async cookie=>{
+          const e=(await call("/api/agent/estimates",undefined,cookie)).data.items.find(p=>p.productKey===productKey);
+          assert.equal(e.priceCents,12800);
+          assert.equal(e.source,"provisional");
+          assert.equal(e.provisionalUnitCents,undefined);
+          return e.cents;
+        };
+        assert.equal((await call("/api/admin/agent-rate",{id:parent,productKey,rateBps:4000},session)).status,200);
+        assert.equal((await manage({...rule,productKey,mode:"percent",value:2500})).status,200);
+        assert.equal(await estimate(login.cookie),920);
+        assert.equal(await estimate(child.cookie),230);
+        assert.equal((await call("/api/admin/agent-rate",{id:parent,productKey,rateBps:8000},session)).status,200);
+        assert.equal(await estimate(login.cookie),1840);
+        assert.equal(await estimate(child.cookie),460);
+      });
       assert.equal((await ownerRate(parent,3500)).status,200);
       const rates=(await call("/api/admin/agents",undefined,session)).data.rates.filter(r=>r.agentId===parent);
       assert.equal(rates.filter(r=>r.rateBps===3500).length,productKeys.length);
@@ -1247,6 +1267,31 @@ test("订单、收款核实和交付的数据库流程", async t => {
           assert.equal(record.ruleVersion,0);
         }
         assert.equal((await estimate()).reason,"cost");
+      });
+      await teamContext.test("仅新建的 Plus 代充单按份记暂定成本，实付优先，重试不改历史单",async()=>{
+        const productKey="gpt:philippinesTopup";
+        assert.equal((await call("/api/admin/agent-rate",{id:parent,productKey,rateBps:4000},session)).status,200);
+        assert.equal((await manage({...rule,productKey,mode:"percent",value:2500})).status,200);
+        const input={...checkout,product:"gpt",planId:"philippinesTopup",referralCode:member.referralCode,quantity:2,requestId:randomUUID()};
+        const response=await call("/api/orders",input);
+        assert.equal(response.status,201);
+        const {id,amountCents}=response.data;
+        assert.equal(amountCents,25600);
+        assert.doesNotMatch(JSON.stringify(response.data),/costCents|provisional/);
+        const cost=()=>db.prepare("SELECT costCents,source,commissionCents,memberCents FROM order_procurement_cost JOIN agent_order_commissions USING(orderId) JOIN agent_team_splits USING(orderId) WHERE orderId=?").bind(id).first();
+        assert.deepEqual(await cost(),{costCents:21000,source:"provisional",commissionCents:1840,memberCents:460});
+        assert.equal((await call("/api/admin/update",{id,action:"confirm"},session)).status,200);
+        assert.equal((await call("/api/admin/confirm-external-delivery",{id,checked:true,note:"测试已确认交付完成"},session)).status,200);
+        await call("/api/agent/balance",undefined,login.cookie);
+        assert.equal((await db.prepare("SELECT amountCents FROM agent_ledger WHERE orderId=?").bind(id).first()).amountCents,1840);
+        assert.equal((await call("/api/admin/order-cost",{id,supplierName:"fixture",costCents:20000},session)).status,200);
+        assert.equal((await call("/api/orders",input)).status,200);
+        assert.deepEqual(await cost(),{costCents:20000,source:"manual",commissionCents:1840,memberCents:460});
+        const legacy={...input,requestId:randomUUID()};
+        const old=(await call("/api/orders",legacy)).data;
+        await db.prepare("DELETE FROM order_procurement_cost WHERE orderId=?").bind(old.id).run();
+        assert.equal((await call("/api/orders",legacy)).status,200);
+        assert.equal(await db.prepare("SELECT costCents FROM order_procurement_cost WHERE orderId=?").bind(old.id).first(),null);
       });
       const replacement=randomUUID();
       const reset={action:"resetPassword",memberId:member.id,password:replacement};
@@ -1602,9 +1647,20 @@ test("订单、收款核实和交付的数据库流程", async t => {
   await t.test("正价代充按实际货源选择教程并阻止重复采购", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     const make=async email=>{const r=await call("/api/orders",{product:"gpt",planId:"philippinesTopup",email,method:"alipay",acceptedTerms:true,requestId:randomUUID()});assert.equal(r.status,201);await call("/api/admin/update",{id:r.data.id,action:"confirm"},session);return r.data;};
+    const stockKey="owner:philippinesTopup";
+    for (const unit of [null,9700]) {
+      const card=randomUUID();
+      const local=await make(`topup-${card}@example.com`);
+      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt,costCents) VALUES(?,?,?,?,?,?,?)").bind(card,stockKey,card,card,"mock",Date.now(),unit).run();
+      const payload={id:local.id,expectedGoodsNo:stockKey,expectedInventory:true};
+      assert.equal((await call("/api/admin/supplier-deliver",payload,session)).status,200);
+      assert.deepEqual(await db.prepare("SELECT costCents,source FROM order_procurement_cost WHERE orderId=?").bind(local.id).first(),
+        unit==null ? {costCents:10500,source:"provisional"} : {costCents:unit,source:"inventory"});
+    }
     const order=await make("topup-primary@example.com");supplierStock=1;emptyGoods=new Set();
     const preview=(await call("/api/admin/supplier-preview",{id:order.id},session)).data;assert.equal(preview.goodsNo,"G53967132");
     const before=supplierPurchases;assert.equal((await call("/api/admin/supplier-deliver",{id:order.id,expectedGoodsNo:preview.goodsNo,expectedCents:11000},session)).status,200);
+    assert.deepEqual(await db.prepare("SELECT costCents,source FROM order_procurement_cost WHERE orderId=?").bind(order.id).first(),{costCents:310,source:"supplier"});
     assert.equal(supplierGoods,"G53967132");const mail=sentMessages.findLast(x=>x.to==="topup-primary@example.com");assert.match(mail.text,/Free 状态/);assert.match(mail.text,/旧货源教程/);assert.doesNotMatch(mail.text,/新货源教程/);assert.match(mail.text,/example.com\/redeem/);assert.doesNotMatch(mail.text,/shuwang\.space/);
     assert.equal((await call("/api/admin/supplier-deliver",{id:order.id},session)).status,409);assert.equal(supplierPurchases,before+1);
     const fallback=await make("topup-fallback@example.com");emptyGoods.add("G53967132");const q=(await call("/api/admin/supplier-preview",{id:fallback.id},session)).data;assert.equal(q.goodsNo,"G24324524");assert.equal((await call("/api/admin/supplier-deliver",{id:fallback.id,expectedGoodsNo:q.goodsNo,expectedCents:11000},session)).status,200);assert.equal(supplierGoods,"G24324524");assert.match(sentMessages.findLast(x=>x.to==="topup-fallback@example.com").text,/新货源教程/);

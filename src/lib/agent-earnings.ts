@@ -9,7 +9,7 @@ export type EarningsEstimate = {
   productKey: string;
   priceCents: number;
   cents: number | null;
-  source: "quote" | "stock" | "history" | "fixed" | "missing";
+  source: "provisional" | "quote" | "stock" | "history" | "fixed" | "missing";
   reason?: "unset" | "upstream" | "cost" | "review";
   // Only the signed-in agent's rule, so refreshed prices never use a stale estimate.
   rule?: { mode: ShareMode; value: number };
