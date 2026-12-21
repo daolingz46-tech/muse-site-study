@@ -1,7 +1,7 @@
 import { hongyun, HongyunError } from "./hongyun";
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "../src/lib/products";
-import { memberShare, type EarningsEstimate, type ShareMode } from "../src/lib/agent-earnings";
+import { memberShare, type EarningsEstimate, type ShareMode, type StockStatus } from "../src/lib/agent-earnings";
 import { secureResponse } from "./security-headers";
 import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
@@ -639,7 +639,28 @@ async function agentProducts(db: Env["DB"]) {
     ...custom.results.map(p => ({ productKey: "gpt:custom:" + p.id, name: p.title, priceCents: p.priceCents, category: p.category || "其他商品" })),
   ];
 }
-async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}) {
+// Use one live listing for both availability and earnings. Only the status leaves the worker.
+async function agentSupply(env:Env, key:string, policy:Supply|undefined, hasStock:boolean,
+  oldAvailable:boolean|undefined, checkStock:boolean):Promise<{stockStatus:StockStatus;quoteCents?:number}> {
+  if (key===museOld.id) return {stockStatus:oldAvailable?"available":"soldOut"};
+  if (hasStock) return {stockStatus:"available"};
+  if (!upstreamOn(key,policy) || key==="mailCom") return {stockStatus:"soldOut"};
+  const product=key===token300Key ? motherCard : await activeProduct(env,key);
+  if (!product) return {stockStatus:key.startsWith("token:")?"recharge":"manual"};
+  const credential=env.LEADXUS_RESELLER_API_KEY;
+  if (!checkStock || !leadxusConfigured(credential)) return {stockStatus:"unknown"};
+  try {
+    const quote=await leadxusListing(credential,product.id);
+    if (key===token300Key && !validMotherQuote(quote,1)) return {stockStatus:"paused"};
+    if (quote.outOfStock) return {stockStatus:"soldOut"};
+    if (!quote.available) return {stockStatus:"paused"};
+    return {stockStatus:"available",quoteCents:Math.round(quote.total*100)};
+  } catch (err) {
+    return {stockStatus:err instanceof LeadxusError && err.code==="PRODUCT_UNAVAILABLE" ? "soldOut":"unknown"};
+  }
+}
+
+async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}, includeStock:boolean) {
   const products = await agentProducts(env.DB);
   const policies=await supplyMap(env);
   const payee = agent.partnerId ?? agent.id;
@@ -663,41 +684,40 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
   const stock = await env.DB.prepare(`SELECT product,COUNT(*) AS n,COUNT(costCents) AS priced,SUM(costCents) AS total FROM current_inventory
     WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product`).all<{product:string;n:number;priced:number;total:number|null}>();
 
-  return Promise.all(products.map(async ({productKey,priceCents,name}):Promise<EarningsEstimate>=>{
+  return Promise.all(products.map(async (product):Promise<EarningsEstimate>=>{
+    const {productKey,priceCents,name}=product;
     const split=splits.results.find(r=>r.productKey===productKey);
     const rate=rates.results.find(r=>r.productKey===productKey);
     let pool=defaults.results.find(r=>r.productKey===productKey)?.amountCents;
     const rule:EarningsEstimate["rule"]=agent.partnerId
       ? split && {mode:split.mode,value:split.value}
       : rate ? {mode:"percent",value:rate.rateBps} : pool!=null ? {mode:"fixed",value:pool} : undefined;
-    const missing=(reason:EarningsEstimate["reason"]):EarningsEstimate=>({productKey,priceCents,rule,cents:null,source:"missing",reason});
+    const key=agentSupplyKey(productKey,name);
+    const policy=policies.get(key);
+    const keys=catalogStockKeys(key);
+    const batches=stock.results.filter(s=>keys.includes(s.product));
+    const count=batches.reduce((n,b)=>n+b.n,0);
+    const provisional=policy?.unitCents;
+    const supply=await agentSupply(env,key,policy,count>0,"available" in product ? product.available : undefined,
+      includeStock || (!!rule && !!rate?.rateBps && provisional==null));
+    const base={productKey,priceCents,rule,stockStatus:includeStock?supply.stockStatus:undefined};
+    const missing=(reason:EarningsEstimate["reason"]):EarningsEstimate=>({...base,cents:null,source:"missing",reason});
     if (!rule) return missing("unset");
     if (!rate && pool==null) return missing("upstream");
     let source:EarningsEstimate["source"]="fixed";
     if (rate?.rateBps===0) pool=0;
     else if (rate) {
       const plan=productKey===museOld.id?museOld.id:productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
-      const key=agentSupplyKey(productKey,name);
-      const rule=policies.get(key);
-      const supplier=!upstreamOn(key,rule) ? undefined : key===token300Key ? motherCard : await activeProduct(env,key);
-      const batches=stock.results.filter(s=>catalogStockKeys(key).includes(s.product));
-      const count=batches.reduce((n,b)=>n+b.n,0);
       const missingCount=batches.reduce((n,b)=>n+b.n-b.priced,0);
-      const provisional=rule?.unitCents;
       let cost=count && (!missingCount || provisional!=null)
         ? Math.round((batches.reduce((n,b)=>n+(b.total??0),0)+missingCount*(provisional??0))/count)
         : provisional ?? undefined;
       source=count && !missingCount ? "stock" : "provisional";
-      if (!count && cost==null && supplier && leadxusConfigured(env.LEADXUS_RESELLER_API_KEY)) {
-        try {
-          const quote=await leadxusListing(env.LEADXUS_RESELLER_API_KEY!,supplier.id);
-          if (quote.available && (supplier !== motherCard || validMotherQuote(quote, 1))) {
-            cost=Math.round(quote.total*100);
-            source="quote";
-          }
-        } catch { /* Only a recorded cost may replace an unavailable quote. */ }
+      if (!count && cost==null && supply.quoteCents!=null) {
+        cost=supply.quoteCents;
+        source="quote";
       }
-      if (!count && cost==null && plan!=="museWarranty" && upstreamOn(key,rule)) {
+      if (!count && cost==null && plan!=="museWarranty" && upstreamOn(key,policy)) {
         cost=history.results.find(r=>r.plan===plan)?.cents;
         source="history";
       }
@@ -705,7 +725,7 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
       pool=Math.floor((Math.max(0,priceCents-cost)*rate.rateBps+5000)/10000);
     }
     if (pool==null || pool>priceCents) return missing("review");
-    return {productKey,priceCents,rule,source,cents:split?memberShare(pool,split.mode,split.value):pool};
+    return {...base,source,cents:split?memberShare(pool,split.mode,split.value):pool};
   }));
 }
 
@@ -749,15 +769,15 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   }
   if (path === "/api/agent/estimates" && request.method === "GET") {
     await limit(env,request,"earnings-"+agent.id,12,60);
-    return json({agentId:agent.id,items:await agentEstimates(env,agent)},200,{"Cache-Control":"private,no-store"});
+    return json({agentId:agent.id,items:await agentEstimates(env,agent,new URL(request.url).searchParams.get("stock")==="1")},200,{"Cache-Control":"private,no-store"});
   }
   if (path === "/api/agent/team") {
     if (!agent.isPartner || agent.partnerId) throw new HttpError(403,"仅一级合伙人可管理二级代理");
     if (request.method === "GET") {
       const members = await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status
-        FROM agent_team t JOIN agents a ON a.id=t.memberId WHERE t.partnerId=? ORDER BY a.createdAt DESC`).bind(agent.id).all();
+        FROM agent_team t JOIN agents a ON a.id=t.memberId WHERE t.partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId) ORDER BY a.status,a.createdAt DESC`).bind(agent.id).all();
       const rules = await env.DB.prepare(`SELECT r.* FROM agent_team_rules r
-        JOIN agent_team t ON r.memberId=t.memberId WHERE t.partnerId=?`).bind(agent.id).all();
+        JOIN agent_team t ON r.memberId=t.memberId WHERE t.partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId)`).bind(agent.id).all();
       return json({agentId:agent.id,members:members.results,rules:rules.results,products:await agentProducts(env.DB)},200,{"Cache-Control":"no-store"});
     }
     if (request.method !== "POST") throw new HttpError(405,"无效操作");
@@ -778,7 +798,20 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
       return json({id},201);
     }
     const id=str(data.memberId,64);
-    if (!await env.DB.prepare("SELECT 1 FROM agent_team WHERE memberId=? AND partnerId=?").bind(id,agent.id).first()) throw new HttpError(403,"无权管理该账号");
+    if (!await env.DB.prepare("SELECT 1 FROM agent_team t WHERE memberId=? AND partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId)").bind(id,agent.id).first()) throw new HttpError(403,"无权管理该账号");
+    if (data.action==="remove") {
+      if (data.confirmed!==true) throw new HttpError(400,"请确认删除该二级代理");
+      const [removed]=await env.DB.batch([
+        env.DB.prepare(`INSERT OR IGNORE INTO agent_team_removals(memberId,removedAt)
+          SELECT memberId,? FROM agent_team WHERE memberId=? AND partnerId=?`).bind(now,id,agent.id),
+        env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT 'team_remove',?,? WHERE changes()=1").bind(id,now),
+        env.DB.prepare("UPDATE agents SET status='disabled' WHERE id=?").bind(id),
+        env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
+        env.DB.prepare("DELETE FROM agent_credentials WHERE agentId=?").bind(id),
+      ]);
+      if (!removed.meta.changes) throw new HttpError(409,"该代理已删除，请刷新");
+      return json({ok:true});
+    }
     if (data.action === "resetPassword") {
       await limit(env,request,"team-reset-"+agent.id,20,3600);
       const password=data.password;
@@ -795,7 +828,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     }
     if (data.action === "status" && (data.status === "active" || data.status === "disabled")) {
       await env.DB.batch([
-        env.DB.prepare("UPDATE agents SET status=? WHERE id=?").bind(data.status,id),
+        env.DB.prepare("UPDATE agents SET status=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id)").bind(data.status,id),
         env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES(?,?,?)").bind("team_"+data.status,id,now),
       ]);
@@ -1755,7 +1788,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC").all();
     const members=await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status,t.partnerId,
       EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin
-      FROM agents a JOIN agent_team t ON t.memberId=a.id ORDER BY a.createdAt DESC`).all();
+      FROM agents a JOIN agent_team t ON t.memberId=a.id WHERE NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId) ORDER BY a.createdAt DESC`).all();
     const rules = await env.DB.prepare("SELECT productKey,amountCents,updatedAt FROM agent_commission_rules ORDER BY productKey").all();
     const rates = await env.DB.prepare("SELECT agentId,productKey,rateBps FROM agent_product_rates").all();
     const policies=await supplyMap(env);
@@ -1792,7 +1825,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     await limit(env,request,"owner-agent-reset",20,3600);
     const input=await body(request), id=str(input.id,64), password=input.password;
     if (typeof password!=="string" || password.trim().length<12 || password.length>256) throw new HttpError(400,"密码需为 12 至 256 位");
-    if (!await env.DB.prepare("SELECT 1 FROM agents WHERE id=?").bind(id).first()) throw new HttpError(404,"代理不存在");
+    if (!await env.DB.prepare("SELECT 1 FROM agents WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id)").bind(id).first()) throw new HttpError(404,"代理不存在");
     const salt=crypto.randomUUID().replaceAll("-",""), digest=await deriveAgentPassword(password,salt),now=Date.now();
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)
@@ -1806,7 +1839,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const input=await body(request), id=str(input.id,64), status=input.status;
     if (status !== "active" && status !== "disabled") throw new HttpError(400,"状态无效");
     const result=await env.DB.batch([
-      env.DB.prepare("UPDATE agents SET status=? WHERE id=?").bind(status,id),
+      env.DB.prepare("UPDATE agents SET status=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id)").bind(status,id),
       env.DB.prepare("DELETE FROM agent_sessions WHERE (agentId=? OR agentId IN (SELECT memberId FROM agent_team WHERE partnerId=?)) AND ?='disabled'").bind(id,id,status),
       env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT ?,id,? FROM agents WHERE id=?").bind(status,Date.now(),id),
     ]);

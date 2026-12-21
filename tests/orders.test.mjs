@@ -1145,6 +1145,33 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.match(old.details.join(" "),/邀请 30 人.*300 亿.*封号可补/);
         assert.equal(old.available,false);
       }
+      await teamContext.test("两级同步库存，优先使用本店卡密，关闭上游后不报有货",async()=>{
+        const stock=async auth=>{
+          const r=await call("/api/agent/estimates?stock=1",undefined,auth);
+          assert.equal(r.status,200);
+          assert.doesNotMatch(JSON.stringify(r.data),/costCents|supplier|rateBps|quoteCents/);
+          const statuses=Object.fromEntries(r.data.items.map(i=>[i.productKey,i.stockStatus]));
+          assert.equal(statuses.museOld,"soldOut");
+          return statuses["gpt:codexPhone"];
+        };
+        const toggle=enabled=>call("/api/admin/product-supply",{key:"codexPhone",action:"upstream",enabled},session);
+        const id=randomUUID();
+        try {
+          assert.equal(await stock(login.cookie),"available");
+          leadxusAvailable=false;
+          assert.equal(await stock(child.cookie),"soldOut");
+          await db.prepare("INSERT INTO inventory_cards(id,product,tradeNo,card,cardHash,createdAt) VALUES(?,'owner:codexPhone',?,?,?,?)").bind(id,id,id,id,Date.now()).run();
+          assert.equal(await stock(child.cookie),"available");
+          await db.prepare("DELETE FROM inventory_cards WHERE id=?").bind(id).run();
+          leadxusAvailable=true;
+          assert.equal((await toggle(false)).status,200);
+          assert.equal(await stock(login.cookie),"soldOut");
+        } finally {
+          leadxusAvailable=true;
+          await db.prepare("DELETE FROM inventory_cards WHERE id=?").bind(id).run();
+          await toggle(true);
+        }
+      });
       for(const route of ["balance","withdrawals","team"]) assert.equal((await call("/api/agent/"+route,undefined,child.cookie)).status,403);
       assert.equal((await call("/api/agent/withdrawals",{},child.cookie)).status,403);
       const rule={action:"rule",productKey:"museAccount",mode:"fixed",value:120,memberId:member.id};
@@ -1321,6 +1348,14 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal((await call("/api/referral?code="+member.referralCode)).data.valid,false);
       const found=await call("/api/orders/find",{identifier:(await fixed()).orderId});
       assert.equal(found.data.order?.support?.wechat,"sample");
+      const remove={action:"remove",memberId:member.id,confirmed:true};
+      assert.equal((await manage({...remove,memberId:parent})).status,403);
+      assert.equal((await manage({...remove,confirmed:false})).status,400);
+      assert.equal((await manage(remove)).status,200);
+      assert.deepEqual((await call(team,undefined,login.cookie)).data.members,[]);
+      assert.equal((await manage({action:"status",memberId:member.id,status:"active"})).status,403);
+      assert.equal((await fixed()).memberCents,240);
+      assert.equal((await call("/api/referral?code="+member.referralCode)).data.valid,false);
     });
     assert.equal((await call("/api/admin/agent-status",{id:created.data.id,status:"disabled"},session)).status,200);
     assert.equal((await call(`/api/referral?code=${created.data.referralCode}`)).data.valid,false);
@@ -1870,6 +1905,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
 
 
   await t.test("Gemini 零库存可付款，早鸟名额按份核款，卡密备齐后安全发货", async () => {
+    const initialReads=geminiStockReads;
     await db.prepare("DELETE FROM rate_limits").run();
     const payload = {
       product: "gpt", planId: "geminiPro3m", email: "gemini-buyer@example.com",
@@ -1928,7 +1964,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await offer()).sold, 102);
     assert.equal((await buy()).status, 409);
     assert.equal((await buy({ requestId: attempts[winner] })).data.amountCents, 4900);
-    assert.equal(geminiStockReads, 1);
+    assert.equal(geminiStockReads-initialReads, 1);
 
     assert.deepEqual((await call("/api/admin/gemini-inventory", stock, session)).data, { added: 3, skipped: 0 });
     assert.deepEqual((await call("/api/admin/gemini-inventory", stock, session)).data, { added: 0, skipped: 3 });

@@ -5,7 +5,18 @@ export function memberShare(pool: number, mode: ShareMode, value: number, quanti
   return mode === "fixed" ? Math.min(pool, value * quantity) : Math.floor((pool * value + 5000) / 10000);
 }
 
+export const stockLabels = {
+  available:"有货",
+  soldOut:"售罄",
+  paused:"暂停供货",
+  manual:"无现货 · 需确认",
+  recharge:"手工充值",
+  unknown:"库存待核实",
+};
+export type StockStatus = keyof typeof stockLabels;
+
 export type EarningsEstimate = {
+  stockStatus?: StockStatus;
   productKey: string;
   priceCents: number;
   cents: number | null;

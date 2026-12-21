@@ -135,8 +135,10 @@
 .catalog-list[data-team=true] tbody th { width:31%; }
 .catalog-list strong { color:#14223b; font-size:15px; font-weight:650; }
 .catalog-meta { margin-top:5px; flex-wrap:wrap; gap:4px 10px; color:#586982; font-size:12px; }
-.catalog-meta [data-stock] { color:#8d5205; }
-.catalog-meta [data-stock=true] { color:#006447; }
+.agent-stock { display:inline-flex; align-items:center; white-space:nowrap; padding:2px 8px; border-radius:6px; background:#eef2f7; color:#495d76; font-size:12px; font-weight:650; line-height:1.6; vertical-align:middle }
+.agent-stock[data-stock=available] { color:#056044; background:#ddf8ed }
+.agent-stock:is([data-stock=soldOut],[data-stock=paused]) { color:#aa2020; background:#ffe6e6 }
+.agent-stock:is([data-stock=manual],[data-stock=unknown]) { color:#874600; background:#fff1d5 }
 .catalog-meta summary { color:#1e54b7; cursor:pointer; }
 .catalog-meta p { margin-top:4px; }
 .catalog-list .catalog-price { font-weight:600; color:#354968; }
@@ -300,3 +302,33 @@
 .support-settings input { padding:10px; border-radius:9px; border:1px solid #cbd9f1; width:100%; min-width:0; }
 .support-settings input::file-selector-button { cursor:pointer; color:#194da8; margin-right:10px; }
 .support-settings img { height:auto; }
+
+.team-panel .member-search { width:100%; margin-top:16px; }
+.team-roster .member-state { align-self:start; background:#eef1f5; color:#475569; padding:3px 9px; border-radius:20px; font-size:12px; font-weight:600; }
+.team-roster .member-state[data-active=true] { color:#076047; background:#dcf8ee; }
+.team-roster button:hover { border-color:#648be9; }
+.member-heading,.member-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.member-heading { justify-content:space-between; }
+.member-heading h3 { margin:0; font-size:18px; }
+.member-heading small { color:#506580; }
+.member-actions button,.team-login .team-choice button {
+  display:inline-flex; gap:6px; align-items:center; justify-content:center;
+  font-size:14px; font-weight:600; padding:10px 14px; min-height:44px;
+  border-radius:10px; cursor:pointer;
+}
+.member-control { border:1px solid #79ccab; background:#e4f8ed; color:#075f44; }
+.member-control[data-active=true] { border-color:#eab675; background:#fff6e5; color:#914508; }
+.member-remove { border:1px solid #f4a5aa; background:#fff1f2; color:#b02030; }
+.member-actions button:enabled:hover { filter:brightness(.95); }
+.member-actions button:disabled { cursor:wait; opacity:.55; }
+.team-login .team-choice { border-top:1px solid var(--line); padding-top:14px; }
+.team-login .member-confirm { margin:auto; width:min(420px,92vw); padding:24px; background:white; color:#162b50; border:0; border-radius:18px; box-shadow:0 12px 60px #10295630; }
+.member-confirm::backdrop { background:#101f3f75; }
+.member-confirm h3 { margin:0 0 10px; }
+.member-confirm .member-actions { margin-top:20px; justify-content:flex-end; }
+.member-confirm .member-remove { background:#bf2131; color:white; border-color:#bf2131; }
+@media (max-width:600px) {
+  .member-actions { width:100%; gap:8px; }
+  .member-actions button { flex:1; padding:9px 4px; }
+  .team-login .team-choice button { flex:auto; }
+}

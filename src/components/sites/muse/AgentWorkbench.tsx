@@ -9,9 +9,9 @@ import { qrUrl, type Contact } from "./SupportContact";
 import {
   ArrowRight, Bell, Check, ChevronDown, CircleCheck, Clock3, Copy, Download, Eye, EyeOff,
   FileImage, HandCoins, Link2, LogOut, MessageCircle, ReceiptText, RefreshCw, Search,
-  ShieldCheck, Smartphone, Store, Tags, Users, UploadCloud, Wallet,
+  ShieldCheck, Smartphone, Store, Tags, Users, UploadCloud, Wallet, Trash2, PauseCircle, PlayCircle, KeyRound,
 } from "lucide-react";
-import { catalogEarnings, memberShare, type AgentPrice, type EarningsEstimate, type ShareMode } from "@/lib/agent-earnings";
+import { catalogEarnings, memberShare, stockLabels, type StockStatus, type AgentPrice, type EarningsEstimate, type ShareMode } from "@/lib/agent-earnings";
 import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
 
@@ -177,6 +177,11 @@ type TeamData = {
 const estimateLabels = {provisional:"暂定成本",quote:"当前报价",stock:"库存均价",history:"历史采购价",fixed:"固定佣金",missing:"暂无法估算"};
 const missingLabels = {unset:"未设佣金",upstream:"上级未配置",cost:"待核成本",review:"待核佣金"};
 
+function Availability({state}:{state?:StockStatus}) {
+  const status=state && Object.hasOwn(stockLabels,state) ? state : "unknown";
+  return <span className="agent-stock" data-stock={status}>{stockLabels[status]}</span>;
+}
+
 function useEstimates(agentId:string, enabled:boolean, revision="") {
   const [items,setItems]=useState<EarningsEstimate[]>([]);
   const [status,setStatus]=useState("正在估算…");
@@ -187,7 +192,7 @@ function useEstimates(agentId:string, enabled:boolean, revision="") {
       if (document.hidden || running) return;
       running=true;
       try {
-        const result=await agentRequest("/api/agent/estimates") as {agentId:string;items:EarningsEstimate[]};
+        const result=await agentRequest("/api/agent/estimates?stock=1") as {agentId:string;items:EarningsEstimate[]};
         if (result.agentId!==agentId || !Array.isArray(result.items)) throw new Error();
         if (active) {setItems(result.items);setStatus("暂无法估算");}
       } catch {
@@ -195,7 +200,7 @@ function useEstimates(agentId:string, enabled:boolean, revision="") {
       } finally {running=false;}
     };
     void load();
-    const timer=setInterval(load,60000);
+    const timer=setInterval(load,30000);
     document.addEventListener("visibilitychange",load);
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
   },[agentId,enabled,revision]);
@@ -225,7 +230,7 @@ function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview}:{
   const pool=estimate?.cents ?? (/^\d{1,7}(\.\d{1,2})?$/.test(trial)?Math.round(Number(trial)*100):null);
   const share=pool==null || (!valid && (input || changed))?null:memberShare(pool,mode,value);
   const saved=pool!=null && rule?memberShare(pool,rule.mode,rule.value):0;
-  const item=<div><strong>{p.name}</strong><p>售价 {money(p.priceCents)} · {rule?"已设 "+(rule.mode==="fixed"?money(rule.value)+"/件":rule.value/100+"%"):"未设置"}</p></div>;
+  const item=<div><strong>{p.name}</strong> <Availability state={estimate?.stockStatus}/><p>售价 {money(p.priceCents)} · {rule?"已设 "+(rule.mode==="fixed"?money(rule.value)+"/件":rule.value/100+"%"):"未设置"}</p></div>;
   if (!editing || preview!==null) {
     const amount=estimate?.cents;
     const give=amount==null?null:preview===null?saved:memberShare(amount,"percent",preview);
@@ -322,6 +327,9 @@ function TeamManager({agentId}:{agentId:string}) {
   const [data,setData]=useState<TeamData|null>(null);
   const [selected,setSelected]=useState("");
   const [creating,setCreating]=useState(false);
+  const [search,setSearch]=useState("");
+  const confirmRef=useRef<HTMLDialogElement>(null);
+  const [removing,setRemoving]=useState(false);
   const [bulk,setBulk]=useState("");
   const [revision,setRevision]=useState(0);
   const preview=/^\d+(\.\d{1,2})?$/.test(bulk) && Number(bulk)<=100 ? Math.round(Number(bulk)*100) : null;
@@ -338,7 +346,8 @@ function TeamManager({agentId}:{agentId:string}) {
     read().then(result=>{if(active)setData(result);}).catch(e=>{if(active)setError(errorMessage(e));});
     return ()=>{active=false;};
   },[read]);
-  const member=data?.members.find(m=>m.id===selected) ?? data?.members[0];
+  const matches=data?.members.filter(m=>[m.name,m.referralCode].some(v=>v.toLowerCase().includes(search.trim().toLowerCase())));
+  const member=matches?.find(m=>m.id===selected) ?? matches?.[0];
   const [issued,setIssued]=useState<{id:string;password:string}|null>(null);
   const password=issued?.id===member?.id?issued?.password:undefined;
   useEffect(()=>{
@@ -350,27 +359,33 @@ function TeamManager({agentId}:{agentId:string}) {
     try {await navigator.clipboard.writeText(text);setNotice(message);}
     catch {window.prompt("请手动复制",text);}
   }
-  async function save(input:object,form?:HTMLFormElement,newPassword?:string) {
+  async function save(input:{action:string;[key:string]:unknown},form?:HTMLFormElement,newPassword?:string) {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const result=await agentRequest("/api/agent/team",{...input,expectedAgentId:agentId}) as {id?:string};
-      if (result.id) {setSelected(result.id);setCreating(false);form?.reset();}
+      if (result.id) {setSearch("");setSelected(result.id);setCreating(false);form?.reset();}
       if (newPassword && (result.id || member)) {
         setIssued({id:result.id ?? member!.id,password:newPassword});
       }
+      if (input.action==="remove" || input.action==="status") setIssued(null);
+      if (input.action==="remove") {
+        setSelected("");setBulk("");setSearch("");setData(null);
+      }
       setData(await read());
       if (form) {setBulk("");setRevision(n=>n+1);}
-      setNotice(newPassword ? "" : "已保存，历史订单不变。");
+      const who=member?.name ?? "";
+      setNotice(newPassword ? "" : input.action==="remove" ? "已删除「"+who+"」，历史订单和分账已保留。" :
+        input.action==="status" ? "已"+(input.status==="active"?"启用":"停用")+"「"+who+"」" : "已保存「"+who+"」的分佣，历史订单不变。");
     } catch(e) {setError(errorMessage(e)+" 如提交结果不明，请先刷新核实。");}
     finally {setBusy(false);}
   }
   return <section id="agent-team" className="agent-card team-panel">
     <div className="team-item">
       <h2>二级代理 <small>{data?.members.length ?? 0} 人</small></h2>
-      {member && <button className="agent-secondary" disabled={busy} aria-expanded={creating} onClick={()=>setCreating(!creating)}>{creating?"取消创建":"＋ 新建代理"}</button>}
+      {!!data?.members.length && <button className="agent-primary" disabled={busy} aria-expanded={creating} onClick={()=>setCreating(!creating)}>{creating?"取消创建":"＋ 新建代理"}</button>}
     </div>
-    {data && (!member || creating) && <form onSubmit={e=>{
+    {data && (!data.members.length || creating) && <form onSubmit={e=>{
       e.preventDefault();
       const fields=new FormData(e.currentTarget);
       const initial=String(fields.get("password") || crypto.randomUUID().replaceAll("-","").slice(0,18));
@@ -382,48 +397,68 @@ function TeamManager({agentId}:{agentId:string}) {
     </form>}
     {error && <p role="alert" className="agent-error">{error}</p>}
     {notice && <p role="status" className="agent-notice">{notice}</p>}
-    {data && member && <>
+    {data && data.members.length>4 && !creating && <input type="search" disabled={busy} className="member-search" placeholder="搜索名称或账号尾号" aria-label="搜索二级代理" value={search} onChange={e=>{
+      setSearch(e.target.value);setIssued(null);setBulk("");setNotice("");setError("");
+    }}/>}
+    {!!data?.members.length && !member && !creating && <p role="status">未找到匹配的代理</p>}
+    {data && member && !creating && <>
       <div className="team-roster" aria-label="二级代理列表">
-        {data.members.map(m=>{
+        {matches?.map(m=>{
           const count=data.products.filter(p=>data.rules.some(r=>r.memberId===m.id && r.productKey===p.productKey)).length;
           return <button key={m.id} disabled={busy} aria-pressed={member.id===m.id} onClick={()=>{
             if (member.id===m.id) return;
             setSelected(m.id);setIssued(null);setBulk("");setNotice("");setError("");
           }}>
-            <strong>{m.name}</strong><span>{m.status==="active"?"正常":"已停用"}</span>
+            <strong>{m.name}</strong><span className="member-state" data-active={m.status==="active"}>{m.status==="active"?"启用中":"已停用"}</span>
             <small>尾号 {m.referralCode.slice(-4)} · 已设佣金 {count}/{data.products.length} 款</small>
           </button>;
         })}
       </div>
       <div className="team-login">
-        <div className="team-item"><h3>{member.name} · 后台登录</h3>
-          <button className="agent-secondary" disabled={busy} onClick={()=>{
-            if (member.status==="active" && !confirm("停用后该代理无法登录，推广链接也将失效。确定停用？")) return;
-            void save({action:"status",memberId:member.id,status:member.status==="active"?"disabled":"active"});
-          }}>{member.status==="active"?"停用":"启用"}</button>
+        <div className="member-heading">
+          <div><h3>{member.name}</h3><small>账号尾号 {member.referralCode.slice(-4)} · {member.status==="active"?"登录和推广已启用":"登录和推广已暂停"}</small></div>
+          <div className="member-actions">
+            <button type="button" className="member-control" data-active={member.status==="active"} disabled={busy} onClick={()=>{
+              if (member.status==="active" && !confirm("停用「"+member.name+"」后，登录和推广链接立即失效，之后可以重新启用。确定停用？")) return;
+              void save({action:"status",memberId:member.id,status:member.status==="active"?"disabled":"active"});
+            }}>{member.status==="active"?<><PauseCircle size={17}/>停用代理</>:<><PlayCircle size={17}/>重新启用</>}</button>
+            <button type="button" className="member-remove" disabled={busy} onClick={()=>{setRemoving(true);confirmRef.current?.showModal();}}><Trash2 size={17}/>删除代理</button>
+          </div>
         </div>
-        <p>后台　{teamLogin}</p>
-        <p>账号　<code>{member.referralCode}</code></p>
+        <dialog ref={confirmRef} className="member-confirm" onClose={()=>setRemoving(false)} aria-labelledby="remove-title">
+          <h3 id="remove-title">确认删除二级代理？</h3>
+          <strong>{member.name} · 尾号 {member.referralCode.slice(-4)}</strong>
+          <p>账号将从团队移除，无法重新启用。登录和推广链接立即失效，历史订单与分账保留。</p>
+          <p>如果只是暂时停止合作，可以选择停用。</p>
+          <div className="member-actions">
+            <button type="button" className="agent-secondary" onClick={()=>confirmRef.current?.close()}>取消</button>
+            <button type="button" className="member-remove" disabled={!removing || busy} onClick={()=>{
+              confirmRef.current?.close();
+              void save({action:"remove",memberId:member.id,confirmed:true});
+            }}><Trash2 size={17}/>确认删除</button>
+          </div>
+        </dialog>
+        {member.status==="active" && <>
+        <div className="team-choice">
+          <button className="agent-primary" onClick={()=>void copy("https://musetoken.store/?ref="+member.referralCode,"已复制「"+member.name+"」的推广链接")}><Link2 size={16}/>复制推广链接</button>
+          <button className="agent-secondary" onClick={()=>void copy("代理后台 "+teamLogin+"\n登录账号 "+member.referralCode+(password?"\n登录密码 "+password:""),"已复制「"+member.name+"」的登录信息")}>
+            <Copy size={16}/>{password?"复制后台、账号和密码":"复制后台和账号"}
+          </button>
+          <button className="agent-secondary" disabled={busy} onClick={()=>{
+            if (!confirm("确定为「"+member.name+"」生成新密码？旧密码将失效，该代理需要重新登录。")) return;
+            const next=crypto.randomUUID().replaceAll("-","").slice(0,18);
+            void save({action:"resetPassword",memberId:member.id,password:next},undefined,next);
+          }}><KeyRound size={16}/>重置密码</button>
+        </div>
+        <p>登录账号　<code>{member.referralCode}</code></p>
         {password ? <div className="team-issued">
           <strong>新密码　<code>{password}</code></strong>
           <p>请私下交给本人。5 分钟后、切换代理或刷新后不再显示。</p>
           <button className="agent-secondary" onClick={()=>setIssued(null)}>我已保存，隐藏密码</button>
-        </div> : <p>密码　已设置，忘记时可重置</p>}
-        <div className="team-choice">
-          <button className="agent-primary" onClick={()=>void copy("代理后台 "+teamLogin+"\n登录账号 "+member.referralCode+(password?"\n登录密码 "+password:""),"已复制登录信息")}>
-            {password?"复制后台、账号和密码":"复制后台和账号"}
-          </button>
-          <button className="agent-secondary" disabled={busy || member.status!=="active"} onClick={()=>{
-            if (!confirm("确定为「"+member.name+"」生成新密码？旧密码将失效，该代理需要重新登录。")) return;
-            const next=crypto.randomUUID().replaceAll("-","").slice(0,18);
-            void save({action:"resetPassword",memberId:member.id,password:next},undefined,next);
-          }}>重置密码</button>
-        </div>
+        </div> : null}
+        </>}
       </div>
-      <div className="team-item">
-        <h3>客户下单</h3>
-        <button className="agent-secondary" disabled={member.status!=="active"} onClick={()=>void copy("https://musetoken.store/?ref="+member.referralCode,"已复制二级推广链接")}>复制推广链接</button>
-      </div>
+      <h3>{member.name} · 分佣设置</h3>
       <form className="team-bulk" onSubmit={e=>{
         e.preventDefault();
         if (preview===null || !confirm("确认把「"+member.name+"」当前全部 "+data.products.length+" 款商品改为分给二级 "+preview/100+"% 的佣金？将覆盖原有固定金额和比例，仅影响新订单。")) return;
@@ -437,7 +472,7 @@ function TeamManager({agentId}:{agentId:string}) {
         {bulk && <small role="status">{preview===null?"请输入 0 到 100，最多两位小数。":"下方为试算。应用后覆盖现有规则，后续新品需另设。"}</small>}
       </form>
       <h3>单件收益预估</h3>
-      <p className="agent-hint">未设置时佣金全归你。二级佣金由你支付。</p>
+      <p className="agent-hint">未设置时佣金全归你。二级佣金由你支付。库存每 30 秒刷新。</p>
       {data.products.map(p=>{
         const rule=data.rules.find(r=>r.memberId===member.id && r.productKey===p.productKey);
         return <TeamRuleEditor key={[revision,member.id,p.productKey,rule?.mode,rule?.value].join(":")}
@@ -479,7 +514,7 @@ function AgentCatalog({agent}:{agent:Agent}) {
   const [category,setCategory]=useState("");
   const [byIncome,setByIncome]=useState(false);
   const revision=JSON.stringify(prices?.map(p=>[p.productKey,p.priceCents,p.rateBps,p.splitBps,p.commissionCents]));
-  const estimates=useEstimates(agent.id,!!prices && (member || prices.some(p=>p.rateBps!=null)),revision);
+  const estimates=useEstimates(agent.id,!!prices,revision);
   useEffect(() => {
     let active = true, running=false;
     const load = async () => {
@@ -531,6 +566,7 @@ function AgentCatalog({agent}:{agent:Agent}) {
       ? "一级代理向你结算，分成最多为一级本单佣金。"
       : selected ? "平台将总佣金结给你。你支付二级分成后，剩余金额归你。未设分成时全部归你。"
       : "毛利等于成交额减去订单成本。设有暂定成本的商品优先按实际成本计佣，未录入实付时按暂定成本计佣。按毛利分佣时，亏损不计佣金。"} 预估金额供参考，实际按下单时的规则结算。</p>
+    <p className="agent-hint">库存每 30 秒刷新。售罄或暂停供货时请暂停推广。</p>
     <div className="catalog-tools">
       <label className="agent-search"><Search/><input type="search" aria-label="搜索推广商品" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索商品名或分类"/></label>
       <select aria-label="商品分类" value={currentCategory} onChange={e=>setCategory(e.target.value)}>
@@ -556,7 +592,8 @@ function AgentCatalog({agent}:{agent:Agent}) {
             <strong>{item.name}</strong>
             <div className="catalog-meta">
               <span>{item.category}</span>
-              {item.available!=null && <span data-stock={item.available}>{item.available?"有货":"售罄"}</span>}
+              <Availability state={item.available!=null ? (item.available?"available":"soldOut") :
+                estimates.items.find(p=>p.productKey===item.productKey)?.stockStatus}/>
               {!!item.details?.length && <details><summary>商品说明</summary>{item.details.map(d=><p key={d}>{d}</p>)}</details>}
             </div>
           </th>
