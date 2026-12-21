@@ -1911,7 +1911,11 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   }
   if (path === "/api/admin/catalog" && request.method === "GET") {
     const sales = await env.DB.prepare("SELECT product,title,supplierPlan,SUM(quantity) AS sales FROM orders WHERE paidAt IS NOT NULL GROUP BY product,title,supplierPlan").all<{product:string;title:string;supplierPlan:string|null;sales:number}>();
-    const customStock = await env.DB.prepare("SELECT id,title,category,goodsNo,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all<{id:string;title:string;category:string;goodsNo:string;priceCents:number}>();
+    const customStock = await env.DB.prepare(`SELECT id,title,category,goodsNo,priceCents,description,instructions,active
+      FROM custom_products ORDER BY createdAt DESC`).all<{
+        id:string;title:string;category:string;goodsNo:string;priceCents:number;description:string;instructions:string;active:number;
+      }>();
+    const custom=customStock.results.map(row=>({...row,active:!!row.active}));
     const gemini = await getGeminiOffer(env.DB, Date.now());
     const plus = await activeProduct(env, "vietnamPlus30");
     const products = [
@@ -1919,7 +1923,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
         supplier: leadxusProduct(codexPhone.id)?.id,
         sales: sales.results.filter(x => x.product === "gpt" && x.supplierPlan === codexPhone.id).reduce((n,x) => n + x.sales,0) },
       { key: geminiPro.id, category: "Gemini", title: geminiPro.title, priceCents: gemini.unitPriceCents, supplier: leadxusProduct(geminiPro.id)?.id, sales: gemini.sold },
-      ...customStock.results.map(p=>({key:`custom:${p.id}`,category:p.category || "其他商品",title:p.title,priceCents:p.priceCents,supplier:p.goodsNo || null,sales:sales.results.filter(x=>x.product === "gpt" && x.supplierPlan === `custom:${p.id}`).reduce((n,x)=>n+x.sales,0)})),
+      ...custom.filter(p=>p.active).map(p=>({key:`custom:${p.id}`,editable:p,category:p.category || "其他商品",title:p.title,priceCents:p.priceCents,supplier:p.goodsNo || null,sales:sales.results.filter(x=>x.product === "gpt" && x.supplierPlan === `custom:${p.id}`).reduce((n,x)=>n+x.sales,0)})),
       { key: museOld.id, category: "Muse", title: museOld.title, priceCents: museOld.priceCents, supplier: null, sales: sales.results.filter(x => x.supplierPlan === museOld.id).reduce((n,x) => n + x.sales,0) },
       { key: muse310.id, category: "Muse", title: muse310.title, priceCents: muse310.priceCents, supplier: null, sales: sales.results.filter(x => x.supplierPlan === muse310.id).reduce((n,x) => n + x.sales,0) },
       { key:"museWarranty", category: "Muse", title: museWarrantyTitle, priceCents: accountPriceCents, supplier: null, sales: sales.results.filter(x => x.product === "muse" && x.supplierPlan === "museWarranty").reduce((n,x) => n + x.sales,0) },
@@ -1974,7 +1978,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
         lastCost: connected || product.key==="museWarranty" || !upstreamOn(product.key,rule) ? null : lastCosts.get(product.key) ?? null,
       };
     });
-    return json({ products: catalog, otherBatches: [...remaining] }, 200, { "Cache-Control": "private, no-store" });
+    return json({ products: catalog, inactive: custom.filter(p=>!p.active), otherBatches: [...remaining] }, 200, { "Cache-Control": "private, no-store" });
   }
   if (path === "/api/admin/hongyun" && request.method === "POST") {
     await limit(env, request, "hongyun", 60, 60);

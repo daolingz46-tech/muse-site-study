@@ -17,7 +17,7 @@
 .goods-filters button { font-size:13px; padding:7px 10px; gap:6px }
 .goods-sheet button:hover,.goods-panel>nav button:hover { background:#f0f5ff; color:var(--blue) }
 .goods-filters button[aria-pressed=true] { color:white; background:var(--blue) }
-.goods-filters button:last-child { margin-left:auto; border:1px solid var(--line) }
+.goods-filters .goods-inventory-filter { margin-left:auto; border:1px solid var(--line) }
 .goods-line { display:grid; grid-template-columns:minmax(0,1fr) 10% 7% minmax(155px,21%) minmax(158px,18%); align-items:center; padding:15px 22px; gap:10px; border-top:1px solid var(--line) }
 .goods-line>div { min-width:0; overflow-wrap:anywhere }
 .goods-line small { display:block; margin-top:3px }
@@ -54,7 +54,7 @@
   .goods-price::before { content:"采购成本 / 件" }
   .goods-toolbar,.goods-filters { padding:14px }
   .goods-filters { padding-top:0 }
-  .goods-filters button:last-child { margin:0 }
+  .goods-filters .goods-inventory-filter { margin:0 }
 }
 @container (max-width:590px) {
   .goods-panel>nav { width:100% }
@@ -131,3 +131,25 @@
 .goods-price .goods-margin[data-loss=true] { color:#bb331a }
 .goods-price>button[title] { margin-top:5px; font-size:12px }
 .goods-price>button[title] b { font-size:13px }
+
+.goods-toolbar .goods-create { background:var(--blue); color:#fff; border-color:var(--blue); white-space:nowrap }
+.goods-toolbar .goods-create:hover { color:white; background:#1746bd }
+.goods-sheet .goods-edit { padding:5px 9px; color:#2156c5; background:#eff5ff; border:1px solid #d5e3ff; font-size:13px; gap:3px; white-space:nowrap }
+.goods-info .goods-edit { margin-top:6px }
+.goods-sheet .goods-edit:hover { background:#e2edff }
+.goods-inactive article,.goods-saved { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 22px; border-top:1px solid var(--line); overflow-wrap:anywhere }
+.goods-inactive small { display:block; margin-top:4px }
+.goods-saved { background:#edf9f5; color:#05674c }
+.goods-saved button { padding:3px }
+.goods-filters button[aria-expanded=true] { color:var(--blue); background:#edf3ff }
+.goods-filters button[aria-expanded=true] svg { transform:rotate(180deg) }
+.product-fields { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:12px }
+.product-editor .product-secondary { order:-1; border:1px solid #d4deeb }
+@container (max-width:590px) {
+  .goods-toolbar { gap:8px }
+  .goods-toolbar button { font-size:13px; padding:0 9px; gap:4px }
+  .goods-toolbar .goods-create { order:1 }
+  .goods-toolbar label { order:2; width:auto; flex:1 1 55%; margin:0 }
+  .goods-toolbar button:not(.goods-create) { order:3 }
+  .goods-inactive article,.goods-saved { padding:12px 14px }
+}

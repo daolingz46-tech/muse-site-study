@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import "./goods-panel.css";
+import type { EditableProduct } from "./ProductManager";
 import { ProductStockDialog } from "./ProductStockDialog";
 import { BookOpen, LayoutGrid, Boxes, Coins, Bot, Sparkles, Package, Store, Warehouse, PackagePlus, ShoppingCart, KeyRound, SlidersHorizontal, ChevronRight, ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
 import Link from "next/link";
@@ -21,8 +22,8 @@ const AgentManagement = dynamic(() => import("./AgentManagement").then(mod => mo
   loading: () => <p role="status">正在读取代理信息…</p>,
 });
 
-const ProductManager = dynamic(() => import("./ProductManager").then(mod => mod.ProductManager), {
-  loading: () => <p role="status">正在加载商品管理…</p>,
+const ProductEditor = dynamic(() => import("./ProductManager").then(mod => mod.ProductEditor), {
+  loading: () => <p role="status">正在加载商品编辑器…</p>,
 });
 
 type AdminOrder = {
@@ -42,7 +43,7 @@ type VisitResult = { summary: { total: number; today: number; last7Days: number 
 type TutorialBlock = { type: "text"; content: string } | { type: "image"; url: string; caption: string };
 type Tutorial = { title: string; blocks: TutorialBlock[]; updatedAt: number | null };
 type DeliveryFile = { id: string; name: string; mime: string; size: number; uploadedBytes: number };
-type CatalogProduct = { key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
+type CatalogProduct = { editable?: EditableProduct; key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
   fulfillment: "leadxus" | "manual" | "recharge" | "inventory";
   batches: StockBatch[];
   inventory: { available: number; priced: number; total:number; low: number | null; high: number | null } | null;
@@ -212,11 +213,11 @@ export function Workbench() {
   const [historyOrder, setHistoryOrder] = useState<AdminOrder | null>(null);
   const [timelineOrder, setTimelineOrder] = useState<AdminOrder | null>(null);
   const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
+  const [inactive, setInactive] = useState<EditableProduct[]>([]);
   const [stockResults,setStockResults] = useState<StockResults>({});
   const [stockBusy,setStockBusy] = useState(false);
   const [stockCheckedAt,setStockCheckedAt] = useState<number|null>(null);
-  const stockRunning=useRef(false);
-  const refreshPending=useRef(false);
+  const catalogRevision=useRef(0);
   const pendingQuotes = useRef(new Map<string, Promise<CatalogQuotes>>());
   const loadCatalogQuotes = useCallback((key: string) => {
     const pending = pendingQuotes.current.get(key);
@@ -227,20 +228,27 @@ export function Workbench() {
     pendingQuotes.current.set(key, request);
     return request;
   }, []);
-  const refreshStock = useCallback(async function reload() {
-    if (stockRunning.current) { refreshPending.current=true; return; }
-    stockRunning.current=true; setStockBusy(true);
+  const refreshStock = useCallback(async () => {
+    // Catalog edits must be visible even while earlier supplier quotes are pending.
+    const revision=++catalogRevision.current;
+    setStockBusy(true);
     try {
-      const data: {products:CatalogProduct[]; otherBatches:StockBatch[]} = await api("catalog");
+      const data: {products:CatalogProduct[]; inactive?:EditableProduct[]; otherBatches:StockBatch[]} = await api("catalog");
+      if (revision!==catalogRevision.current) return;
       if (!Array.isArray(data.products)) throw new Error("未能读取商品目录");
-      setCatalog(data.products); setOtherBatches(data.otherBatches);
+      setCatalog(data.products); setInactive(data.inactive ?? []); setOtherBatches(data.otherBatches ?? []);
       const entries=await Promise.all(data.products.filter(item=>item.fulfillment === "leadxus").map(async item=>{
         try { const result = await loadCatalogQuotes(item.key); return [item.key,Array.isArray(result.items) && result.items.length ? result.items : null] as const; }
         catch { return [item.key,null] as const; }
       }));
+      if (revision!==catalogRevision.current) return;
       setStockResults(Object.fromEntries(entries)); setStockCheckedAt(Date.now());
-    } catch { setCatalog([]); setOtherBatches([]); setStockResults({}); setStockCheckedAt(null); }
-    finally { stockRunning.current=false; setStockBusy(false); if (refreshPending.current) { refreshPending.current=false; void reload(); } }
+    } catch {
+      if (revision!==catalogRevision.current) return;
+      setCatalog([]); setInactive([]); setOtherBatches([]); setStockResults({}); setStockCheckedAt(null);
+    } finally {
+      if (revision===catalogRevision.current) setStockBusy(false);
+    }
   }, [loadCatalogQuotes]);
   useEffect(() => {
     if (auth !== "ready" || section !== "goods") return;
@@ -783,7 +791,7 @@ export function Workbench() {
     </div>
     <div hidden={section !== "goods"}>
     <WorkspaceView active={section==="goods"}>
-      <GoodsPanel products={catalog} other={otherBatches} prices={stockResults} busy={stockBusy}
+      <GoodsPanel products={catalog} inactive={inactive} other={otherBatches} prices={stockResults} busy={stockBusy}
         checked={stockCheckedAt} refresh={refreshStock} inspect={setChoiceKey}/>
     </WorkspaceView>
     </div>
@@ -1025,7 +1033,15 @@ function CostEditor({item,close,refresh}:{item:CatalogProduct;close:()=>void;ref
   </dialog>;
 }
 
-function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }: {
+function catalogGroup(product: CatalogProduct) {
+  const name=product.category.trim();
+  if (["Gmail","Mail.com"].includes(name)) return "邮箱";
+  if (name==="GPT 接码" || name.toUpperCase()==="GPT") return "GPT";
+  return name || "其他商品";
+}
+
+function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh, inspect }: {
+  inactive: EditableProduct[];
   products: CatalogProduct[]; other: StockBatch[]; prices: StockResults; busy: boolean;
   checked: number | null; refresh: () => void; inspect: (key: string) => void;
 }) {
@@ -1044,14 +1060,23 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
   }
   const [entry,setEntry] = useState<{item:CatalogProduct;editing:boolean} | null>(null);
   const [selection, select] = useState<{title:string; batches:StockBatch[]; index:number} | null>(null);
-  const category = (p: CatalogProduct) => p.key.startsWith("custom:") ? "自建商品"
-    : ["Gmail","Mail.com"].includes(p.category) ? "邮箱" : p.category === "GPT 接码" ? "GPT" : p.category;
-  const groups = ["Muse","Muse Token","GPT","Gemini","邮箱","自建商品"];
-  const icons = [Boxes, Coins, Bot, Sparkles, Mail, Package];
+  const [editor,setEditor]=useState<{item:EditableProduct|null}|null>(null);
+  const [notice,setNotice]=useState("");
+  const [showInactive,setShowInactive]=useState(false);
+  const groups = [...new Set(["Muse","Muse Token","GPT","Gemini","邮箱",...products.map(catalogGroup)])];
+  const icons = [Boxes, Coins, Bot, Sparkles, Mail];
+  function saved(title:string, active:boolean) {
+    setEditor(null);
+    setFilter("");
+    setQuery("");
+    setShowInactive(!active);
+    setNotice("「"+title+"」已保存"+(active?"并上架":"，可在「未上架」中重新编辑"));
+    refresh();
+  }
   const stock = products.filter(p => p.batches.length);
   const term = query.trim().toLowerCase();
   const extras = other.filter(b => !term || [b.tradeNo,b.product].some(v=>v.toLowerCase().includes(term)));
-  const visible = products.filter(p => (!filter || (filter === "stock" ? p.batches.length : category(p) === filter))
+  const visible = products.filter(p => (!filter || (filter === "stock" ? p.batches.length : "group:"+catalogGroup(p) === filter))
     && [p.title,p.supplier,p.category,...p.batches.map(b=>b.tradeNo)].some(text=>text?.toLowerCase().includes(term)));
   function open(title: string, batches: StockBatch[]) {
     select({ title, batches, index: Math.max(0,batches.findIndex(b=>b.tradeNo.toLowerCase().includes(term))) });
@@ -1060,7 +1085,7 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
     { key:"sale", label:"在售商品", icon:Store },
     { key:"import", label:"采购入库", icon:PackagePlus },
     { key:"hongyun", label:"鸿运充值", icon:Coins },
-    { key:"manage", label:"商品设置", icon:SlidersHorizontal },
+    { key:"manage", label:"分类排序", icon:SlidersHorizontal },
   ];
   return <div className="goods-panel">
     <nav aria-label="商品工作区">{tabs.map(({key,label,icon:Icon})=>
@@ -1071,19 +1096,29 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
         <h2>在售商品 <small>{products.length}</small></h2>
         <label><Search size={17}/><input type="search" aria-label="搜索商品或采购单" placeholder="搜索商品、采购单号" value={query} onChange={e=>setQuery(e.target.value)}/></label>
         <button type="button" disabled={busy} onClick={refresh}><RefreshCw size={15}/>{busy?"询价中":"刷新采购价"}</button>
+        <button type="button" className="goods-create" onClick={()=>setEditor({item:null})}><Plus size={16}/>添加商品</button>
       </div>
       <div className="goods-filters">
         <button aria-pressed={!filter} onClick={()=>setFilter("")}><LayoutGrid size={15}/>全部</button>
         {groups.map((name,i)=>{
-          const Icon=icons[i];
-          return products.some(p=>category(p)===name) && <button key={name} aria-pressed={filter===name} onClick={()=>setFilter(name)}><Icon size={15}/>{name}</button>;
+          const Icon=icons[i] ?? Package;
+          return products.some(p=>catalogGroup(p)===name) && <button key={name} aria-pressed={filter==="group:"+name} onClick={()=>setFilter("group:"+name)}><Icon size={15}/>{name}</button>;
         })}
-        <button aria-pressed={filter==="stock"} onClick={()=>setFilter("stock")}><Warehouse size={15}/>有库存 · {stock.length} 款</button>
+        <button className="goods-inventory-filter" aria-pressed={filter==="stock"} onClick={()=>setFilter("stock")}><Warehouse size={15}/>有库存 · {stock.length} 款</button>
+        {inactive.length>0 && <button aria-expanded={showInactive} onClick={()=>setShowInactive(!showInactive)}>未上架 · {inactive.length} 款<ChevronDown size={14}/></button>}
       </div>
+      {notice && <div role="status" className="goods-saved">{notice}<button type="button" aria-label="关闭提示" onClick={()=>setNotice("")}><X size={14}/></button></div>}
+      {showInactive && inactive.length>0 && <section className="goods-inactive">
+        <h3>未上架</h3>
+        {inactive.map(p=><article key={p.id}>
+          <div><strong>{p.title}</strong><small>{p.category} · ¥{formatMoney(p.priceCents)}</small></div>
+          <button type="button" className="goods-edit" onClick={()=>setEditor({item:p})}>编辑 / 上架</button>
+        </article>)}
+      </section>}
       <div className="goods-columns goods-line"><span>商品 / 交付方式</span><span>售价</span><span>销量</span><span><Warehouse size={14}/>本店库存</span><span><ShoppingCart size={14}/>成本与毛利 / 份</span></div>
       {groups.map((name,i)=>{
-        const rows=visible.filter(p=>category(p)===name);
-        const Icon=icons[i];
+        const rows=visible.filter(p=>catalogGroup(p)===name);
+        const Icon=icons[i] ?? Package;
         return rows.length>0 && <section key={name}>
           <h3><Icon size={16}/>{name}<small>{rows.length} 款</small></h3>
           {rows.map(p=>{
@@ -1099,11 +1134,13 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
             const cost=average ?? fallback ?? (local?.available ? null : quoteCents ?? (p.upstreamEnabled===false?null:p.lastCost?.cents));
             const source=average!=null ? (missing?(local?.priced?"含暂定":"暂定成本"):"库存均价") : fallback!=null?"暂定成本":quoteCents!=null?"上游报价":"最近实付";
             const profit=cost!=null && p.priceCents!=null ? p.priceCents-cost : null;
-            const logo=p.key.startsWith("custom:") ? undefined : catalogIcons[p.category];
+            const editable=p.editable;
+            const logo=Object.hasOwn(catalogIcons,p.category) ? catalogIcons[p.category] : undefined;
             const method=p.upstreamEnabled===false?(p.key==="museWarranty"?"仅用本店卡密":"本店库存 / 手动交付"):p.key==="museWarranty"?"本店库存优先":p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"16688 手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
             return <article key={p.key} className="goods-line">
               <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
-                <div><strong>{p.title}</strong><small>{method}{p.key.startsWith("custom:") && " · "+p.category}</small>
+                <div><strong>{p.title}</strong><small>{method}</small>
+                  {editable && <button type="button" className="goods-edit" onClick={()=>setEditor({item:editable})}>编辑 / 下架<ChevronRight size={14}/></button>}
                   {p.upstreamEnabled!=null && <button type="button" className="supply-switch" aria-pressed={p.upstreamEnabled} disabled={!!switching} onClick={()=>void toggleUpstream(p)}>
                     {switching===p.key?"切换中…":p.upstreamEnabled?"上游已开 · 关闭":"上游已关 · 开启"}
                   </button>}</div>
@@ -1142,7 +1179,8 @@ function GoodsPanel({ products, other, prices, busy, checked, refresh, inspect }
       <footer>毛利按每份售价减成本计算，未扣佣金和其他费用。库存仅统计未分配卡密 · 上游报价每 30 秒更新{checked && " · "+date(checked)}</footer>
     </section>}
     <div hidden={tab!=="import"}><InventoryManager onChange={refresh}/><GeminiInventoryImport onChange={refresh}/></div>
-    {tab==="manage" && <><ProductManager api={api}/><NavigationEditor/></>}
+    {tab==="manage" && <NavigationEditor/>}
+    {editor && <ProductEditor item={editor.item} categories={groups} api={api} close={()=>setEditor(null)} onSaved={saved}/>}
     {editingCost && <CostEditor item={editingCost} refresh={refresh} close={()=>setEditingCost(null)}/>}
     {entry && <ProductStockDialog item={entry.item} editing={entry.editing} api={api} refresh={refresh} close={()=>setEntry(null)}/>}
     {selection && <StockCards refresh={refresh} key={selection.index} batch={selection.batches[selection.index]} title={selection.title}
