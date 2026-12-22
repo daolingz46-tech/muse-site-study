@@ -11,7 +11,7 @@ try {
     const errors=[];
     page.on("pageerror",error=>errors.push(error.message));
     const items=["Claude KYC 门户验证","Claude Pro 代充 · 1 个月"].map((title,i)=>({
-      id:String(i),title,category:"Claude",priceCents:i?15900:900,description:i?"店主通过邮件联系":"邮件发送验证入口链接"
+      id:String(i),title,category:"Claude",priceCents:i?15900:9000,description:i?"店主通过邮件联系":"邮件发送验证入口链接"
     }));
     const holds={geminiPro3m:"soldOut"};
     const summary={total:0,awaiting:0,processing:0,completed:0,revenueCents:0,todayCents:0};

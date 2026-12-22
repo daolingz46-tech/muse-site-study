@@ -2092,10 +2092,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const {items,holds}=(await call("/api/catalog/custom")).data;
     assert.equal(holds[gemini],"soldOut");
     const offers=items.filter(p=>p.category==="Claude");
-    assert.deepEqual(offers.map(p=>p.priceCents),[900,15900]);
+    assert.deepEqual(offers.map(p=>p.priceCents),[9000,15900]);
     for (const offer of offers) {
       const key="custom:"+offer.id, requestId=randomUUID();
-      assert.equal((await buy(key,{expectedUnitPriceCents:1})).status,409);
+      const stalePrice = offer.priceCents === 9000 ? 900 : 1;
+      assert.equal((await buy(key,{expectedUnitPriceCents:stalePrice})).status,409);
       const first=await buy(key,{requestId,expectedUnitPriceCents:offer.priceCents});
       assert.equal(first.status,201);
       assert.equal(first.data.amountCents,offer.priceCents);
