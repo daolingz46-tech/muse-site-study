@@ -561,11 +561,11 @@
 .muse-visit-source p { margin: 8px 0 0; font-size: 13px; }
 
 .muse-switch {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  width: 540px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  width: 624px;
 }
 .muse-switch-indicator {
-  width: calc((100% - 10px) / 5);
+  width: calc((100% - 10px) / 6);
   transition: transform .26s cubic-bezier(.2, .9, .3, 1);
 }
 .muse-switch [role=tab] {
@@ -935,7 +935,7 @@ label.muse-offer:active { transform: translateY(0) scale(.988); }
 @media (max-width: 650px) {
   .muse-storefront { --storefront-header-height: 136px; }
   .muse-switch { top: 70px; width: min(440px, calc(100vw - 28px)); padding: 4px; border-radius: 18px; }
-  .muse-switch-indicator { top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 5); border-radius: 14px; }
+  .muse-switch-indicator { top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 6); border-radius: 14px; }
   .muse-switch [role=tab] {
     flex-direction: column;
     justify-content: center;
@@ -1529,4 +1529,10 @@ body:has(.muse-buy[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .muse-subpanel-frame { transition: height .46s cubic-bezier(.32, .08, .19, 1); }
   .muse-checkout-card:has([data-previous]) { overflow: clip; }
+}
+
+.muse-offer[data-sale] .muse-offer-badge { color: #8b4217; background: #fff0dd; }
+.muse-offer[data-sale] .muse-buy-action:disabled { color: #535e72; background: #edf0f5; opacity: 1; cursor: not-allowed; }
+@media (max-width: 380px) {
+  .muse-switch #tab-gpt { font-size: 9px; letter-spacing: -.25px; }
 }

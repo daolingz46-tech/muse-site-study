@@ -8,7 +8,7 @@ export function memberShare(pool: number, mode: ShareMode, value: number, quanti
 export const stockLabels = {
   available:"有货",
   soldOut:"售罄",
-  paused:"暂停供货",
+  paused:"暂停销售",
   manual:"无现货 · 需确认",
   recharge:"手工充值",
   unknown:"库存待核实",

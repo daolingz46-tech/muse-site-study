@@ -597,7 +597,7 @@ function AgentCatalog({agent}:{agent:Agent}) {
   const categories=Array.from(new Set(prices?.map(p=>p.category)));
   const currentCategory=categories.includes(category)?category:"";
   const states=new Map(estimates.items.map(p=>[p.productKey,p.stockStatus]));
-  const stockOf=(item:AgentPrice)=>item.available!=null ? (item.available?"available":"soldOut") : states.get(item.productKey);
+  const stockOf=(item:AgentPrice)=>states.get(item.productKey) ?? (item.available!=null ? (item.available?"available":"soldOut") : undefined);
   const matchesStock=(item:AgentPrice)=>{
     const state=stockOf(item);
     if(availability==="available") return state==="available";

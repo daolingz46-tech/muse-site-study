@@ -13,7 +13,7 @@ function session():Session {
   if(!current || now-current.seen>=1800000 || current.entry!==entry){
     const ua=navigator.userAgent.toLowerCase();
     let referrer=""; try {referrer=new URL(document.referrer).origin;}catch{/* No source provided. */}
-    current={id:crypto.randomUUID(),seen:now,entry,payload:{referrer,page:/^\/(?:muse|account|gpt|gmail|mail|token|guides\/muse-(?:account|token))?\/?$/.test(location.pathname)?location.pathname:"/",utmSource:campaignLabel(params.get("utm_source")),utmMedium:campaignLabel(params.get("utm_medium")),utmCampaign:campaignLabel(params.get("utm_campaign")),utmContent:campaignLabel(params.get("utm_content")),referralCode:/^[a-f0-9]{32}$/.test(params.get("ref")||"")?params.get("ref"):"",device:/ipad|tablet/.test(ua)?"tablet":/mobile|android|iphone/.test(ua)?"mobile":"desktop",wechat:/micromessenger/.test(ua)}};
+    current={id:crypto.randomUUID(),seen:now,entry,payload:{referrer,page:/^\/(?:muse|account|gpt|gmail|mail|claude|gemini|token|guides\/muse-(?:account|token))?\/?$/.test(location.pathname)?location.pathname:"/",utmSource:campaignLabel(params.get("utm_source")),utmMedium:campaignLabel(params.get("utm_medium")),utmCampaign:campaignLabel(params.get("utm_campaign")),utmContent:campaignLabel(params.get("utm_content")),referralCode:/^[a-f0-9]{32}$/.test(params.get("ref")||"")?params.get("ref"):"",device:/ipad|tablet/.test(ua)?"tablet":/mobile|android|iphone/.test(ua)?"mobile":"desktop",wechat:/micromessenger/.test(ua)}};
   }
   current.seen=now;
   try {sessionStorage.setItem("muse-traffic-v1",JSON.stringify(current));}catch{/* Continue without persistent storage. */}

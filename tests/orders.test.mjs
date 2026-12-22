@@ -1142,6 +1142,16 @@ test("订单、收款核实和交付的数据库流程", async t => {
           assert.equal(await stock(child.cookie),"soldOut");
           await db.prepare("INSERT INTO inventory_cards(id,product,tradeNo,card,cardHash,createdAt) VALUES(?,'owner:codexPhone',?,?,?,?)").bind(id,id,id,id,Date.now()).run();
           assert.equal(await stock(child.cookie),"available");
+          // Keep this stock scenario independent of the earnings tests' per-minute quota.
+          await db.prepare("DELETE FROM rate_limits").run();
+          const changeSale=state=>call("/api/admin/product-sale-state",{key:"codexPhone",state},session);
+          for (const state of ["soldOut","paused"]) {
+            assert.equal((await changeSale(state)).status,200);
+            for (const auth of [login.cookie,child.cookie]) assert.equal(await stock(auth),state);
+            assert.equal((await call("/api/availability")).data.stock.codexPhone,false);
+          }
+          assert.equal((await changeSale("normal")).status,200);
+          assert.equal(await stock(child.cookie),"available");
           await db.prepare("DELETE FROM inventory_cards WHERE id=?").bind(id).run();
           leadxusAvailable=true;
           assert.equal((await toggle(false)).status,200);
@@ -2057,12 +2067,54 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await send()).status,429);
   });
   await t.test("仅店主能修改完整、不重复的商城分类顺序",async()=>{
-    const tabs=["gemini","muse","gmail","gpt","mail"];
+    const tabs=["gemini","muse","gmail","gpt","mail","claude"];
     const url="/api/admin/navigation";
     assert.equal((await call(url,{tabs})).status,401);
     assert.equal((await call(url,{tabs:[...tabs.slice(1),"mail"]},session)).status,400);
     assert.equal((await call(url,{tabs},session)).status,200);
     assert.deepEqual((await call("/api/navigation")).data.tabs,tabs);
+  });
+  await t.test("店主管理售罄与暂停，Claude 单价和既有订单保持一致",async()=>{
+    await db.prepare("DELETE FROM rate_limits").run();
+    for (const sql of readFileSync("scripts/launch-claude.sql","utf8").split(";").filter(s=>s.trim())) await db.prepare(sql).run();
+    const url="/api/admin/product-sale-state", gemini="geminiPro3m";
+    const change=(key,state)=>call(url,{key,state},session);
+    const buy=(planId,extra={})=>call("/api/orders",{product:"gpt",planId,email:"service@example.com",
+      method:"alipay",acceptedTerms:true,requestId:randomUUID(),...extra});
+    assert.deepEqual((await call("/api/navigation")).data.tabs,["muse","gpt","gemini","claude","mail","gmail"]);
+    assert.equal((await call(url,{key:gemini,state:"normal"})).status,401);
+    assert.equal((await change("unknown","paused")).status,404);
+    assert.equal((await change(gemini,"invalid")).status,400);
+    assert.equal((await call("/api/catalog/gemini")).data.supplierStock,"out_of_stock");
+    assert.equal((await buy(gemini)).status,409);
+    const catalog=(await call("/api/admin/catalog",undefined,session)).data.products;
+    assert.equal(catalog.find(p=>p.key===gemini).saleState,"soldOut");
+    const {items,holds}=(await call("/api/catalog/custom")).data;
+    assert.equal(holds[gemini],"soldOut");
+    const offers=items.filter(p=>p.category==="Claude");
+    assert.deepEqual(offers.map(p=>p.priceCents),[900,15900]);
+    for (const offer of offers) {
+      const key="custom:"+offer.id, requestId=randomUUID();
+      assert.equal((await buy(key,{expectedUnitPriceCents:1})).status,409);
+      const first=await buy(key,{requestId,expectedUnitPriceCents:offer.priceCents});
+      assert.equal(first.status,201);
+      assert.equal(first.data.amountCents,offer.priceCents);
+      assert.equal((await change(key,"paused")).status,200);
+      assert.equal((await buy(key)).status,409);
+      assert.equal((await buy(key,{requestId})).data.id,first.data.id);
+      assert.equal((await change(key,"normal")).status,200);
+      assert.equal((await buy(key)).status,201);
+    }
+    for (const key of ["museWarranty","museOld","token:300亿 Token"]) {
+      assert.equal((await change(key,"soldOut")).status,200);
+      const blocked=await call("/api/orders",{...input,requestId:randomUUID(),email:"service@example.com",
+        product:key.startsWith("token:")?"muse-token":"muse",planId:key==="museWarranty"?"warranty":key==="museOld"?key:"300"});
+      assert.equal(blocked.status,409);
+      assert.equal((await change(key,"normal")).status,200);
+    }
+    assert.equal((await change(gemini,"normal")).status,200);
+    assert.equal((await buy(gemini,{expectedUnitPriceCents:(await call("/api/catalog/gemini")).data.unitPriceCents})).status,201);
+    await db.prepare("DELETE FROM rate_limits").run();
   });
   await t.test("Muse 同行、跨行、表格批量入库，删除只允许同批未占用卡密",async()=>{
     const key="museWarranty";

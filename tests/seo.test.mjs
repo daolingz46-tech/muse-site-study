@@ -6,7 +6,8 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 test("exported public pages are readable without JavaScript and have unique metadata", () => {
   const xml = readFileSync("out/sitemap.xml", "utf8");
   const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1]);
-  assert.equal(urls.length, 9);
+  assert.equal(urls.length, 10);
+  assert.ok(urls.some(url => url.endsWith("/claude/")));
   assert.ok(!urls.some(url => url.endsWith("/gemini-antigravity/")));
   const titles = new Set();
   const descriptions = new Set();

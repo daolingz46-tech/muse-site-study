@@ -6,6 +6,7 @@ import { announcementThemes, type SiteAnnouncement } from "@/lib/announcement";
 import { storeApiUrl } from "./store-api";
 
 const quickLinks = [
+  { label: "Claude 服务", href: "/claude/" },
   { label: "Gemini 早鸟页", href: "/gemini/" },
   { label: "Muse AI 账号", href: "/account/" },
   { label: "Muse Token 充值", href: "/token/" },

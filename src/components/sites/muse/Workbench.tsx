@@ -43,7 +43,9 @@ type VisitResult = { summary: { total: number; today: number; last7Days: number 
 type TutorialBlock = { type: "text"; content: string } | { type: "image"; url: string; caption: string };
 type Tutorial = { title: string; blocks: TutorialBlock[]; updatedAt: number | null };
 type DeliveryFile = { id: string; name: string; mime: string; size: number; uploadedBytes: number };
-type CatalogProduct = { editable?: EditableProduct; key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
+const saleLabels = {normal:"正常销售",soldOut:"已售罄",paused:"暂停销售"};
+type SaleState = keyof typeof saleLabels;
+type CatalogProduct = { saleState?: SaleState; editable?: EditableProduct; key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
   fulfillment: "leadxus" | "manual" | "recharge" | "inventory";
   batches: StockBatch[];
   inventory: { available: number; priced: number; total:number; low: number | null; high: number | null } | null;
@@ -61,7 +63,7 @@ function stockState(item:StockItem): "missing" | "unknown" | "available" | "disa
   if (item.available === false && item.usd) return "disabled";
   return missingStockMessages.has(item.quoteMessage || "") ? "missing" : "unknown";
 }
-const catalogIcons: Record<string, string> = { Gmail: "/sites/muse/gmail-mark.png", "Mail.com": "/sites/muse/mail-com.svg", "GPT 接码": "/sites/muse/openai-mark.svg", Gemini: "/sites/muse/gemini.svg", GPT: "/sites/muse/openai-mark.svg", Muse: "/sites/muse/muse-logo.svg", "Muse Token": "/sites/muse/muse-logo.svg" };
+const catalogIcons: Record<string, string> = { Claude: "/sites/muse/claude.svg", Gmail: "/sites/muse/gmail-mark.png", "Mail.com": "/sites/muse/mail-com.svg", "GPT 接码": "/sites/muse/openai-mark.svg", Gemini: "/sites/muse/gemini.svg", GPT: "/sites/muse/openai-mark.svg", Muse: "/sites/muse/muse-logo.svg", "Muse Token": "/sites/muse/muse-logo.svg" };
 const labels: Record<string, string> = { pending: "待付款", reported: "待核实到账", processing: "待交付", complete: "已完成", expired: "已超时", cancelled:"已取消" };
 const visitSourceLabels: Record<string, string> = { direct: "直接或未识别来源", wechat: "微信", search: "搜索引擎", social: "社交平台", external: "其他网站" };
 const visitDeviceLabels: Record<string, string> = { mobile: "手机", tablet: "平板", desktop: "电脑" };
@@ -822,7 +824,7 @@ export function Workbench() {
     <div hidden={section !== "goods"}>
     <WorkspaceView active={section==="goods"}>
       {stockFailed && <p className="wb-error" role="alert">商品同步失败。{catalog.length?"当前显示上次库存，请刷新后再操作。":"请点击刷新采购价重试。"}</p>}
-      <GoodsPanel products={catalog} inactive={inactive} other={otherBatches} prices={stockResults} busy={stockBusy}
+      <GoodsPanel products={catalog} onSaleChanged={(key,saleState)=>setCatalog(rows=>rows.map(row=>row.key===key?{...row,saleState}:row))} inactive={inactive} other={otherBatches} prices={stockResults} busy={stockBusy}
         checked={stockCheckedAt} refresh={refreshStock} inspect={setChoiceKey}/>
     </WorkspaceView>
     </div>
@@ -1081,7 +1083,8 @@ function catalogGroup(product: CatalogProduct) {
   return name || "其他商品";
 }
 
-function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh, inspect }: {
+function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, checked, refresh, inspect }: {
+  onSaleChanged: (key:string,state:SaleState)=>void;
   inactive: EditableProduct[];
   products: CatalogProduct[]; other: StockBatch[]; prices: StockResults; busy: boolean;
   checked: number | null; refresh: () => void; inspect: (key: string) => void;
@@ -1091,6 +1094,20 @@ function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh,
   const [query, setQuery] = useState("");
   const [editingCost,setEditingCost]=useState<CatalogProduct|null>(null);
   const [switching,setSwitching]=useState("");
+  const [savingSale,setSavingSale] = useState("");
+  async function changeSale(p:CatalogProduct,state:SaleState) {
+    if (savingSale || p.saleState === state) return;
+    setSavingSale(p.key);
+    setNotice("");
+    try {
+      await api("product-sale-state",{key:p.key,state});
+      onSaleChanged(p.key,state);
+      setNotice(p.title + " · " + saleLabels[state] + (state==="normal" ? "，已恢复原有库存规则。" : "，已停止接收新订单，已有订单不受影响。"));
+      refresh();
+    } catch(err) {
+      window.alert(err instanceof Error ? err.message : "销售状态未确认，请刷新核对");
+    } finally { setSavingSale(""); }
+  }
   async function toggleUpstream(p:CatalogProduct) {
     const enabled=!p.upstreamEnabled;
     if (switching || !window.confirm(p.title+"\n"+(enabled?"开启上游后，库存不足时可询价采购。":"关闭后仅用本店库存或手动交付。已提交上游的采购不会撤销。"))) return;
@@ -1104,8 +1121,8 @@ function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh,
   const [editor,setEditor]=useState<{item:EditableProduct|null}|null>(null);
   const [notice,setNotice]=useState("");
   const [showInactive,setShowInactive]=useState(false);
-  const groups = [...new Set(["Muse","Muse Token","GPT","Gemini","邮箱",...products.map(catalogGroup)])];
-  const icons = [Boxes, Coins, Bot, Sparkles, Mail];
+  const groups = [...new Set(["Muse","Muse Token","GPT","Gemini","Claude","邮箱",...products.map(catalogGroup)])];
+  const icons = [Boxes, Coins, Bot, Sparkles, Package, Mail];
   function saved(title:string, active:boolean) {
     setEditor(null);
     setFilter("");
@@ -1121,7 +1138,7 @@ function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh,
     const quote=prices[p.key]?.find(q=>q.goodsNo===p.supplier);
     return p.fulfillment==="leadxus" && quote && ["disabled","missing"].includes(stockState(quote));
   }
-  const shortages=products.filter(unavailable);
+  const shortages=products.filter(p=>unavailable(p) || (p.saleState && p.saleState!=="normal"));
   const unpriced=products.filter(p=>p.inventory && p.inventory.available>p.inventory.priced && p.provisionalUnitCents==null);
   const term = query.trim().toLowerCase();
   const extras = other.filter(b => (filter!=="stock" || (!b.expired && b.available>0)) && (!term || [b.tradeNo,b.product].some(v=>v.toLowerCase().includes(term))));
@@ -1191,7 +1208,16 @@ function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh,
             const method=p.upstreamEnabled===false?(p.key==="museWarranty"?"仅用本店卡密":"本店库存 / 手动交付"):p.key==="museWarranty"?"本店库存优先":p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
             return <article key={p.key} className="goods-line">
               <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
-                <div><strong>{p.title}</strong>{unavailable(p) && <span className="desk-short">暂无可用库存</span>}<small>{method}</small>
+                <div><strong>{p.title}</strong>{(!p.saleState || p.saleState==="normal") && unavailable(p) && <span className="desk-short">暂无可用库存</span>}<small>{method}</small>
+                  <label className="goods-sale" data-state={p.saleState ?? "normal"}>
+                    {savingSale===p.key ? "保存中…" : "销售状态"}
+                    <select aria-label={p.title + " 销售状态"} disabled={!!savingSale} value={p.saleState ?? "normal"}
+                      onChange={event=>void changeSale(p,event.target.value as SaleState)}>
+                      <option value="normal">正常销售</option>
+                      <option value="soldOut">已售罄</option>
+                      <option value="paused">暂停销售</option>
+                    </select>
+                  </label>
                   {editable && <button type="button" className="goods-edit" onClick={()=>setEditor({item:editable})}>编辑 / 下架<ChevronRight size={14}/></button>}
                   {p.upstreamEnabled!=null && <button type="button" className="supply-switch" aria-pressed={p.upstreamEnabled} disabled={!!switching} onClick={()=>void toggleUpstream(p)}>
                     {switching===p.key?"切换中…":p.upstreamEnabled?"上游已开 · 关闭":"上游已关 · 开启"}

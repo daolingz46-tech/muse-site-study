@@ -37,6 +37,6 @@ export function classifyTraffic(input: Record<string,unknown>) {
   const match=domains.slice().sort((a,b)=>b[0].length-a[0].length).find(([domain])=>host===domain || host.endsWith(`.${domain}`));
   const channel=source ? "campaign" : match?.[2] || (host ? "external" : "unknown");
   const platform=source || match?.[1] || host || "来源未知";
-  const page=typeof input.page==="string" && /^\/(?:muse|account|gpt|gmail|mail|gemini(?:-antigravity)?|token|guides\/muse-(?:account|token))?\/?$/.test(input.page) ? input.page : "/";
+  const page=typeof input.page==="string" && /^\/(?:muse|account|gpt|gmail|mail|claude|gemini(?:-antigravity)?|token|guides\/muse-(?:account|token))?\/?$/.test(input.page) ? input.page : "/";
   return {channel,platform,host,medium,campaign,content,page,evidence:source ? "tag" : host ? "referrer" : "unknown",device:["mobile","tablet","desktop"].includes(String(input.device)) ? String(input.device) : "desktop",wechat:input.wechat===true ? 1 : 0};
 }

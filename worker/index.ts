@@ -488,6 +488,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   }
   if (input.product === "muse" && input.planId === "basic") throw new HttpError(410, "该规格已下架，请选择封号质保款。");
   const supplierPlan = input.product === "gpt" ? String(input.planId) : input.product === "muse" ? (input.planId === museOld.id || input.planId === muse310.id ? input.planId : "museWarranty") : null;
+  if (custom && input.expectedUnitPriceCents !== undefined && input.expectedUnitPriceCents !== custom.priceCents)
+    throw new HttpError(409,"商品价格已更新，请重新选择商品。");
   const key=supplyKey(supplierPlan,title);
   const supply=await env.DB.prepare("SELECT unitCents,upstream FROM product_supply WHERE productKey=?").bind(key).first<Supply>();
   const supplierProvider = ((supplierPlan!=="museWarranty" || upstreamOn(key,supply)) && leadxusProduct(supplierPlan)) || (input.product === "muse-token" && input.planId === "300") ? "leadxus" : null;
@@ -507,12 +509,14 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const insert = "INSERT OR IGNORE INTO orders(id,requestHash,inputHash,tokenHash,code,product,title,amountCents,target,method,createdAt,expiresAt,updatedAt,supplierPlan,contactEmail,customGoodsNo,customInstructions,supplierProvider,quantity)";
     const placeholders = "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?";
     const values = [id, requestHash, inputHash, await hash(token), code, input.product, title, amount, target, input.method, now, now + 15 * 60000, now, supplierPlan, contactEmail || null, custom?.goodsNo || null, custom?.instructions || null, supplierProvider, quantity];
+    // Check inside the insert so an already-open checkout cannot bypass a new hold.
+    const saleOpen = "NOT EXISTS (SELECT 1 FROM product_sale_holds WHERE productKey=?)";
     const orderInsert = gemini
-      ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer WHERE (places>=?)=?").bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity))
+      ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer WHERE (places>=?)=? AND " + saleOpen).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), key)
       : supplierPlan === museOld.id
-        ? env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + freeMuseAccounts + " >= ?")
-          .bind(...values, oldInventory, supplierPlan, now, quantity)
-      : env.DB.prepare(insert + " VALUES(" + placeholders + ")").bind(...values);
+        ? env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + freeMuseAccounts + " >= ? AND " + saleOpen)
+          .bind(...values, oldInventory, supplierPlan, now, quantity, key)
+      : env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + saleOpen).bind(...values, key);
     const provisional = supply?.unitCents;
     const [result] = await env.DB.batch([
       orderInsert,
@@ -530,6 +534,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
     if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(await publicOrder(env, row, token), result.meta.changes ? 201 : 200); }
+    const hold = (await saleHolds(env))[key];
+    if (hold) throw new HttpError(409,hold === "soldOut" ? "该商品已售罄" : "该商品暂停销售");
     if (supplierPlan === museOld.id) throw new HttpError(409, "老号已售罄或剩余库存不足，请减少数量或稍后再试");
 
     if (gemini) {
@@ -602,6 +608,11 @@ async function supplyMap(env:Env) {
   const rows=await env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply").all<Supply>();
   return new Map(rows.results.map(row=>[row.productKey,row]));
 }
+async function saleHolds(env: Env) {
+  const rows = await env.DB.prepare("SELECT productKey,state FROM product_sale_holds")
+    .all<{productKey:string;state:"soldOut"|"paused"}>();
+  return Object.fromEntries(rows.results.map(row => [row.productKey,row.state]));
+}
 function supplyKey(plan:string|null, title:string) {
   return plan ?? "token:"+title.replace(/^Muse Token · /,"");
 }
@@ -663,6 +674,7 @@ async function agentSupply(env:Env, key:string, policy:Supply|undefined, hasStoc
 async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}, includeStock:boolean) {
   const products = await agentProducts(env.DB);
   const policies=await supplyMap(env);
+  const holds = await saleHolds(env);
   const payee = agent.partnerId ?? agent.id;
   const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?")
     .bind(payee).all<{productKey:string;rateBps:number}>();
@@ -700,7 +712,7 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
     const provisional=policy?.unitCents;
     const supply=await agentSupply(env,key,policy,count>0,"available" in product ? product.available : undefined,
       includeStock || (!!rule && !!rate?.rateBps && provisional==null));
-    const base={productKey,priceCents,rule,stockStatus:includeStock?supply.stockStatus:undefined};
+    const base={productKey,priceCents,rule,stockStatus:includeStock?(holds[key] ?? supply.stockStatus):undefined};
     const missing=(reason:EarningsEstimate["reason"]):EarningsEstimate=>({...base,cents:null,source:"missing",reason});
     if (!rule) return missing("unset");
     if (!rate && pool==null) return missing("upstream");
@@ -1748,6 +1760,20 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     throw new HttpError(404,"接口不存在");
   }
   if (path === "/api/admin/withdrawal-count" && request.method === "GET") { const row=await env.DB.prepare("SELECT COUNT(*) AS count FROM agent_withdrawals WHERE status='pending'").first<{count:number}>(); return json({count:row?.count || 0},200,{"Cache-Control":"no-store"}); }
+  if (path === "/api/admin/product-sale-state" && request.method === "POST") {
+    const {key,state} = await body(request);
+    if (typeof key !== "string" || (state !== "normal" && state !== "soldOut" && state !== "paused"))
+      throw new HttpError(400,"请选择商品和销售状态");
+    if (!(await agentProducts(env.DB)).some(p => agentSupplyKey(p.productKey,p.name) === key))
+      throw new HttpError(404,"商品不存在或已下架");
+    if (state === "normal") {
+      await env.DB.prepare("DELETE FROM product_sale_holds WHERE productKey=?").bind(key).run();
+    } else {
+      await env.DB.prepare("INSERT OR REPLACE INTO product_sale_holds(productKey,state,updatedAt) VALUES(?,?,?)")
+        .bind(key,state,Date.now()).run();
+    }
+    return json({key,state});
+  }
   if (path === "/api/admin/custom-products" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents,goodsNo,instructions,active FROM custom_products ORDER BY createdAt DESC").all(); return json({items:rows.results.map(r=>({...r,active:!!r.active}))}); }
   if (path === "/api/admin/custom-products" && request.method === "POST") {
     const input=await body(request), existingId=str(input.id,64), title=str(input.title,100), category=str(input.category,40), description=str(input.description,1200), goodsNo=str(input.goodsNo,30), instructions=str(input.instructions,2000), cents=input.priceCents;
@@ -1957,6 +1983,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const remaining = new Set(batches);
     const lastCosts = new Map(history.results.map(row => [row.plan, row]));
     const policies=await supplyMap(env);
+    const holds = await saleHolds(env);
     const catalog = products.map(product => {
       const rule=policies.get(product.key);
       const enabled=hasUpstream(product.key) && upstreamOn(product.key,rule);
@@ -1969,6 +1996,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       const prices = usable.flatMap(batch => [batch.low, batch.high]).filter((v): v is number => typeof v === "number");
       return {
         ...product,
+        saleState: holds[product.key] ?? "normal",
         fulfillment: connected ? "leadxus" : local ? "inventory" : product.key.startsWith("token:") ? "recharge" : "manual",
         batches: stock,
         inventory: stock.length ? {
@@ -2646,7 +2674,7 @@ const worker = {
         }
         const asset = await env.ASSETS.fetch(request);
         const headers = new Headers(asset.headers);
-        const publicPaths = new Set(["", "/account", "/token", "/gpt", "/mail", "/gmail", "/gemini", "/guides/muse-account", "/guides/muse-token"]);
+        const publicPaths = new Set(["", "/account", "/token", "/gpt", "/mail", "/gmail", "/gemini", "/claude", "/guides/muse-account", "/guides/muse-token"]);
         const sensitiveQuery = [...url.searchParams.keys()].some(key => /^(order|orderId|token|receipt|receipts|payment|session|code)$/i.test(key));
         if ((!publicPaths.has(path) && !path.startsWith("/_next/")) || sensitiveQuery || asset.status >= 400) {
           headers.set("X-Robots-Tag", "noindex, nofollow, nosnippet");
@@ -2674,7 +2702,7 @@ const worker = {
         const now = Date.now();
         const [offer, supplierStock] = await Promise.all([
           getGeminiOffer(env.DB, now),
-          getGeminiSupplierStock(env.LEADXUS_RESELLER_API_KEY, now),
+          saleHolds(env).then(holds => holds[geminiPro.id] ? "out_of_stock" : getGeminiSupplierStock(env.LEADXUS_RESELLER_API_KEY, now)),
         ]);
         return withCors(json({ ...offer, supplierStock }));
       }
@@ -2731,10 +2759,12 @@ const worker = {
           if (local.some(row=>catalogStockKeys(key).includes(row.product))) stock[field]=true;
           else if (!enabled(key)) stock[field]=false;
         }
-        return withCors(json({ stock:{...stock,museOld:available} }, 200, {"Cache-Control":"no-store"}));
+        stock.museOld=available;
+        for (const key of Object.keys(await saleHolds(env))) stock[key==="museWarranty"?"museAccount":key]=false;
+        return withCors(json({ stock }, 200, {"Cache-Control":"no-store"}));
       }
       if (path.startsWith("/api/admin/")) return withCors(await admin(env, request, path, syncTelegram));
-      if (path === "/api/catalog/custom" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(); return withCors(json({items:rows.results})); }
+      if (path === "/api/catalog/custom" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(); return withCors(json({items:rows.results,holds:await saleHolds(env)},200,{"Cache-Control":"no-store"})); }
       if (path.startsWith("/api/agent/")) return withCors(await agentApi(env, request, path, ctx));
       if (path === "/api/traffic" && request.method === "POST") {
         await limit(env,request,"traffic",60,60);
