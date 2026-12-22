@@ -6,8 +6,8 @@ export const leadxusProducts = {
     instructions: "请在 https://muse.ai/ 使用邮件中的账号登录。如需登录验证码，请通过随账号提供的邮箱或取码链接查看。请在 8 小时内检查首次登录及 10 亿 Token 额度。",
   },
   vietnamPlus30: {
-    id: "34c189c0-274e-4cc1-ad42-3385479e6243",
-    label: "ChatGPT Plus with mail access (Codex Verified) · 1 month full warranty",
+    id: "eb57a8fe-ee65-4246-9853-d03b329c5179",
+    label: "💚 ChatGPT Plus 1 month full warranty",
     instructions: "请在 https://chatgpt.com/ 使用邮件中的独享账号登录。遇到双重验证时，将 2FA 密钥添加到你自己的验证器中生成验证码。如遇封号或订阅异常，请凭订单号联系店主。",
   },
   codexPhone: {

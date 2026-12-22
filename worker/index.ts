@@ -1232,39 +1232,9 @@ function parseMotherCard(raw: string, fallback: string | undefined, ...sources: 
   return { cdk, redeemUrl };
 }
 
-const preferredPlus = {
-  ...leadxusProduct("vietnamPlus30")!,
-  id: "55fa68a5-ee6a-4074-a4ae-4e86a7e633c2",
-  label: "VVIP · CHAT GPT PLUS 1 month - full warranty",
-};
-
 async function activeProduct(env: Env, plan: string | null) {
   if (plan==="museWarranty" && !upstreamOn(plan,(await supplyMap(env)).get(plan))) return undefined;
-  if (plan === "vietnamPlus30" &&
-      await env.DB.prepare("SELECT 1 FROM plus_restock WHERE id=1 AND status='restored'").first()) {
-    return preferredPlus;
-  }
   return leadxusProduct(plan);
-}
-
-// The existing five-minute trigger runs at 00:00 UTC (08:00 Beijing).
-async function checkPlusRestock(env: Env, scheduledTime: number) {
-  const timestamp = new Date(scheduledTime).toISOString();
-  if (timestamp.slice(11,16) !== "00:00" || !upstreamOn("vietnamPlus30",(await supplyMap(env)).get("vietnamPlus30"))) return;
-  const day = timestamp.slice(0,10);
-  const claim = await env.DB.prepare(
-    "INSERT INTO plus_restock VALUES(1,?,'checking') ON CONFLICT(id) DO UPDATE SET checked_day=excluded.checked_day,status='checking' WHERE status!='restored' AND checked_day<excluded.checked_day RETURNING id"
-  ).bind(day).first();
-  if (!claim) return;
-  let status = "error";
-  try {
-    const key = env.LEADXUS_RESELLER_API_KEY;
-    if (!leadxusConfigured(key)) return;
-    const quote = await leadxusListing(key, preferredPlus.id, 1, preferredPlus.label);
-    status = quote.available ? "restored" : "unavailable";
-  } finally {
-    await env.DB.prepare("UPDATE plus_restock SET status=? WHERE id=1 AND checked_day=? AND status='checking'").bind(status,day).run();
-  }
 }
 
 async function leadxusSource(env: Env, order: Row) {
@@ -2856,11 +2826,9 @@ const worker = {
       return withCors(json({ message: "订单服务暂时不可用，请稍后重试" }, 500));
     }
   },
-  async scheduled(event: {scheduledTime: number}, env: Env) {
-    const watch = checkPlusRestock(env, event.scheduledTime).catch(() => console.error("plus_restock_failed"));
+  async scheduled(_event: {scheduledTime: number}, env: Env) {
     await expire(env);
     await Promise.all([
-      watch,
       syncTelegramOrders(env).catch(() => console.error("telegram_order_sync_failed")),
       (async () => {
         await sendOrderEmails(env);
