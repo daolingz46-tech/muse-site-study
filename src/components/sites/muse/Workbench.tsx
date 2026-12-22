@@ -1039,13 +1039,15 @@ function HongyunPanel({ products }: { products: CatalogProduct[] }) {
   </section>;
 }
 
-function CostEditor({item,close,refresh}:{item:CatalogProduct;close:()=>void;refresh:()=>void}) {
+function CostEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>void;onSaved:(notice:string)=>void}) {
   const modal=useRef<HTMLDialogElement>(null);
   const [index,select]=useState(-1);
   const [value,setValue]=useState(item.provisionalUnitCents==null?"":formatMoney(item.provisionalUnitCents));
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const batch=item.batches[index];
+  const allBatches=index===-2;
+  const stockCount=item.batches.reduce((total,batch)=>total+batch.available,0);
   const cents=value.trim()===""?null:Math.round(Number(value)*100);
   useEffect(()=>{const el=modal.current!;el.showModal();return ()=>el.close();},[]);
   async function save(e:FormEvent) {
@@ -1053,8 +1055,11 @@ function CostEditor({item,close,refresh}:{item:CatalogProduct;close:()=>void;ref
     if (busy) return;
     setBusy(true); setError("");
     try {
-      await api("product-supply",{key:item.key,action:batch?"batch":"cost",product:batch?.product,tradeNo:batch?.tradeNo,unitCents:cents});
-      refresh();close();
+      const result=await api("product-supply",{
+        key:item.key, action:allBatches?"all-batches":batch?"batch":"cost",
+        product:batch?.product, tradeNo:batch?.tradeNo, unitCents:cents,
+      });
+      onSaved(allBatches || batch ? "已更新 "+result.updated+" 份卡密的成本" : "商品默认成本已保存");
     } catch(err) {setError(err instanceof Error?err.message:"保存失败");setBusy(false);}
   }
   return <dialog className="goods-entry" ref={modal} onCancel={e=>{e.preventDefault();if(!busy)close();}}>
@@ -1062,14 +1067,15 @@ function CostEditor({item,close,refresh}:{item:CatalogProduct;close:()=>void;ref
     <form onSubmit={save}><fieldset disabled={busy}>
       <label>修改范围<select value={index} onChange={e=>{
         const i=Number(e.target.value), b=item.batches[i];
-        const cost=b ? b.low===b.high && b.priced===b.available ? b.low : null : item.provisionalUnitCents;
+        const cost=b ? b.low===b.high && b.priced===b.available ? b.low : null : i===-1 ? item.provisionalUnitCents : null;
         select(i);setValue(cost==null?"":formatMoney(cost));setError("");
       }}>
         <option value="-1">商品默认成本 · 仅新订单</option>
+        {stockCount>0 && <option value="-2">全部库存批次 · {item.batches.length} 批 · {stockCount} 份</option>}
         {item.batches.map((b,i)=><option key={i} value={i}>批次 {i+1} · {b.available} 份 · {b.tradeNo.slice(-12)}</option>)}
       </select></label>
-      <small>{batch ? "仅修改这批尚未分配的卡密，已有单价也会替换。批次 "+batch.tradeNo : "新订单先按此成本计佣。实际采购或卡密批次成本优先。清空并保存可移除默认值。"}</small>
-      <label>每份成本（元）<input type="number" inputMode="decimal" min="0" max="1000000" step="0.01" required={!!batch} value={value} placeholder="未设置" onChange={e=>setValue(e.target.value)}/></label>
+      <small>{allBatches ? "统一修改各批次尚未分配的卡密，覆盖这些卡密已有的单价。已分配卡密和商品默认成本不变。" : batch ? "仅修改这批尚未分配的卡密，已有单价也会替换。批次 "+batch.tradeNo : "新订单先按此成本计佣。实际采购或卡密批次成本优先。清空并保存可移除默认值。"}</small>
+      <label>每份成本（元）<input type="number" inputMode="decimal" min="0" max="1000000" step="0.01" required={allBatches || !!batch} value={value} placeholder="未设置" onChange={e=>setValue(e.target.value)}/></label>
       {item.priceCents!=null && <p>售价 ¥{formatMoney(item.priceCents)}　分佣前毛利 {cents==null?"待核实":"¥"+formatMoney(item.priceCents-cents)}</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset><footer><button type="button" disabled={busy} onClick={close}>取消</button><button className="wb-primary" disabled={busy}>保存成本</button></footer></form>
@@ -1259,7 +1265,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
     <div hidden={tab!=="import"}><InventoryManager onChange={refresh}/><GeminiInventoryImport onChange={refresh}/></div>
     {tab==="manage" && <NavigationEditor/>}
     {editor && <ProductEditor item={editor.item} categories={groups} api={api} close={()=>setEditor(null)} onSaved={saved}/>}
-    {editingCost && <CostEditor item={editingCost} refresh={refresh} close={()=>setEditingCost(null)}/>}
+    {editingCost && <CostEditor item={editingCost} onSaved={message=>{setNotice(message);setEditingCost(null);refresh();}} close={()=>setEditingCost(null)}/>}
     {entry && <ProductStockDialog item={entry.item} editing={entry.editing} api={api} refresh={refresh} close={()=>setEntry(null)}/>}
     {selection && <StockCards refresh={refresh} key={selection.index} batch={selection.batches[selection.index]} title={selection.title}
       batches={selection.batches} switchBatch={index=>select({...selection,index})} close={()=>select(null)}/>}

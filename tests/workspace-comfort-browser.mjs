@@ -15,7 +15,7 @@ try {
     const payouts=["pending","paid"].map((status,i)=>({id:String(i),agentId:account.id,agentName:account.name,status,amountCents:1000,requestedAt:Date.now(),payoutMethod:"wechat"}));
     const summary={total:0,awaiting:0,processing:0,completed:0,revenueCents:0,todayCents:0};
     const orders=Array.from({length:12},(_,i)=>({title:items[i%2].name,code:String(1000+i),status:"complete",commissionCents:100,commissionState:"matured",ruleVersion:1,createdAt:Date.now(),quantity:1,amountCents:800}));
-    const products=items.map((p,i)=>({...p,key:p.productKey,title:p.name,fulfillment:"inventory",sales:0,batches:[],inventory:{available:i,priced:0,total:0}}));
+    const products=items.map((p,i)=>({...p,key:p.productKey,title:p.name,fulfillment:"inventory",sales:0,batches:i?[1,2].map(n=>({product:"owner:p1",tradeNo:"batch-"+n,available:n,priced:0})):[],inventory:{available:i,priced:0,total:0}}));
     let failCatalog=false,failAnnouncement=true;
     await page.route("**/*",route=>{
       const req=route.request(),path=new URL(req.url()).pathname;
@@ -25,6 +25,10 @@ try {
       }
       const key=path.split("/").at(-1);
       const owner=path.startsWith("/api/admin/");
+      if (key==="product-supply") {
+        assert.deepEqual(req.postDataJSON(),{key:"p1",action:"all-batches",unitCents:420});
+        return route.fulfill({json:{updated:3}});
+      }
       if((key==="catalog" && failCatalog) || (key==="announcement" && failAnnouncement)) return route.fulfill({status:503,json:{}});
       const payload={
         me:account,team:{members:[],products:items,rules:[]},
@@ -57,6 +61,14 @@ try {
     await click("清空筛选");
     await click("库存待补成本 · 1");
     await check("stock");
+    await click("修改成本");
+    const scope=page.getByLabel("修改范围");
+    assert.match(await scope.locator('option[value="-2"]').textContent(),/全部库存批次 · 2 批 · 3 份/);
+    await scope.selectOption("-2");
+    await page.locator("dialog[open]").getByLabel("每份成本（元）").fill("4.20");
+    await click("保存成本");
+    await page.getByRole("status").filter({hasText:"已更新 3 份卡密的成本"}).waitFor();
+    await check("bulk-cost");
     failCatalog=true;
     await click("刷新采购价");
     await page.getByText(/商品同步失败/).waitFor();

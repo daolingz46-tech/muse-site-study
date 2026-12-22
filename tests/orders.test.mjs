@@ -2205,6 +2205,28 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(mails.length,1);
     assert.deepEqual(await getCost(),{source:"inventory",costCents:380});
     assert.equal((await change(batchCost)).status,409);
+    const fixtureRows=[
+      ["guide-cost-a",batch.product,"bulk-first",null],
+      ["guide-cost-b",batch.product,"bulk-second",null],
+      ["guide-cost-reserved",batch.product,"bulk-second",id],
+      ["guide-cost-other","owner:museWarranty","bulk-first",null],
+    ];
+    for (const [cardId,product,tradeNo,batchOrderId] of fixtureRows) {
+      await db.prepare(`INSERT INTO inventory_cards(id,product,tradeNo,card,cardHash,batchOrderId,costCents,createdAt)
+        VALUES(?,?,?,?,?,?,340,?)`).bind(cardId,product,tradeNo,cardId,cardId,batchOrderId,Date.now()).run();
+    }
+    try {
+      const bulk={action:"all-batches",unitCents:390};
+      assert.equal((await call(endpoint,{key,...bulk})).status,401);
+      assert.equal((await change({...bulk,unitCents:null})).status,400);
+      assert.deepEqual((await change(bulk)).data,{updated:2});
+      const costs=await db.prepare("SELECT id,costCents FROM inventory_cards WHERE id LIKE 'guide-cost-%' ORDER BY id").all();
+      assert.deepEqual(costs.results.map(row=>row.costCents),[390,390,340,340]);
+      assert.equal((await db.prepare("SELECT unitCents FROM product_supply WHERE productKey=?").bind(key).first()).unitCents,420);
+      assert.deepEqual(await getCost(),{source:"inventory",costCents:380});
+    } finally {
+      await db.prepare("DELETE FROM inventory_cards WHERE id LIKE 'guide-cost-%'").run();
+    }
     assert.equal((await toggle(true)).status,200);
     assert.equal((await change({...setCost,unitCents:null})).status,200);
     assert.match(mails[0].text,/GUIDE-FIXTURE-1/);

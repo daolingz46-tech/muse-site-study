@@ -2249,6 +2249,15 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       await env.DB.prepare(`INSERT INTO product_supply(productKey,unitCents,updatedAt) VALUES(?,?,?)
         ON CONFLICT(productKey) DO UPDATE SET unitCents=excluded.unitCents,updatedAt=excluded.updatedAt`)
         .bind(key,unitCost(input.unitCents),now).run();
+    } else if (input.action==="all-batches") {
+      const cents=unitCost(input.unitCents);
+      if (cents==null) throw new HttpError(400,"请填写每份库存成本");
+      const products=catalogStockKeys(key);
+      const placeholders=products.map(()=>"?").join(",");
+      const saved=await env.DB.prepare(`UPDATE inventory_cards SET costCents=? WHERE product IN (${placeholders})
+        AND orderId IS NULL AND batchOrderId IS NULL`).bind(cents,...products).run();
+      if (!saved.meta.changes) throw new HttpError(409,"暂无可修改的未分配库存，请刷新");
+      return json({updated:saved.meta.changes});
     } else if (input.action==="batch") {
       const {product,tradeNo}=input;
       const cents=unitCost(input.unitCents);
