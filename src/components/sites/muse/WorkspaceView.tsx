@@ -1,6 +1,7 @@
 "use client";
 
-import { Activity, useLayoutEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { ArrowUp, WifiOff, X } from "lucide-react";
+import { Activity, useEffect, useEffectEvent, useLayoutEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import "./workspace-view.css";
 
 const changed = "workspace-view";
@@ -59,4 +60,45 @@ export function WorkspaceView({ active, children }: { active: boolean; children:
   return <Activity mode={active ? "visible" : "hidden"}>
     <div className="workspace-view">{children}</div>
   </Activity>;
+}
+
+export function WorkspaceTools() {
+  const [deep,setDeep]=useState(false);
+  const [offline,setOffline]=useState(false);
+  useEffect(()=>{
+    const scroll=()=>setDeep(window.scrollY>Math.max(520,window.innerHeight*.85));
+    const network=()=>setOffline(!navigator.onLine);
+    scroll();
+    network();
+    window.addEventListener("scroll",scroll,{passive:true});
+    window.addEventListener("offline",network);
+    window.addEventListener("online",network);
+    return ()=>{
+      window.removeEventListener("scroll",scroll);
+      window.removeEventListener("offline",network);
+      window.removeEventListener("online",network);
+    };
+  },[]);
+  return <>
+    {offline && <div role="alert" className="desk-offline"><WifiOff size={16}/>网络已断开，请先核对操作结果再重试</div>}
+    {deep && <button type="button" className="desk-top" aria-label="回到顶部" title="回到顶部"
+      onClick={()=>window.scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"})}>
+      <ArrowUp size={19}/>
+    </button>}
+  </>;
+}
+
+// Keep feedback visible even when the triggering row is several screens down.
+export function DeskFeedback({error,message,close}:{error?:string;message?:string;close:()=>void}) {
+  const dismiss=useEffectEvent(close);
+  useEffect(()=>{
+    if(error || !message) return;
+    const timer=setTimeout(()=>dismiss(),4800);
+    return ()=>clearTimeout(timer);
+  },[error,message]);
+  if(!error && !message) return null;
+  return <div className="desk-feedback" data-error={!!error} role={error?"alert":"status"}>
+    <span>{error || message}</span>
+    <button type="button" aria-label="关闭反馈" onClick={close}><X size={17}/></button>
+  </div>;
 }

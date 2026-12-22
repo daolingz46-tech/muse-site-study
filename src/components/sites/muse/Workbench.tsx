@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import "./goods-panel.css";
 import type { EditableProduct } from "./ProductManager";
 import { ProductStockDialog } from "./ProductStockDialog";
-import { BookOpen, LayoutGrid, Boxes, Coins, Bot, Sparkles, Package, Store, Warehouse, PackagePlus, ShoppingCart, KeyRound, SlidersHorizontal, ChevronRight, ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
+import { Eye, EyeOff, BookOpen, LayoutGrid, Boxes, Coins, Bot, Sparkles, Package, Store, Warehouse, PackagePlus, ShoppingCart, KeyRound, SlidersHorizontal, ChevronRight, ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { formatMoney, storeName } from "./catalog";
@@ -11,7 +11,7 @@ import { storeApiUrl } from "./store-api";
 import "./workbench.css";
 import {TrafficPanel,OrderTraffic} from "./TrafficPanel";
 import dynamic from "next/dynamic";
-import { useWorkspaceView, WorkspaceView } from "./WorkspaceView";
+import { WorkspaceTools, useWorkspaceView, WorkspaceView } from "./WorkspaceView";
 import { OrderOverview, OwnerHeader, type OrderSummary } from "./OwnerNavigation";
 import { AnnouncementEditor } from "./AnnouncementEditor";
 import { storeTabs, orderedTabs } from "@/lib/store-tabs";
@@ -123,6 +123,10 @@ function NavigationEditor() {
 }
 
 export function Workbench() {
+  const [showPassword,setShowPassword]=useState(false);
+  const [stockFailed,setStockFailed]=useState(false);
+  const [syncing,setSyncing]=useState(false);
+  const [updated,setUpdated]=useState("");
   const [auth, setAuth] = useState<"loading" | "login" | "ready">("loading");
   const [password, setPassword] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const { view, navigate: showSection, link } = useWorkspaceView([
@@ -166,6 +170,11 @@ export function Workbench() {
   const [selected, setSelected] = useState<AdminOrder | null>(null), [checked, setChecked] = useState(false), [reference, setReference] = useState("");
   const [delivery, setDelivery] = useState({ email: "", password: "", codeUrl: "" }), [actionError, setActionError] = useState("");
   const [alert, setAlert] = useState(""), [desktopAlerts, setDesktopAlerts] = useState(false), [soundEnabled, setSoundEnabled] = useState(false);
+  const [settingsTab,setSettingsTab]=useState("announcement");
+  const [settingsRetry,setSettingsRetry]=useState(0);
+  const [tutorialFailed,setTutorialFailed]=useState(false);
+  const [announcementFailed,setAnnouncementFailed]=useState(false);
+  const [visitsFailed,setVisitsFailed]=useState(false);
   const [visits, setVisits] = useState<VisitResult | null>(null);
   const [bridgeUrl, setBridgeUrl] = useState(""), [bridgeResult, setBridgeResult] = useState(""), [bridgeBusy, setBridgeBusy] = useState(false);
   const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null);
@@ -236,16 +245,17 @@ export function Workbench() {
       const data: {products:CatalogProduct[]; inactive?:EditableProduct[]; otherBatches:StockBatch[]} = await api("catalog");
       if (revision!==catalogRevision.current) return;
       if (!Array.isArray(data.products)) throw new Error("未能读取商品目录");
-      setCatalog(data.products); setInactive(data.inactive ?? []); setOtherBatches(data.otherBatches ?? []);
+      setStockFailed(false);setCatalog(data.products); setInactive(data.inactive ?? []); setOtherBatches(data.otherBatches ?? []);
       const entries=await Promise.all(data.products.filter(item=>item.fulfillment === "leadxus").map(async item=>{
         try { const result = await loadCatalogQuotes(item.key); return [item.key,Array.isArray(result.items) && result.items.length ? result.items : null] as const; }
         catch { return [item.key,null] as const; }
       }));
       if (revision!==catalogRevision.current) return;
       setStockResults(Object.fromEntries(entries)); setStockCheckedAt(Date.now());
-    } catch {
+    } catch (cause) {
       if (revision!==catalogRevision.current) return;
-      setCatalog([]); setInactive([]); setOtherBatches([]); setStockResults({}); setStockCheckedAt(null);
+      if(cause instanceof ApiError && [401,403].includes(cause.status)){setCatalog([]);setInactive([]);setOtherBatches([]);}
+      setStockFailed(true);setStockResults({});setStockCheckedAt(null);
     } finally {
       if (revision===catalogRevision.current) setStockBusy(false);
     }
@@ -319,22 +329,29 @@ export function Workbench() {
   const refreshing = displayedPath !== orderPath;
   const load = useCallback(async () => {
     const current = ++sequence.current;
+    setSyncing(true);
     try {
       const data: Result = await api(orderPath);
       if (current !== sequence.current) return;
       if (onFirstPage) notifyOrders(data);
+      setUpdated(new Date().toLocaleTimeString("zh-CN",{hour12:false}));
       setDisplayedPath(orderPath);
       setResult(data); setAuth("ready"); setError("");
     } catch (e) {
       if (current !== sequence.current) return;
       if (e instanceof ApiError && e.status === 401) { knownOrders.current = null; setAuth("login"); setResult(null); setSelected(null); }
       else setError(e instanceof Error ? e.message : "连接失败，请稍后重试");
-    }
+    } finally {if(current===sequence.current)setSyncing(false);}
   }, [orderPath, onFirstPage, notifyOrders, setResult, setAuth, setError, setSelected]);
   const signedOut = auth === "login";
   useEffect(() => {
     if (signedOut) return;
-    const refresh = () => { if (!document.hidden) void load(); };
+    let running=false;
+    const refresh = () => {
+      if(document.hidden || running) return;
+      running=true;
+      void load().finally(()=>{running=false;});
+    };
     const initial = window.setTimeout(refresh, 0);
     const timer = window.setInterval(refresh, 5000);
     document.addEventListener("visibilitychange", refresh);
@@ -359,7 +376,7 @@ export function Workbench() {
   useEffect(() => {
     if (auth !== "ready" || section !== "stats") return;
     let active = true;
-    const refreshVisits = async () => { try { const data: VisitResult = await api("visits"); if (active) setVisits(data); } catch { /* 下一轮自动重试 */ } };
+    const refreshVisits = async () => { try { const data: VisitResult = await api("visits"); if (active) {setVisits(data);setVisitsFailed(false);} } catch { if(active)setVisitsFailed(true); } };
     void refreshVisits();
     const timer = window.setInterval(() => { if (!document.hidden) void refreshVisits(); }, 15000);
     return () => { active = false; window.clearInterval(timer); };
@@ -373,10 +390,14 @@ export function Workbench() {
   useEffect(() => {
     if (auth !== "ready") return;
     let active = true;
-    void api("tutorial").then((data: Tutorial) => { if (active) setTutorial(data); }).catch(() => { if (active) setTutorial({ title: "Muse 成品账号使用教程", blocks: [], updatedAt: null }); });
-    void api("announcement").then((data: { announcement?: SiteAnnouncement }) => { if (active) setAnnouncement(normalizeAnnouncement(data?.announcement) ?? defaultAnnouncement); }).catch(() => { if (active) setAnnouncement(defaultAnnouncement); });
+    void api("tutorial").then((data: Tutorial) => {
+      if(active){setTutorial(data);setTutorialFailed(false);}
+    }).catch(()=>{if(active)setTutorialFailed(true);});
+    void api("announcement").then((data: { announcement?: SiteAnnouncement }) => {
+      if(active){setAnnouncement(normalizeAnnouncement(data?.announcement) ?? defaultAnnouncement);setAnnouncementFailed(false);}
+    }).catch(()=>{if(active)setAnnouncementFailed(true);});
     return () => { active = false; };
-  }, [auth]);
+  }, [auth,settingsRetry]);
   useEffect(() => {
     if (auth !== "ready" || window.location.origin !== "https://musetoken.store" || !("serviceWorker" in navigator)) return;
     let active = true;
@@ -411,12 +432,12 @@ export function Workbench() {
   useEffect(() => { if (costOrder) costDialog.current?.showModal(); }, [costOrder]);
   async function login(event: FormEvent) {
     event.preventDefault(); if (busy) return; setBusy(true); setError("");
-    try { await api("login", { password }); setPassword(""); await load(); }
+    try { await api("login", { password }); setPassword(""); setShowPassword(false); await load(); }
     catch (e) { setError(e instanceof Error ? e.message : "登录失败"); }
     finally { setBusy(false); }
   }
   async function logout() {
-    try { await api("logout", {}); ++sequence.current; knownOrders.current = null; setAuth("login"); setResult(null); }
+    try { await api("logout", {}); ++sequence.current;setSyncing(false); knownOrders.current = null; setAuth("login"); setResult(null); }
     catch (e) { setError(e instanceof Error ? e.message : "退出失败"); }
   }
   async function enableDesktopAlerts() {
@@ -572,8 +593,11 @@ export function Workbench() {
         <p>登录后可核实收款、处理发货和管理商品。</p>
         {auth === "loading" ? <p>正在连接工作台…</p> : <>
           <label htmlFor="admin-password">管理密码</label>
-          <input id="admin-password" type="password" autoComplete="current-password" required
+          <div className="desk-password">
+          <input id="admin-password" type={showPassword?"text":"password"} autoComplete="current-password" required
             value={password} onChange={e => setPassword(e.target.value)} />
+          <button type="button" aria-label={showPassword?"隐藏密码":"显示密码"} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={18}/>:<Eye size={18}/>}</button>
+          </div>
           <button type="submit" className="wb-primary" disabled={busy}>{busy ? "登录中…" : "登录工作台"}</button>
         </>}
         {error && <p role="alert" className="wb-error">{error}</p>}
@@ -581,13 +605,18 @@ export function Workbench() {
       </form>
     </main>
   );
+  function changePage(next:number){
+    setPage(next);
+    document.querySelector(".wb-order-section")?.scrollIntoView({block:"start",behavior:"instant"});
+  }
   const filtered = Boolean(status || search || telegramRef);
   return <main className="workbench owner-desk">
     {mailSuccess && <div className="wb-mail-success" role="status"><span className="wb-success-check" aria-hidden="true">✓</span><div><strong>邮件发送成功</strong><p>订单 {mailSuccess.code} · {mailSuccess.to}</p></div><button type="button" aria-label="关闭发送成功提示" onClick={() => setMailSuccess(null)}><X size={20}/></button></div>}
+    <WorkspaceTools/>
     <OwnerHeader section={section} onSelect={showSection} payouts={pendingPayouts}
       sound={soundEnabled} onSound={enableSound} onLogout={logout} offline={Boolean(error)} />
     {alert && <div className="wb-alert" role="status"><span>{alert}</span><button aria-label="关闭提醒" onClick={() => setAlert("")}>×</button></div>}
-    {error && <p className="wb-error" role="alert">{error}</p>}
+    {error && <p className="wb-error" role="alert">{error} <button type="button" className="desk-reset" disabled={syncing} onClick={()=>void load()}>重新同步</button></p>}
     <WorkspaceView active={section === "agent-list"}>
       <div className="owner-agents">
         <nav className="wb-workspace-nav" aria-label="代理管理">
@@ -604,12 +633,13 @@ export function Workbench() {
       <section className="wb-order-section" aria-busy={refreshing && !error}>
         <div className="wb-toolbar">
           <h2>订单列表 <span>{refreshing ? "…" : result.count.total}</span></h2>
+          {updated && <small className="desk-updated">{error?"上次同步":"已同步"} {updated}</small>}
           <div>
             <button type="button" className="owner-attention" aria-pressed={status === "attention"}
               onClick={() => filterOrders(status === "attention" ? "" : "attention")}>
               <TriangleAlert size={15} />异常待处理
             </button>
-            <button type="button" onClick={() => void load()} aria-label="刷新" title="刷新">
+            <button type="button" disabled={syncing} data-syncing={syncing} onClick={() => void load()} aria-label="刷新" title="刷新">
               <RefreshCw size={15} /><span>刷新</span>
             </button>
             <button type="button" onClick={exportCsv} disabled={refreshing || !result.orders.length}
@@ -626,7 +656,7 @@ export function Workbench() {
         }}>
           <div>
             <Search size={17} />
-            <input aria-label="搜索订单" placeholder="订单码、订单号、邮箱或邀请码" value={query}
+            <input aria-label="搜索订单" placeholder="订单码 / 单号 / 邮箱 / 邀请码" value={query}
               onChange={event => setQuery(event.target.value)} maxLength={128} />
             {query && <button type="button" aria-label="清空搜索" onClick={() => {
               setQuery("");
@@ -782,15 +812,16 @@ export function Workbench() {
         <footer className="wb-pagination">
           <span>共 {refreshing ? "…" : result.count.total} 笔 · 每页 50 笔</span>
           <div>
-            <button disabled={page === 0 || refreshing} onClick={() => setPage(page - 1)}>上一页</button>
+            <button disabled={page === 0 || refreshing} onClick={() => changePage(page - 1)}>上一页</button>
             <span>{page + 1}</span>
-            <button disabled={refreshing || (page + 1) * 50 >= result.count.total} onClick={() => setPage(page + 1)}>下一页</button>
+            <button disabled={refreshing || (page + 1) * 50 >= result.count.total} onClick={() => changePage(page + 1)}>下一页</button>
           </div>
         </footer>
       </section>
     </div>
     <div hidden={section !== "goods"}>
     <WorkspaceView active={section==="goods"}>
+      {stockFailed && <p className="wb-error" role="alert">商品同步失败。{catalog.length?"当前显示上次库存，请刷新后再操作。":"请点击刷新采购价重试。"}</p>}
       <GoodsPanel products={catalog} inactive={inactive} other={otherBatches} prices={stockResults} busy={stockBusy}
         checked={stockCheckedAt} refresh={refreshStock} inspect={setChoiceKey}/>
     </WorkspaceView>
@@ -803,11 +834,19 @@ export function Workbench() {
         <div><span>已完成</span><strong>{result.summary.completed}</strong></div>
       </section>
       <WorkspaceView active={section==="stats"}><TrafficPanel /></WorkspaceView>
-    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2><p>匿名统计访问次数，不记录访客姓名、联系方式或完整来源网址。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map(visit => <div className="wb-visit-row" key={visit.id}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{visitSourceLabels[visit.source] || "其他网站"}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
+    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2>{visitsFailed && <p role="alert">访客数据未能更新，将自动重试。</p>}<p>匿名统计访问次数，不记录访客姓名、联系方式或完整来源网址。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map(visit => <div className="wb-visit-row" key={visit.id}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{visitSourceLabels[visit.source] || "其他网站"}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
     </div>
     <div hidden={section !== "settings"}>
-      {announcement && <AnnouncementEditor announcement={announcement} onSaved={setAnnouncement} />}
-      <section className="wb-visitors">
+      <nav className="desk-settings-nav" aria-label="设置分类">
+        {[["announcement","商店公告"],["alerts","订单提醒"],["tutorial","发货教程"],["bridge","邮件核对"]].map(([id,label])=>
+          <button key={id} type="button" aria-pressed={settingsTab===id} onClick={()=>setSettingsTab(id)}>{label}</button>)}
+      </nav>
+      {((settingsTab==="announcement" && announcementFailed) || (settingsTab==="tutorial" && tutorialFailed)) &&
+        <p className="wb-error" role="alert">读取失败，已保留原设置。 <button type="button" className="desk-reset" onClick={()=>setSettingsRetry(v=>v+1)}>重新读取</button></p>}
+      <WorkspaceView active={section==="settings" && settingsTab==="announcement"}>
+        {announcement ? <AnnouncementEditor announcement={announcement} onSaved={setAnnouncement} /> : !announcementFailed && <p role="status">正在读取公告…</p>}
+      </WorkspaceView>
+      <section hidden={settingsTab!=="alerts"} className="wb-visitors">
         <h2>订单提醒</h2>
         <p>新订单和买家反馈付款时提醒你。iPhone 请在 Safari 中将工作台添加到主屏幕，再从主屏幕打开并开启推送。</p>
         <div className="wb-order-actions">
@@ -827,8 +866,10 @@ export function Workbench() {
           <button onClick={sendTestEmail} disabled={emailTestBusy}>{emailTestBusy ? "发送中…" : "发送测试邮件"}</button>
         </div>}
       </section>
-    <section className="wb-visitors"><h2>核对邮件部署地址</h2><p>从 Apps Script 管理部署中复制网页应用网址，在这里核对是否为工作台当前使用的地址。</p><form onSubmit={async e => { e.preventDefault(); setBridgeBusy(true); setBridgeResult(""); try { const data = await api("email-bridge-match", {url:bridgeUrl.trim()}); setBridgeResult(data.matches ? "匹配：这是工作台正在使用的部署。" : "不匹配：请检查其他部署。 "); } catch (error) { setBridgeResult(error instanceof Error ? error.message : "核对失败"); } finally { setBridgeBusy(false); } }}><input aria-label="网页应用网址" value={bridgeUrl} onChange={e => setBridgeUrl(e.target.value)} placeholder="粘贴以 /exec 结尾的网址" className="owner-bridge"/><button className="wb-primary" disabled={bridgeBusy || !bridgeUrl.trim()}>{bridgeBusy ? "正在核对…" : "核对地址"}</button></form>{bridgeResult && <p role="status">{bridgeResult}</p>}</section>
-    {tutorial && <TutorialEditor key={tutorial.updatedAt ?? "new"} tutorial={tutorial} onSaved={setTutorial}/>}
+    <section hidden={settingsTab!=="bridge"} className="wb-visitors"><h2>核对邮件部署地址</h2><p>从 Apps Script 管理部署中复制网页应用网址，在这里核对是否为工作台当前使用的地址。</p><form onSubmit={async e => { e.preventDefault(); setBridgeBusy(true); setBridgeResult(""); try { const data = await api("email-bridge-match", {url:bridgeUrl.trim()}); setBridgeResult(data.matches ? "匹配：这是工作台正在使用的部署。" : "不匹配：请检查其他部署。 "); } catch (error) { setBridgeResult(error instanceof Error ? error.message : "核对失败"); } finally { setBridgeBusy(false); } }}><input aria-label="网页应用网址" value={bridgeUrl} onChange={e => setBridgeUrl(e.target.value)} placeholder="粘贴以 /exec 结尾的网址" className="owner-bridge"/><button className="wb-primary" disabled={bridgeBusy || !bridgeUrl.trim()}>{bridgeBusy ? "正在核对…" : "核对地址"}</button></form>{bridgeResult && <p role="status">{bridgeResult}</p>}</section>
+    <WorkspaceView active={section==="settings" && settingsTab==="tutorial"}>
+      {tutorial ? <TutorialEditor key={tutorial.updatedAt ?? "new"} tutorial={tutorial} onSaved={setTutorial}/> : !tutorialFailed && <p role="status">正在读取教程…</p>}
+    </WorkspaceView>
     </div>
     {timelineOrder && <CustomerTimeline order={timelineOrder} onClose={() => setTimelineOrder(null)}/>}
     {historyOrder && <DeliveryHistory order={historyOrder} onClose={() => setHistoryOrder(null)}/>}
@@ -1054,7 +1095,7 @@ function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh,
     const enabled=!p.upstreamEnabled;
     if (switching || !window.confirm(p.title+"\n"+(enabled?"开启上游后，库存不足时可询价采购。":"关闭后仅用本店库存或手动交付。已提交上游的采购不会撤销。"))) return;
     setSwitching(p.key);
-    try {await api("product-supply",{key:p.key,action:"upstream",enabled});refresh();}
+    try {await api("product-supply",{key:p.key,action:"upstream",enabled});setNotice(p.title+(enabled?" 已开启上游":" 已关闭上游"));refresh();}
     catch(err){window.alert(err instanceof Error?err.message:"操作未确认，请刷新核对");}
     finally{setSwitching("");}
   }
@@ -1073,10 +1114,18 @@ function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh,
     setNotice("「"+title+"」已保存"+(active?"并上架":"，可在「未上架」中重新编辑"));
     refresh();
   }
-  const stock = products.filter(p => p.batches.length);
+  const stock = products.filter(p => (p.inventory?.available ?? 0)>0);
+  function unavailable(p:CatalogProduct){
+    if(p.inventory?.available) return false;
+    if(p.fulfillment==="inventory" || p.upstreamEnabled===false) return true;
+    const quote=prices[p.key]?.find(q=>q.goodsNo===p.supplier);
+    return p.fulfillment==="leadxus" && quote && ["disabled","missing"].includes(stockState(quote));
+  }
+  const shortages=products.filter(unavailable);
+  const unpriced=products.filter(p=>p.inventory && p.inventory.available>p.inventory.priced && p.provisionalUnitCents==null);
   const term = query.trim().toLowerCase();
-  const extras = other.filter(b => !term || [b.tradeNo,b.product].some(v=>v.toLowerCase().includes(term)));
-  const visible = products.filter(p => (!filter || (filter === "stock" ? p.batches.length : "group:"+catalogGroup(p) === filter))
+  const extras = other.filter(b => (filter!=="stock" || (!b.expired && b.available>0)) && (!term || [b.tradeNo,b.product].some(v=>v.toLowerCase().includes(term))));
+  const visible = products.filter(p => (!filter || (filter === "stock" ? stock.includes(p) : filter==="short" ? shortages.includes(p) : filter==="cost" ? unpriced.includes(p) : "group:"+catalogGroup(p) === filter))
     && [p.title,p.supplier,p.category,...p.batches.map(b=>b.tradeNo)].some(text=>text?.toLowerCase().includes(term)));
   function open(title: string, batches: StockBatch[]) {
     select({ title, batches, index: Math.max(0,batches.findIndex(b=>b.tradeNo.toLowerCase().includes(term))) });
@@ -1094,7 +1143,7 @@ function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh,
     {tab==="sale" && <section className="goods-sheet">
       <div className="goods-toolbar">
         <h2>在售商品 <small>{products.length}</small></h2>
-        <label><Search size={17}/><input type="search" aria-label="搜索商品或采购单" placeholder="搜索商品、采购单号" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        <label><Search size={17}/><input type="search" aria-label="搜索商品或采购单" placeholder="商品或采购单号" value={query} onChange={e=>setQuery(e.target.value)}/></label>
         <button type="button" disabled={busy} onClick={refresh}><RefreshCw size={15}/>{busy?"询价中":"刷新采购价"}</button>
         <button type="button" className="goods-create" onClick={()=>setEditor({item:null})}><Plus size={16}/>添加商品</button>
       </div>
@@ -1104,7 +1153,10 @@ function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh,
           const Icon=icons[i] ?? Package;
           return products.some(p=>catalogGroup(p)===name) && <button key={name} aria-pressed={filter==="group:"+name} onClick={()=>setFilter("group:"+name)}><Icon size={15}/>{name}</button>;
         })}
-        <button className="goods-inventory-filter" aria-pressed={filter==="stock"} onClick={()=>setFilter("stock")}><Warehouse size={15}/>有库存 · {stock.length} 款</button>
+        <button className="goods-inventory-filter" aria-pressed={filter==="stock"} onClick={()=>setFilter("stock")}><Warehouse size={15}/>本店有货 · {stock.length}</button>
+        <button className="desk-warning" aria-pressed={filter==="short"} onClick={()=>setFilter("short")}>缺货或暂停 · {shortages.length}</button>
+        <button aria-pressed={filter==="cost"} onClick={()=>setFilter("cost")}>库存待补成本 · {unpriced.length}</button>
+        {(query || filter) && <button className="desk-reset" onClick={()=>{setFilter("");setQuery("");}}>清空筛选</button>}
         {inactive.length>0 && <button aria-expanded={showInactive} onClick={()=>setShowInactive(!showInactive)}>未上架 · {inactive.length} 款<ChevronDown size={14}/></button>}
       </div>
       {notice && <div role="status" className="goods-saved">{notice}<button type="button" aria-label="关闭提示" onClick={()=>setNotice("")}><X size={14}/></button></div>}
@@ -1136,10 +1188,10 @@ function GoodsPanel({ products, inactive, other, prices, busy, checked, refresh,
             const profit=cost!=null && p.priceCents!=null ? p.priceCents-cost : null;
             const editable=p.editable;
             const logo=Object.hasOwn(catalogIcons,p.category) ? catalogIcons[p.category] : undefined;
-            const method=p.upstreamEnabled===false?(p.key==="museWarranty"?"仅用本店卡密":"本店库存 / 手动交付"):p.key==="museWarranty"?"本店库存优先":p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"16688 手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
+            const method=p.upstreamEnabled===false?(p.key==="museWarranty"?"仅用本店卡密":"本店库存 / 手动交付"):p.key==="museWarranty"?"本店库存优先":p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
             return <article key={p.key} className="goods-line">
               <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
-                <div><strong>{p.title}</strong><small>{method}</small>
+                <div><strong>{p.title}</strong>{unavailable(p) && <span className="desk-short">暂无可用库存</span>}<small>{method}</small>
                   {editable && <button type="button" className="goods-edit" onClick={()=>setEditor({item:editable})}>编辑 / 下架<ChevronRight size={14}/></button>}
                   {p.upstreamEnabled!=null && <button type="button" className="supply-switch" aria-pressed={p.upstreamEnabled} disabled={!!switching} onClick={()=>void toggleUpstream(p)}>
                     {switching===p.key?"切换中…":p.upstreamEnabled?"上游已开 · 关闭":"上游已关 · 开启"}

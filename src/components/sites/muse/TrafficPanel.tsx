@@ -201,6 +201,7 @@ function TrafficReport({ data }: { data: Report }) {
 export function TrafficPanel() {
   const [days, setDays] = useState(7);
   const [refresh, setRefresh] = useState(0);
+  const [loading,setLoading]=useState(true);
   const [data, setData] = useState<Report | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -212,10 +213,9 @@ export function TrafficPanel() {
       setError("");
     }).catch(cause => {
       if (active) {
-        setData(null);
         setError(cause instanceof Error ? cause.message : "来源统计读取失败，请刷新重试。");
       }
-    });
+    }).finally(()=>{if(active)setLoading(false);});
     return () => { active = false; };
   }, [days, refresh]);
 
@@ -224,13 +224,13 @@ export function TrafficPanel() {
     <p>30 分钟无活动后算作新访问。同一客户跨设备或浏览器可能重复计算。仅统计启用后有记录的来源。</p>
     <div className="traffic-period">
       <label>访问发生时间
-        <select value={days} onChange={event => { setData(null); setError(""); setDays(Number(event.target.value)); }}>
+        <select value={days} onChange={event => { setData(null); setError(""); setLoading(true); setDays(Number(event.target.value)); }}>
           {[7, 30, 90].map(value => <option key={value} value={value}>近{value}天</option>)}
         </select>
       </label>
-      <button type="button" className="wb-action" onClick={() => { setError(""); setRefresh(n => n + 1); }}>刷新来源统计</button>
+      <button type="button" className="wb-action" disabled={loading} onClick={() => { setError("");setLoading(true); setRefresh(n => n + 1); }}>{loading?"正在更新…":"刷新来源统计"}</button>
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{error}{data && " 下方为上次读取的数据。"}</p>}
     {data ? <TrafficReport data={data}/> : !error && <p role="status">正在读取…</p>}
     <CampaignLinkBuilder/>
   </section>;
