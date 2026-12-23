@@ -403,7 +403,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         const data = response.ok ? await response.json() : null;
         if (active && data?.counts && typeof data.counts === "object") {
           setSalesCounts(data.counts);
-          if (servicePreview) window.clearInterval(timer);
+          window.clearInterval(timer);
         }
       } catch { /* Retry on the next interval. */ }
     }
@@ -870,9 +870,9 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       <main className={isMuseGroup || usesPlan ? "muse-product-layout has-subtabs" : "muse-product-layout"} id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
         <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
-          {servicePreview && <ServicePreview total={totalLabel} />}
+          <ServicePreview total={totalLabel} />
           <ProductLogo group={activeTopTab} secondary={isToken || isPhone} />
-          {servicePreview && <BrandPosition brand={isPhone ? "codex" : activeTopTab} />}
+          <BrandPosition brand={isPhone ? "codex" : activeTopTab} />
           <div className="muse-pagination" aria-hidden="true" data-visible={isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
           <p className="muse-trust-line">核款发货 <span aria-hidden="true">·</span> 邮箱交付 <span aria-hidden="true">·</span> 售后支持</p>
         </section>
