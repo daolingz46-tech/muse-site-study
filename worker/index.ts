@@ -7,6 +7,7 @@ import { secureResponse } from "./security-headers";
 import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
 import { geminiInventory, geminiOfferQuery, getGeminiOffer, getGeminiSupplierStock } from "./gemini-offer";
+import { displaySection } from "../src/lib/catalog-order";
 import { orderedTabs, storeTabs } from "../src/lib/store-tabs";
 import { codexPhone, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
@@ -699,6 +700,11 @@ function unitCost(value:unknown) {
   if (value==null) return null;
   if (typeof value!=="number" || !Number.isSafeInteger(value) || value<0 || value>100000000) throw new HttpError(400,"请填写有效的单份成本");
   return value;
+}
+
+async function displayOrder(db: Env["DB"]) {
+  const rows = await db.prepare("SELECT section,orderedKeys FROM catalog_display_order").all<{section:string;orderedKeys:string}>();
+  return Object.fromEntries(rows.results.map(row => [row.section, JSON.parse(row.orderedKeys) as string[]]));
 }
 
 async function agentProducts(db: Env["DB"]) {
@@ -1858,6 +1864,35 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     throw new HttpError(404,"接口不存在");
   }
   if (path === "/api/admin/withdrawal-count" && request.method === "GET") { const row=await env.DB.prepare("SELECT COUNT(*) AS count FROM agent_withdrawals WHERE status='pending'").first<{count:number}>(); return json({count:row?.count || 0},200,{"Cache-Control":"no-store"}); }
+  if (path === "/api/admin/catalog-preferences" && request.method === "POST") {
+    const input = await body(request, 32768);
+    const products = (await agentProducts(env.DB)).map(item => {
+      const key = agentSupplyKey(item.productKey,item.name);
+      return {key,section:displaySection(key,item.category)};
+    });
+    if (input.action === "note") {
+      const key = str(input.key, 160);
+      if (!products.some(p => p.key === key) &&
+          !(key.startsWith("custom:") && await env.DB.prepare("SELECT id FROM custom_products WHERE id=?").bind(key.slice(7)).first())) {
+        throw new HttpError(404,"找不到商品，请刷新");
+      }
+      if (typeof input.note !== "string" || input.note.length > 2000) throw new HttpError(400,"备注最多 2000 字");
+      const note = input.note.trim();
+      await env.DB.prepare("INSERT INTO owner_supply_notes(productKey,note) VALUES(?,?) ON CONFLICT(productKey) DO UPDATE SET note=excluded.note").bind(key,note).run();
+      return json({ok:true});
+    }
+    if (input.action !== "order" || !Array.isArray(input.keys)) throw new HttpError(400,"请选择排序商品");
+    const section = str(input.section);
+    const available = new Set(products.filter(p=>p.section===section).map(p=>p.key));
+    const keys = input.keys;
+    if (!available.size || keys.length !== available.size || new Set(keys).size !== keys.length ||
+        keys.some(key => typeof key !== "string" || !available.has(key))) {
+      throw new HttpError(409,"分类商品已变化，请刷新后重新排序");
+    }
+    await env.DB.prepare("INSERT INTO catalog_display_order(section,orderedKeys) VALUES(?,?) ON CONFLICT(section) DO UPDATE SET orderedKeys=excluded.orderedKeys")
+      .bind(section,JSON.stringify(keys)).run();
+    return json({ok:true});
+  }
   if (path === "/api/admin/product-sale-state" && request.method === "POST") {
     const {key,state} = await body(request);
     if (typeof key !== "string" || (state !== "normal" && state !== "soldOut" && state !== "paused"))
@@ -2110,7 +2145,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
         lastCost: connected || product.key==="museWarranty" || !upstreamOn(product.key,rule) ? null : lastCosts.get(product.key) ?? null,
       };
     });
-    return json({ products: catalog, inactive: custom.filter(p=>!p.active), otherBatches: [...remaining] }, 200, { "Cache-Control": "private, no-store" });
+    const notes = await env.DB.prepare("SELECT productKey,note FROM owner_supply_notes").all<{productKey:string;note:string}>();
+    const noteByKey = new Map(notes.results.map(row => [row.productKey,row.note]));
+    return json({ displayOrder:await displayOrder(env.DB), products: catalog.map(p=>({...p,sourceNote:noteByKey.get(p.key) ?? ""})), inactive: custom.filter(p=>!p.active).map(p=>({...p,sourceNote:noteByKey.get("custom:"+p.id) ?? ""})), otherBatches: [...remaining] }, 200, { "Cache-Control": "private, no-store" });
   }
   if (path === "/api/admin/hongyun" && request.method === "POST") {
     await limit(env, request, "hongyun", 60, 60);
@@ -2257,9 +2294,11 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values).first();
     const summary = await env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000).first();
     const policies=await supplyMap(env);
+    const notes = await env.DB.prepare("SELECT productKey,note FROM owner_supply_notes WHERE note<>''").all<{productKey:string;note:string}>();
+    const privateNotes = new Map(notes.results.map(item=>[item.productKey,item.note]));
     return json({ orders: rows.results.map(row=>{
       const key=supplyKey(row.supplierPlan as string|null,String(row.title));
-      return {...row,upstreamEnabled:hasUpstream(key)?upstreamOn(key,policies.get(key)):null};
+      return {...row,sourceNote:privateNotes.get(key),upstreamEnabled:hasUpstream(key)?upstreamOn(key,policies.get(key)):null};
     }), count, summary, page });
   }
   if (path === "/api/admin/visits" && request.method === "GET") {
@@ -2324,10 +2363,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(orderId).first<Row>();
     if (!order || !["muse", "gpt"].includes(order.product)) throw new HttpError(404, "订单不存在");
     const rows = await env.DB.prepare("SELECT id,name,mime,size,uploadedBytes FROM delivery_files WHERE orderId=? AND uploadedBytes=size ORDER BY createdAt").bind(orderId).all();
+    const sourceNote = (await env.DB.prepare("SELECT note FROM owner_supply_notes WHERE productKey=?")
+      .bind(order.supplierPlan ?? "museWarranty").first<{note:string}>())?.note ?? "";
     const resellerProduct = order.supplierProvider === "leadxus" ? await activeProduct(env, order.supplierPlan) : undefined;
-    if (resellerProduct) return json({ files: rows.results, sources: [{ goodsNo: resellerProduct.id, instructions: resellerProduct.instructions }] });
+    if (resellerProduct) return json({ sourceNote, files: rows.results, sources: [{ goodsNo: resellerProduct.id, instructions: resellerProduct.instructions }] });
     const goods = order.product === "gpt" ? (order.supplierPlan?.startsWith("custom:") ? [order.customGoodsNo || "手工交付"] : inventoryProducts(order).map(value => value.slice(4))) : [];
-    return json({ files: rows.results, sources: goods.map(goodsNo => ({ goodsNo, instructions: order.supplierPlan?.startsWith("custom:") ? (order.customInstructions || "请填写交付说明") : goodsNo === "G88230690" ? gmailBackupGuide : goodsNo === "G30430004" ? gmailAccountGuide : goodsNo === "G82369242" ? vietnamPlusGuide : goodsNo === "G94215456" ? plus15NewGuide : goodsNo === "G39595340" ? plusAccountGuide : goodsNo === "G42078548" ? freeAccountGuide : goodsNo === "G95786160" ? newQualificationGuide : goodsNo === "G63757710" ? supplier637Guide : goodsNo === "G88655555" ? qualificationGuide : "" })) });
+    return json({ sourceNote, files: rows.results, sources: goods.map(goodsNo => ({ goodsNo, instructions: order.supplierPlan?.startsWith("custom:") ? (order.customInstructions || "请填写交付说明") : goodsNo === "G88230690" ? gmailBackupGuide : goodsNo === "G30430004" ? gmailAccountGuide : goodsNo === "G82369242" ? vietnamPlusGuide : goodsNo === "G94215456" ? plus15NewGuide : goodsNo === "G39595340" ? plusAccountGuide : goodsNo === "G42078548" ? freeAccountGuide : goodsNo === "G95786160" ? newQualificationGuide : goodsNo === "G63757710" ? supplier637Guide : goodsNo === "G88655555" ? qualificationGuide : "" })) });
   }
   if (path === "/api/admin/delivery-file/start" && request.method === "POST") {
     const input = await body(request), orderId = str(input.orderId, 64), name = str(input.name, 120).replace(/[\\/\x00-\x1f]/g, "_");
@@ -2938,7 +2979,7 @@ const worker = {
         ...env,
         notifySecurity: () => ctx.waitUntil(sendSecurityPushes(env).catch(() => console.error("security_queue_failed"))),
       }, request, path, syncTelegram));
-      if (path === "/api/catalog/custom" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(); return withCors(json({items:rows.results,holds:await saleHolds(env)},200,{"Cache-Control":"no-store"})); }
+      if (path === "/api/catalog/custom" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(); return withCors(json({items:rows.results,holds:await saleHolds(env),displayOrder:await displayOrder(env.DB)},200,{"Cache-Control":"no-store"})); }
       if (path.startsWith("/api/agent/")) return withCors(await agentApi(env, request, path, ctx));
       if (path === "/api/traffic" && request.method === "POST") {
         await limit(env,request,"traffic",60,60);

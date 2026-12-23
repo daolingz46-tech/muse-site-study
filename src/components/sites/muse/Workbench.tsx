@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import "./goods-panel.css";
+import { byDisplayOrder, displaySection, type DisplayOrder } from "@/lib/catalog-order";
 import type { EditableProduct } from "./ProductManager";
 import { ProductStockDialog } from "./ProductStockDialog";
 import { Eye, EyeOff, BookOpen, LayoutGrid, Boxes, Coins, Bot, Sparkles, Package, Store, Warehouse, PackagePlus, ShoppingCart, KeyRound, SlidersHorizontal, ChevronRight, ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
@@ -28,6 +29,7 @@ const ProductEditor = dynamic(() => import("./ProductManager").then(mod => mod.P
 });
 
 type AdminOrder = {
+  sourceNote?:string;
   upstreamEnabled?:boolean|null;
   id: string; code: string; product: "muse" | "muse-token" | "gpt"; title: string;
   amountCents: number; quantity?: number; target: string; method: "wechat" | "alipay";
@@ -46,7 +48,7 @@ type Tutorial = { title: string; blocks: TutorialBlock[]; updatedAt: number | nu
 type DeliveryFile = { id: string; name: string; mime: string; size: number; uploadedBytes: number };
 const saleLabels = {normal:"正常销售",soldOut:"已售罄",paused:"暂停销售"};
 type SaleState = keyof typeof saleLabels;
-type CatalogProduct = { saleState?: SaleState; editable?: EditableProduct; key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
+type CatalogProduct = { sourceNote?:string; saleState?: SaleState; editable?: EditableProduct; key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
   fulfillment: "leadxus" | "manual" | "recharge" | "inventory";
   batches: StockBatch[];
   inventory: { available: number; priced: number; total:number; low: number | null; high: number | null } | null;
@@ -207,6 +209,7 @@ export function Workbench() {
   const [emailTestBusy, setEmailTestBusy] = useState(false);
   const [tutorial, setTutorial] = useState<Tutorial | null>(null);
   const [announcement, setAnnouncement] = useState<SiteAnnouncement | null>(null);
+  const [mailNote,setMailNote] = useState("");
   const [mailOrder, setMailOrder] = useState<AdminOrder | null>(null), [card, setCard] = useState(""), [includeTutorial, setIncludeTutorial] = useState(true);
   const [mailSources, setMailSources] = useState<{goodsNo: string; instructions: string}[]>([]);
   const [mailGoodsNo, setMailGoodsNo] = useState(""), [mailInstructions, setMailInstructions] = useState("");
@@ -267,10 +270,10 @@ export function Workbench() {
     const revision=++catalogRevision.current;
     setStockBusy(true);
     try {
-      const data: {products:CatalogProduct[]; inactive?:EditableProduct[]; otherBatches:StockBatch[]} = await api("catalog");
+      const data: {displayOrder?:DisplayOrder;products:CatalogProduct[]; inactive?:EditableProduct[]; otherBatches:StockBatch[]} = await api("catalog");
       if (revision!==catalogRevision.current) return;
       if (!Array.isArray(data.products)) throw new Error("未能读取商品目录");
-      setStockFailed(false);setCatalog(data.products); setInactive(data.inactive ?? []); setOtherBatches(data.otherBatches ?? []);
+      setStockFailed(false);setCatalog(sortCatalog(data.products,data.displayOrder ?? {})); setInactive(data.inactive ?? []); setOtherBatches(data.otherBatches ?? []);
       const entries=await Promise.all(data.products.filter(item=>item.fulfillment === "leadxus").map(async item=>{
         try { const result = await loadCatalogQuotes(item.key); return [item.key,Array.isArray(result.items) && result.items.length ? result.items : null] as const; }
         catch { return [item.key,null] as const; }
@@ -446,10 +449,11 @@ export function Workbench() {
     // Discard responses for any dialog that was closed or replaced.
     let active = true;
     void api("delivery-files?orderId=" + encodeURIComponent(mailOrder.id)).then((data: {
-      files: DeliveryFile[]; sources?: { goodsNo: string; instructions: string }[];
+      sourceNote?:string; files: DeliveryFile[]; sources?: { goodsNo: string; instructions: string }[];
     }) => {
       if (!active) return;
       if (!Array.isArray(data?.files)) throw new Error("附件列表加载失败");
+      setMailNote(data.sourceNote ?? "");
       setMailFiles(data.files);
       setSelectedFileIds(data.files.map(file => file.id));
       setMailSources(Array.isArray(data.sources) ? data.sources : []);
@@ -545,6 +549,7 @@ export function Workbench() {
   }
   function open(order: AdminOrder) { setSelected(order); setChecked(false); setReference(""); setDelivery({ email: "", password: "", codeUrl: "" }); setActionError(""); }
   function openMail(order: AdminOrder) {
+    setMailNote("");
     setMailOrder(order); setConfirmFollowup(false); setCard(""); setIncludeTutorial(order.supplierPlan !== "muse310"); setMailError(""); setMailFiles([]); setSelectedFileIds([]);
     setMailSources([]); setMailGoodsNo(""); setMailInstructions("");
     setLoadingMailFiles(true);
@@ -747,6 +752,9 @@ export function Workbench() {
                     <strong className="wb-code">{order.code}</strong>
                     {order.agentId && <span className="wb-agent-badge">代理订单 · {order.agentName || "代理待核实"}</span>}
                     <span>{order.title}</span>
+                    {order.sourceNote && <details className="order-supply-note">
+                      <summary>查看货源</summary><SourceNote note={order.sourceNote}/>
+                    </details>}
                     <small title={order.id} className="wb-order-id">{order.id}</small>
                     <button type="button" className="wb-copy-all" onClick={() => copyOrder(order)}>
                       <Copy size={13} />复制本单全部信息
@@ -944,6 +952,7 @@ export function Workbench() {
     </dialog>}
     {mailOrder && <dialog ref={mailDialog} className="wb-dialog wb-mail-dialog" onCancel={e => { if (changingMail) e.preventDefault(); else setMailOrder(null); }} aria-labelledby="wb-mail-title"><button className="wb-close" aria-label="关闭" disabled={changingMail} onClick={() => setMailOrder(null)}><X size={18}/></button>
       <form onSubmit={sendDelivery}><p className="wb-mail-stage">邮件交付 · 订单码 {mailOrder.code}</p><h2 id="wb-mail-title">{mailOrder.status === "complete" ? "再次发送邮件" : "发送成品账号卡密"}</h2><p>收件人：<button type="button" className="wb-copy-value" onClick={() => void copyOrderText(mailOrder,mailOrder.target,"收件邮箱")}>{mailOrder.target} <Copy size={13}/></button>{copyFeedback?.orderId === mailOrder.id && <small role="status">{copyFeedback.message}</small>}</p><p>{mailOrder.status === "complete" ? "这笔订单保持已交付状态，可再次发送卡密、教程或附件。" : "发送成功后订单标记为已交付，之后仍可再次发送。"}</p>
+        {mailNote && <SourceNote note={mailNote} />}
         {mailOrder.supplierPlan === "muse310" && mailOrder.status !== "complete" && <p>请核对 16688 采购记录，粘贴 {mailOrder.quantity ?? 1} 份完整的绝版老号、接码网址、30 次 CDK 和兑换链接。请勿使用新号。邮件自动附带绝版号兑换说明。</p>}
         <label>{mailOrder.status === "complete" ? "补发内容（可填写教程）" : "卡密内容（必填）"}<textarea required={mailOrder.status !== "complete"} value={card} maxLength={4000} rows={6} placeholder={mailOrder.status === "complete" ? "填写要补发的教程或说明，也可仅发送附件" : "粘贴为这笔订单手动购买的完整账号或卡密"} onChange={e => setCard(e.target.value)}/></label>
         {mailOrder.product === "gpt" && mailOrder.status !== "complete" && <><label>实际采购商品编号<select required value={mailGoodsNo} onChange={e => { setMailGoodsNo(e.target.value); setMailInstructions(mailSources.find(source => source.goodsNo === e.target.value)?.instructions || ""); }}><option value="">请选择实际购买的货源</option>{mailSources.map(source => <option key={source.goodsNo} value={source.goodsNo}>{source.goodsNo}</option>)}</select></label><label>该货源使用说明<textarea required rows={6} maxLength={2000} value={mailInstructions} readOnly={!!mailSources.find(source => source.goodsNo === mailGoodsNo)?.instructions} onChange={e => setMailInstructions(e.target.value)} placeholder="粘贴实际购买货源的教程或兑换步骤，请勿使用其他商品教程"/></label></>}{mailOrder.product === "muse" && mailOrder.supplierPlan !== "muse310" && <label className="wb-mail-tutorial wb-check"><input type="checkbox" checked={includeTutorial} onChange={e => setIncludeTutorial(e.target.checked)}/><span><strong>附带默认教程</strong><small>{tutorial?.blocks.length ? `${tutorial.title} · ${tutorial.blocks.length} 段图文` : "教程尚未设置，勾选也不会附带内容"}</small></span></label>}
@@ -1127,21 +1136,98 @@ function CostEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>void;onS
 }
 
 function catalogGroup(product: CatalogProduct) {
-  const name=product.category.trim();
-  if (["Gmail","Mail.com"].includes(name)) return "邮箱";
-  if (name==="GPT 接码" || name.toUpperCase()==="GPT") return "GPT";
-  return name || "其他商品";
+  return displaySection(product.key,product.category);
+}
+
+function sortCatalog(products:CatalogProduct[], order:DisplayOrder) {
+  const defaults:DisplayOrder = {
+    Muse:["museWarranty","museOld","muse310"],
+    GPT:["vietnamPlus30","philippinesTopup"],
+    Gemini:products.filter(p=>p.category==="Gemini" && p.editable).map(p=>p.key),
+    Claude:products.filter(p=>p.category==="Claude" && /kyc|门户验证/i.test(p.title)).map(p=>p.key),
+  };
+  return [...new Set(products.map(catalogGroup))].flatMap(section=>{
+    const rows = products.filter(p=>catalogGroup(p)===section);
+    return byDisplayOrder(rows,order[section] ?? defaults[section],p=>p.key);
+  });
+}
+
+function SourceNote({note}:{note:string}) {
+  const [copied,setCopied] = useState("");
+  return <aside className="supply-note">
+    <b>货源备注 · 仅店主可见</b>
+    <div>{note.split(/(https?:\/\/[^\s<>"，。；、]+)/gi).map((text,index)=>
+      index%2 ? <a key={index} href={text} target="_blank" rel="noopener noreferrer">{text}</a> : text)}</div>
+    <button type="button" onClick={async()=>{
+      try { await navigator.clipboard.writeText(note); setCopied("已复制"); }
+      catch { setCopied("请选中文字复制"); }
+    }}>{copied || "复制备注"}</button>
+  </aside>;
+}
+
+type CatalogEdit = {kind:"order"; section:string; rows:CatalogProduct[]} | {kind:"note"; item:Pick<CatalogProduct,"title"|"key"|"sourceNote">};
+
+function CatalogDialog({edit,close,saved}:{edit:CatalogEdit;close:()=>void;saved:()=>void}) {
+  const ref=useRef<HTMLDialogElement>(null);
+  const [rows,setRows]=useState(edit.kind==="order" ? edit.rows : []);
+  const [note,setNote]=useState(edit.kind==="note" ? edit.item.sourceNote ?? "" : "");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  useEffect(()=>{ref.current?.showModal();},[]);
+  function move(from:number,to:number) {
+    const next=rows.slice();
+    next.splice(to,0,...next.splice(from,1));
+    setRows(next);
+  }
+  async function save() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("catalog-preferences",edit.kind==="note"
+        ? {action:"note",key:edit.item.key,note}
+        : {action:"order",section:edit.section,keys:rows.map(row=>row.key)});
+      saved();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "保存失败，请重试");
+      setBusy(false);
+    }
+  }
+  return <dialog ref={ref} className="catalog-edit" aria-labelledby="catalog-edit-title"
+    onCancel={event=>{event.preventDefault();if(!busy)close();}}>
+    <h2 id="catalog-edit-title">{edit.kind==="note" ? "货源备注" : edit.section+" · 商品排序"}</h2>
+    {edit.kind==="note" ? <>
+      <strong>{edit.item.title}</strong>
+      <p>仅店主可见，手动发货时可查看。不会发送给买家。</p>
+      <textarea aria-label="货源备注" maxLength={2000} value={note} disabled={busy}
+        onChange={event=>setNote(event.target.value)} placeholder={"货源店铺或联系人\n采购网址（含 https://）\n购买规格、采购流程和售后说明"} />
+      <small>请勿填写密码、密钥或买家资料。留空保存可清除备注。{note.length} / 2000</small>
+    </> : <>
+      <p>从上到下为商店展示顺序。保存后，上架状态和发货设置保持不变。</p>
+      {rows.map((row,index)=><div className="catalog-sort-row" key={row.key}>
+        <small>{index+1}</small><strong>{row.title}</strong>
+        <button type="button" disabled={busy || !index} onClick={()=>move(index,0)}>置顶</button>
+        <button type="button" disabled={busy || !index} aria-label={"上移 "+row.title} onClick={()=>move(index,index-1)}><ArrowUp size={16}/></button>
+        <button type="button" disabled={busy || index===rows.length-1} aria-label={"下移 "+row.title} onClick={()=>move(index,index+1)}><ArrowDown size={16}/></button>
+      </div>)}
+    </>}
+    {error && <p role="alert">{error}</p>}
+    <footer><button type="button" disabled={busy} onClick={close}>取消</button>
+      <button type="button" disabled={busy} onClick={save}>{busy?"保存中…":edit.kind==="order"?"保存排序":"保存备注"}</button>
+    </footer>
+  </dialog>;
 }
 
 function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, checked, refresh, inspect }: {
   onSaleChanged: (key:string,state:SaleState)=>void;
-  inactive: EditableProduct[];
+  inactive: (EditableProduct & {sourceNote?:string})[];
   products: CatalogProduct[]; other: StockBatch[]; prices: StockResults; busy: boolean;
   checked: number | null; refresh: () => void; inspect: (key: string) => void;
 }) {
   const [tab, setTab] = useState("sale");
   const [filter, setFilter] = useState("");
   const [query, setQuery] = useState("");
+  const [catalogEdit,setCatalogEdit]=useState<CatalogEdit|null>(null);
   const [editingCost,setEditingCost]=useState<CatalogProduct|null>(null);
   const [switching,setSwitching]=useState("");
   const [savingSale,setSavingSale] = useState("");
@@ -1171,7 +1257,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
   const [editor,setEditor]=useState<{item:EditableProduct|null}|null>(null);
   const [notice,setNotice]=useState("");
   const [showInactive,setShowInactive]=useState(false);
-  const groups = [...new Set(["Muse","Muse Token","GPT","Gemini","Claude","邮箱",...products.map(catalogGroup)])];
+  const groups = [...new Set(["Muse","Muse Token","GPT","Gemini","Claude","GPT 接码","Gmail","Mail.com",...products.map(catalogGroup)])];
   const icons = [Boxes, Coins, Bot, Sparkles, Package, Mail];
   function saved(title:string, active:boolean) {
     setEditor(null);
@@ -1193,7 +1279,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
   const term = query.trim().toLowerCase();
   const extras = other.filter(b => (filter!=="stock" || (!b.expired && b.available>0)) && (!term || [b.tradeNo,b.product].some(v=>v.toLowerCase().includes(term))));
   const visible = products.filter(p => (!filter || (filter === "stock" ? stock.includes(p) : filter==="short" ? shortages.includes(p) : filter==="cost" ? unpriced.includes(p) : "group:"+catalogGroup(p) === filter))
-    && [p.title,p.supplier,p.category,...p.batches.map(b=>b.tradeNo)].some(text=>text?.toLowerCase().includes(term)));
+    && [p.title,p.supplier,p.category,p.sourceNote,...p.batches.map(b=>b.tradeNo)].some(text=>text?.toLowerCase().includes(term)));
   function open(title: string, batches: StockBatch[]) {
     select({ title, batches, index: Math.max(0,batches.findIndex(b=>b.tradeNo.toLowerCase().includes(term))) });
   }
@@ -1204,13 +1290,18 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
     { key:"manage", label:"分类排序", icon:SlidersHorizontal },
   ];
   return <div className="goods-panel">
+    {catalogEdit && <CatalogDialog edit={catalogEdit} close={()=>setCatalogEdit(null)} saved={()=>{
+      setNotice(catalogEdit.kind==="order" ? "已保存商品展示顺序" : "货源备注已保存");
+      setCatalogEdit(null);
+      refresh();
+    }}/>}
     <nav aria-label="商品工作区">{tabs.map(({key,label,icon:Icon})=>
       <button type="button" key={key} aria-pressed={tab===key} onClick={()=>{ if (tab!=="sale" && key==="sale") refresh(); setTab(key); }}><Icon size={17}/>{label}</button>)}</nav>
     {tab==="hongyun" && <HongyunPanel products={products}/>}
     {tab==="sale" && <section className="goods-sheet">
       <div className="goods-toolbar">
         <h2>在售商品 <small>{products.length}</small></h2>
-        <label><Search size={17}/><input type="search" aria-label="搜索商品或采购单" placeholder="商品或采购单号" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        <label><Search size={17}/><input type="search" aria-label="搜索商品、货源备注或采购单号" placeholder="商品、货源备注或采购单号" value={query} onChange={e=>setQuery(e.target.value)}/></label>
         <button type="button" disabled={busy} onClick={refresh}><RefreshCw size={15}/>{busy?"询价中":"刷新采购价"}</button>
         <button type="button" className="goods-create" onClick={()=>setEditor({item:null})}><Plus size={16}/>添加商品</button>
       </div>
@@ -1230,16 +1321,21 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
       {showInactive && inactive.length>0 && <section className="goods-inactive">
         <h3>未上架</h3>
         {inactive.map(p=><article key={p.id}>
-          <div><strong>{p.title}</strong><small>{p.category} · ¥{formatMoney(p.priceCents)}</small></div>
+          <div><strong>{p.title}</strong><small>{p.category} · ¥{formatMoney(p.priceCents)}</small>
+            <button type="button" className="catalog-tool" onClick={()=>setCatalogEdit({kind:"note",item:{key:"custom:"+p.id,title:p.title,sourceNote:p.sourceNote}})}>货源备注</button>
+            {p.sourceNote && <SourceNote note={p.sourceNote}/>}</div>
           <button type="button" className="goods-edit" onClick={()=>setEditor({item:p})}>编辑 / 上架</button>
         </article>)}
       </section>}
       <div className="goods-columns goods-line"><span>商品 / 交付方式</span><span>售价</span><span>销量</span><span><Warehouse size={14}/>本店库存</span><span><ShoppingCart size={14}/>成本与毛利 / 份</span></div>
       {groups.map((name,i)=>{
+        const allRows=products.filter(p=>catalogGroup(p)===name);
         const rows=visible.filter(p=>catalogGroup(p)===name);
         const Icon=icons[i] ?? Package;
         return rows.length>0 && <section key={name}>
-          <h3><Icon size={16}/>{name}<small>{rows.length} 款</small></h3>
+          <h3><Icon size={16}/>{name}<small>{rows.length} 款</small>
+            {allRows.length>1 && <button className="catalog-tool" type="button"
+              onClick={()=>setCatalogEdit({kind:"order",section:name,rows:allRows})}>商品排序</button>}</h3>
           {rows.map(p=>{
             const local=p.inventory;
             const quote=prices[p.key]?.find(q=>q.goodsNo===p.supplier);
@@ -1259,6 +1355,10 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
             return <article key={p.key} className="goods-line">
               <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
                 <div><strong>{p.title}</strong>{(!p.saleState || p.saleState==="normal") && unavailable(p) && <span className="desk-short">暂无可用库存</span>}<small>{method}</small>
+                  <button type="button" className="catalog-tool" onClick={()=>setCatalogEdit({kind:"note",item:p})}>
+                    {p.sourceNote ? "编辑货源备注" : "＋ 货源备注"}
+                  </button>
+                  {p.sourceNote && <SourceNote note={p.sourceNote}/>}
                   <label className="goods-sale" data-state={p.saleState ?? "normal"}>
                     {savingSale===p.key ? "保存中…" : "销售状态"}
                     <select aria-label={p.title + " 销售状态"} disabled={!!savingSale} value={p.saleState ?? "normal"}
