@@ -470,6 +470,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   function includeSales(key:string,baseline:number) {
     if (sales.has(key)) return;
     const count = baseline + Math.max(0,Number(salesCounts?.[key]) || 0);
+    if (count < 10) return;
     const capped = baseline === 100 || count > 100;
     const visible = Math.min(100,count);
     displayedTotal += visible;
