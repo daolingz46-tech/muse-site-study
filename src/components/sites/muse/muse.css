@@ -1454,8 +1454,7 @@ body:has(.muse-buy[open]) { overflow: hidden; }
     grid-template-columns: minmax(0, 1fr) clamp(650px, 54vw, 740px);
     gap: 36px;
   }
-  .muse-showcase[data-gemini],
-  .muse-showcase:has(> .is-limited),
+  .muse-showcase:has(> .muse-offer + .muse-offer),
   .muse-showcase .muse-token-plans {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1547,7 +1546,8 @@ html .muse-storefront .muse-showcase[data-gemini] .muse-offer .muse-product-summ
   background: transparent;
 }
 @media (max-width: 1100px) {
-  .muse-showcase[data-gemini] .spring-greeting { display: none; }
+  .muse-showcase:is([data-gemini], [data-claude]) .spring-greeting,
+  .muse-token-plans .spring-greeting { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .muse-showcase[data-gemini] .spring-greeting i { animation: gemini-hop .65s ease-out; }
@@ -1558,4 +1558,4 @@ html .muse-storefront .muse-showcase[data-gemini] .muse-offer .muse-product-summ
   75% { transform: translateY(0) rotate(-12deg); }
 }
 
-.muse-showcase[data-claude] > .muse-offer + .muse-offer { margin-top:14px; }
+.muse-subpanel-frame > [data-previous] .muse-showcase .spring-greeting i { animation: none; }

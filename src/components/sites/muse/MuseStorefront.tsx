@@ -72,6 +72,10 @@ type ProductOfferCardProps = {
   onChoose?: () => void;
 };
 
+function GridGreeting({ count }: { count: number }) {
+  return count === 3 ? <RamGreeting /> : null;
+}
+
 function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, pausedLabel, onChoose, children }: ProductOfferCardProps) {
   if (saleState) {
     unavailable = saleState === "checking" ? "正在确认库存" : saleState === "soldOut" ? "已售罄" : pausedLabel ?? "暂停销售";
@@ -1024,6 +1028,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     badge={claudeIndex ? "人工代充" : "邮件交付"} pausedLabel={claudeIndex ? undefined : "敬请期待"}
                     details={[item.description]} onChoose={() => setGptPlanId("custom:" + item.id)} />
                 ))}
+                <GridGreeting count={claudeOffers.length} />
                 {!claudeOffers.length && <p role="status">{catalogError ? "商品加载失败，正在重试…" : holds ? "此服务暂未上架" : "正在加载商品…"}</p>}
               </> : isGemini ? <>
                 {byDisplayOrder([...geminiProducts, null],displayOrder.Gemini,
@@ -1063,7 +1068,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     </details>
                   </ProductOfferCard>
                 ))}
-                {geminiProducts.length === 2 && <RamGreeting />}
+                <GridGreeting count={geminiProducts.length + 1} />
               </> : product === "gmail" || product === "mail" ? <>
                 <ProductOfferCard onBuy={openCheckout} saleState={stateFor(product === "gmail" ? "gmailAccount" : "mailCom")}
                   title={product === "gmail" ? gmailAccount.title : "Mail.com 邮箱账号"}
@@ -1094,6 +1099,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     sales={sales.get("gpt:" + plan.id)}
                     onChoose={() => setGptPlanId(plan.id)}
                   />)}
+                  <GridGreeting count={displayedGptPlans.length} />
                 </fieldset>
                 {Object.entries(otherProducts.reduce<Record<string, typeof customProducts>>((groups, item) => {
                   (groups[item.category] ||= []).push(item);
@@ -1114,6 +1120,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                         onChoose={() => setGptPlanId(id)}
                       />;
                     })}
+                    <GridGreeting count={items.length} />
                   </fieldset>
                 </div>)}
                 </>}
@@ -1130,6 +1137,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     sales={sales.get("token:" + plan.id)}
                     onChoose={() => { setTokenPlanId(plan.id); setError(""); }}
                   />)}
+                  <GridGreeting count={tokenPlans.length} />
                 </fieldset>
               </> : <>
               {byDisplayOrder([
