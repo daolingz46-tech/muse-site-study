@@ -192,6 +192,9 @@ export function Workbench() {
   }, [auth]);
   const [alert, setAlert] = useState(""), [desktopAlerts, setDesktopAlerts] = useState(false), [soundEnabled, setSoundEnabled] = useState(false);
   const [settingsTab,setSettingsTab]=useState("announcement");
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab")==="alerts") setSettingsTab("alerts");
+  }, []);
   const [settingsRetry,setSettingsRetry]=useState(0);
   const [tutorialFailed,setTutorialFailed]=useState(false);
   const [announcementFailed,setAnnouncementFailed]=useState(false);
@@ -308,6 +311,7 @@ export function Workbench() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [mailSuccess, setMailSuccess] = useState<{code: string; to: string} | null>(null);
   const [pushEndpoint, setPushEndpoint] = useState("");
+  const [securityPush,setSecurityPush] = useState<boolean|null>(null);
   const [pushBusy, setPushBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null), mailDialog = useRef<HTMLDialogElement>(null), sequence = useRef(0);
   const knownOrders = useRef<Map<string, string> | null>(null);
@@ -430,7 +434,7 @@ export function Workbench() {
     void navigator.serviceWorker.getRegistration("/admin/").then(registration => registration?.pushManager.getSubscription()).then(subscription => {
       if (!active || !subscription) return;
       setPushEndpoint(subscription.endpoint);
-      void api("push-subscribe", { subscription: subscription.toJSON() }).catch(() => {});
+      void api("push-subscribe", { subscription: subscription.toJSON() }).then(data=>{if(active) setSecurityPush(data.security===true);}).catch(()=>{if(active) setPushEndpoint("");});
     }).catch(() => {});
     return () => { active = false; };
   }, [auth]);
@@ -499,7 +503,8 @@ export function Workbench() {
       await navigator.serviceWorker.register("/admin/sw.js", { scope: "/admin/" });
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(publicKey) });
-      await api("push-subscribe", { subscription: subscription.toJSON() });
+      const saved = await api("push-subscribe", { subscription: subscription.toJSON() });
+      setSecurityPush(saved.security===true);
       setPushEndpoint(subscription.endpoint);
       setAlert("手机推送已开启。锁屏或关闭工作台后，新订单也会发送系统通知；点此按钮可测试。");
     } catch (cause) { setAlert(cause instanceof Error ? cause.message : "手机推送开启失败，请在 Safari 添加到主屏幕后重试"); }
@@ -875,7 +880,7 @@ export function Workbench() {
       </WorkspaceView>
       <section hidden={settingsTab!=="alerts"} className="wb-visitors">
         <h2>订单提醒</h2>
-        <p>新订单和买家反馈付款时提醒你。iPhone 请在 Safari 中将工作台添加到主屏幕，再从主屏幕打开并开启推送。</p>
+        <p>本机开启手机推送后，会收到新订单和买家付款反馈，到账仍需核实。iPhone 请在 Safari 中将工作台添加到主屏幕，再从主屏幕打开并开启推送。</p>
         <div className="wb-order-actions">
           <button className="wb-action" onClick={enablePhonePush} disabled={pushBusy}>
             <Bell size={15}/>{pushBusy ? "连接中…" : pushEndpoint ? "测试手机推送" : "开启手机推送"}
@@ -884,6 +889,18 @@ export function Workbench() {
             <Monitor size={15}/>{desktopAlerts ? "桌面提醒已开" : "开启桌面提醒"}
           </button>
         </div>
+        <h3>本机安全提醒</h3>
+        <p>15 分钟内后台登录失败达到 5 次，或采购被保护规则拦截时提醒。此开关不影响订单和付款提醒。</p>
+        {pushEndpoint ? <button type="button" className="wb-action" disabled={pushBusy || securityPush===null}
+          aria-pressed={securityPush===true} onClick={async () => {
+            setPushBusy(true);
+            try {
+              const data = await api("security-push",{endpoint:pushEndpoint,enabled:!securityPush});
+              setSecurityPush(data.security===true);
+              setAlert(data.security ? "已开启本机安全提醒" : "已关闭本机安全提醒，订单提醒保持开启");
+            } catch { setAlert("设置失败，请重试"); } finally { setPushBusy(false); }
+          }}>{securityPush===null ? "正在读取设置…" : securityPush ? "关闭本机安全提醒" : "开启本机安全提醒"}</button>
+          : <p>请先在这台设备上开启手机推送。</p>}
         {emailConfigured === false && <div className="wb-email-setup" role="status">
           <strong>订单邮件提醒还未启用</strong>
           <span>配置 Gmail 的 Apps Script 或 Resend 后，可接收新订单和付款反馈。</span>
