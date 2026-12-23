@@ -527,6 +527,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const commissionCatalog = (await call("/api/admin/agents", undefined, session)).data.products;
     assert.equal(commissionCatalog.find(item => item.productKey === "museAccount").priceCents, 800);
     assert.equal(commissionCatalog.find(item => item.productKey === "gpt:vietnamPlus30").priceCents, 9000);
+    const gmail = commissionCatalog.find(item => item.productKey === "gpt:gmailAccount");
+    assert.equal(gmail.name, "全新 Gmail 账号 · 100% 支持移动端登录");
+    assert.ok(gmail.details.includes("质保仅限手机端登录"));
+    assert.equal(gmail.priceCents, 1580);
     assert.ok(!commissionCatalog.some(item => ["museAccountBasic", "gpt:halfPriceTopup", "gpt:halfPriceAccountOneMonth"].includes(item.productKey)));
     const purchaseBefore = supplierPurchases;
     for (const [product, planId, amount, cost] of [["gpt","vietnamPlus30",9000,6608],["gpt","gmailAccount",1580,503],["gpt","codexPhone",590,268]]) {
@@ -535,6 +539,9 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(created.status,201);
       const id=created.data.id;
       assert.equal(created.data.amountCents,amount);
+      if (planId === "gmailAccount") {
+        assert.equal(created.data.title, gmail.name);
+      }
       assert.equal((await call(`/api/admin/orders?q=${id}`,undefined,session)).data.orders[0].supplierProvider,"leadxus");
       assert.equal((await call("/api/admin/supplier-deliver",{id},session)).status,409);
       assert.equal(leadxusOrders.has(id),false);
@@ -1768,7 +1775,13 @@ test("订单、收款核实和交付的数据库流程", async t => {
     await db.prepare("DELETE FROM rate_limits").run();
     const make=async email=>{const r=await createHistorical("/api/orders",{product:"gpt",planId:"gmailAccount",email,method:"alipay",acceptedTerms:true,requestId:randomUUID()});assert.equal(r.status,201);assert.equal(r.data.amountCents,1580);return r.data;};
     supplierStock=10;emptyGoods.add("G88230690");
-    const first=await make("gmail-customer@example.com");assert.equal((await call("/api/admin/supplier-deliver",{id:first.id},session)).status,409);
+    const legacyInput = {product:"gpt",planId:"gmailAccount",email:"gmail-customer@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()};
+    const first = (await createHistorical("/api/orders", legacyInput)).data;
+    const retry = await call("/api/orders", legacyInput);
+    assert.equal(retry.status, 200);
+    assert.equal(retry.data.id, first.id);
+    assert.equal(retry.data.title, "Gmail · 谷歌邮箱成品号");
+    assert.equal((await call("/api/admin/supplier-deliver",{id:first.id},session)).status,409);
     await call("/api/admin/update",{id:first.id,action:"confirm"},session);
     const quote=(await call("/api/admin/supplier-preview",{id:first.id},session)).data;assert.equal(quote.goodsNo,"G30430004");assert.equal(quote.total,4.85);
     const before=supplierPurchases;assert.equal((await call("/api/admin/supplier-deliver",{id:first.id,expectedGoodsNo:quote.goodsNo,expectedCents:485},session)).status,200);assert.equal(supplierGoods,"G30430004");assert.equal(supplierPurchases,before+1);

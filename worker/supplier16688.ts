@@ -1,11 +1,11 @@
 /** Server-side 16688 Open API client. Never expose credentials to the browser. */
-import { gptPlusPriceCents } from "../src/lib/products";
+import { gmailAccount, gptPlusPriceCents } from "../src/lib/products";
 
 export type SupplierCredentials = { appId: string; secret: string };
 export const MUSE_BASIC_SUPPLIER = { goodsNo: "G66668406", priceCents: 1400 } as const;
 export const MUSE_ACCOUNT_SUPPLIER = { goodsNo: "G37376813", priceCents: 1800 } as const;
 export const GPT_SUPPLIER_PRODUCTS = {
-  gmailAccount: { goodsNo: "G30430004", priceCents: 1580, title: "Gmail · 谷歌邮箱成品号" },
+  gmailAccount: { goodsNo: "G30430004", priceCents: gmailAccount.priceCents, title: gmailAccount.title },
   freeAccount: { goodsNo: "G42078548", priceCents: 500, title: "GPT · 白号（可换绑）" },
   mailCom: { goodsNo: "G24433963", priceCents: 500, title: "Mail.com · 邮箱账号" },
   halfPriceAccount: { goodsNo: "G26126458", priceCents: 1500, title: "GPT · 两个月半价资格账号" },

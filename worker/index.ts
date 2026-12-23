@@ -7,7 +7,7 @@ import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
 import { geminiInventory, geminiOfferQuery, getGeminiOffer, getGeminiSupplierStock } from "./gemini-offer";
 import { orderedTabs, storeTabs } from "../src/lib/store-tabs";
-import { codexPhone, geminiPro, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
+import { codexPhone, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { cleanInstructions, deliveryEmail } from "./delivery-email";
@@ -492,7 +492,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     if (row.inputHash === inputHash || row.inputHash === legacyInputHash) return true;
     if (custom && row.supplierPlan === input.planId) { const original=await hash(JSON.stringify([input.product,row.title,row.amountCents,target,input.method])); if (row.inputHash===original) return true; }
     const originalTitle = input.product === "muse" && row.supplierPlan === "museWarranty" && (input.planId === "warranty" || input.planId === undefined)
-      ? row.title : input.product === "gpt" && input.planId === "vietnamPlus30" && row.supplierPlan === input.planId ? row.title : title;
+      ? row.title : input.product === "gpt" && (input.planId === "vietnamPlus30" || input.planId === gmailAccount.id) && row.supplierPlan === input.planId ? row.title : title;
     const original = await hash(JSON.stringify(contactEmail ? [input.product, originalTitle, row.amountCents, target, input.method, contactEmail] : [input.product, originalTitle, row.amountCents, target, input.method]));
     const legacy = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", row.amountCents, target, input.method])) : "";
     const oldTopup = input.product === "gpt" && input.planId === "philippinesTopup" ? await hash(JSON.stringify([input.product, "GPT · 菲律宾正价代充", row.amountCents, target, input.method])) : "";
@@ -662,7 +662,10 @@ async function agentProducts(db: Env["DB"]) {
     { productKey: museOld.id, name: museOld.title, details: museOld.details, available: await oldAccountAvailable(db), priceCents: museOld.priceCents, category: "Muse" },
     { productKey: muse310.id, name: muse310.title, priceCents: muse310.priceCents, category: "Muse" },
     ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: plan.amountCents, category: "Muse Token" })),
-    ...activeGptProducts().map(([key,plan]) => ({ productKey: `gpt:${key}`, name: plan.title, priceCents: plan.priceCents, category: "GPT" })),
+    ...activeGptProducts().map(([key,plan]) => ({
+      productKey: `gpt:${key}`, name: plan.title, priceCents: plan.priceCents,
+      ...(key === gmailAccount.id ? { category: "Gmail", details: gmailAccount.details } : { category: "GPT" }),
+    })),
     { productKey: "gpt:" + codexPhone.id, name: codexPhone.title, priceCents: codexPhone.priceCents, category: "GPT 接码" },
     { productKey: "gpt:" + geminiPro.id, name: geminiPro.title, priceCents: offer.earlyRemaining > 0 ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents, category: "Gemini" },
     ...custom.results.map(p => ({ productKey: "gpt:custom:" + p.id, name: p.title, priceCents: p.priceCents, category: p.category || "其他商品" })),
