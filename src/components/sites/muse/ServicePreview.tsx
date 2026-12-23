@@ -27,17 +27,17 @@ function Laurel() {
   </svg>;
 }
 
-export function ServicePreview() {
+export function ServicePreview({total}:{total:string}) {
   return <div className="service-preview">
     <div className="service-milestone">
       <Laurel />
       <div className="service-count">
-        <span>已服务</span>
-        <strong>44</strong>
-        <span>位客户</span>
+        <span>累计销量</span>
+        <strong>{total}</strong>
+        <span>份</span>
       </div>
       <Laurel />
     </div>
-    <small>按已完成订单的收件邮箱去重</small>
+    <small>按在售商品展示销量汇总</small>
   </div>;
 }
