@@ -1508,6 +1508,32 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.deepEqual([supplierPurchases,leadxusOrders.size],before);
   });
 
+  await t.test("Gemini 独享月卡独立定价，核款后由店主发货", async () => {
+    await db.prepare("DELETE FROM rate_limits").run();
+    const sql = readFileSync("scripts/launch-gemini-month.sql","utf8");
+    await db.prepare(sql).run();
+    const offer = (await call("/api/catalog/custom")).data.items.find(p => p.category === "Gemini");
+    assert.equal(offer.priceCents, 12800);
+    const input = {product:"gpt",planId:"custom:"+offer.id,email:"month@example.com",method:"alipay",
+      acceptedTerms:true,requestId:randomUUID(),expectedUnitPriceCents:12800};
+    const before = supplierPurchases;
+    assert.equal((await call("/api/orders",{...input,expectedUnitPriceCents:4900})).status,409);
+    const order = (await call("/api/orders",input)).data;
+    assert.equal(order.amountCents,12800);
+    assert.equal((await call("/api/orders",input)).data.id,order.id);
+    const delivery = {id:order.id,goodsNo:"手工交付",card:"TEST-MONTH"};
+    const send = () => call("/api/admin/send-delivery",delivery,session);
+    assert.equal((await send()).status,409);
+    await call("/api/admin/update",{id:order.id,action:"confirm"},session);
+    assert.equal((await send()).status,200);
+    assert.equal((await call("/api/orders/lookup",order)).data.status,"complete");
+    const mail = sentMessages.findLast(m => m.to === input.email);
+    assert.match(mail.text,/TEST-MONTH/);
+    assert.match(mail.text,/剩余天数退差价/);
+    assert.equal(supplierPurchases,before);
+    await db.prepare("DELETE FROM custom_products WHERE id=?").bind(offer.id).run();
+  });
+
   await t.test("GPT 手动交付：沟通不完单，教程隔离，发货成功完单，采购与发货互斥", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     const create = async () => (await createHistorical("/api/orders", {product:"gpt",planId:"halfPriceAccountOneMonth",email:"manual-gpt@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()})).data;
