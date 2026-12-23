@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 230">
+  <defs>
+    <linearGradient id="fleece" x2=".25" y2="1">
+      <stop stop-color="#fff"/><stop offset=".65" stop-color="#fff9ea"/><stop offset="1" stop-color="#f2c293"/>
+    </linearGradient>
+    <linearGradient id="scarf" x2=".2" y2="1">
+      <stop stop-color="#ff7843"/><stop offset=".48" stop-color="#ee3321"/><stop offset="1" stop-color="#bd1019"/>
+    </linearGradient>
+    <radialGradient id="gold" cx=".35" cy=".24" r=".8">
+      <stop stop-color="#fff7b2"/><stop offset=".46" stop-color="#ffca4c"/><stop offset=".8" stop-color="#ea8925"/><stop offset="1" stop-color="#b74819"/>
+    </radialGradient>
+    <radialGradient id="face" cx=".48" cy=".4" r=".7">
+      <stop stop-color="#fff5dd"/><stop offset="1" stop-color="#f7b77e"/>
+    </radialGradient>
+    <radialGradient id="blush">
+      <stop stop-color="#ff7863"/><stop offset="1" stop-color="#ff8765" stop-opacity="0"/>
+    </radialGradient>
+    <g id="ear">
+      <path fill="url(#fleece)" stroke="#d58b4b" stroke-width="2" d="M65 116Q45 101 8 124Q17 160 62 141Z"/>
+      <path d="M51 122Q29 116 18 128Q29 142 56 130" fill="#ffac90"/>
+    </g>
+    <g id="horn">
+      <path d="M68 98C48 136 -2 105 8 63C19 18 76 16 92 52L76 76C68 49 36 55 36 78C36 92 49 93 51 81Q52 69 64 76Q72 81 68 98Z" fill="url(#gold)" stroke="#b95620" stroke-width="3"/>
+      <path d="M23 51Q29 46 42 61M44 34Q48 34 56 55M67 36L68 53M9 73Q22 69 34 79M15 95Q22 85 38 88M37 112Q34 103 44 94M56 108L52 92" stroke="#da7622" stroke-width="3" fill="none" stroke-linecap="round"/>
+      <path d="M19 62Q28 39 49 38" fill="none" stroke="#fff4b8" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <g id="eye">
+      <ellipse cx="88" cy="127" rx="10" ry="13" fill="#481e20"/>
+      <circle cx="85" cy="122" r="4" fill="#fff"/>
+      <circle cx="92" cy="133" r="2" fill="#ffb652"/>
+      <ellipse cx="78" cy="143" rx="19" ry="11" fill="url(#blush)"/>
+      <path d="M77 106Q85 99 91 104" stroke="#a35f32" stroke-linecap="round" fill="none" stroke-width="3"/>
+    </g>
+  </defs>
+  <path fill="url(#scarf)" stroke="#c6241c" stroke-width="2" d="M147 167Q196 177 204 210L169 219L135 186Z"/>
+  <path stroke="#ffbb4c" fill="none" stroke-width="4" d="M165 211L199 201M174 216L176 223M184 214L187 221M194 211L198 217M202 209L207 215"/>
+  <path fill="url(#scarf)" stroke="#b5231b" stroke-width="2" d="M69 157Q39 179 75 190Q92 201 147 198Q188 194 178 167L161 147Z"/>
+  <path d="M65 181Q113 207 173 181" fill="none" stroke="#ffbf4a" stroke-width="3"/>
+  <circle cx="123" cy="199" r="15" fill="url(#gold)" stroke="#c36419" stroke-width="2"/>
+  <path stroke="#a34d16" stroke-linecap="round" stroke-width="3" d="M117 204H129M123 204V211"/>
+  <use href="#ear"/><use href="#ear" transform="translate(240) scale(-1 1)"/>
+  <path fill="url(#fleece)" stroke="#db9054" stroke-width="2.5" d="M43 91Q31 63 61 47Q72 22 100 28Q122 8 149 29Q176 27 182 52Q208 57 198 92Q213 107 196 127Q204 150 178 158Q168 182 148 173Q121 191 99 176Q72 184 62 161Q39 160 44 138Q22 118 43 91Z"/>
+  <use href="#horn"/><use href="#horn" transform="translate(240) scale(-1 1)"/>
+  <path fill="url(#face)" stroke="#e7a473" stroke-width="2" d="M60 111C62 65 178 65 180 111Q203 167 121 174Q38 168 60 111Z"/>
+  <use href="#eye"/><use href="#eye" transform="translate(240) scale(-1 1)"/>
+  <path fill="url(#fleece)" stroke="#efcd9e" stroke-width="2" d="M56 113Q43 88 68 75Q68 56 92 57Q119 37 142 58Q166 51 175 76Q200 88 185 112Q170 110 162 97Q140 106 127 96Q101 109 89 92Q72 110 56 113Z"/>
+  <path d="M104 68C86 98 143 104 138 75C137 60 111 63 115 78Q119 85 125 78" fill="none" stroke="#edca97" stroke-linecap="round" stroke-width="4"/>
+  <path d="M79 54L88 29Q118 6 147 28L162 54Q127 38 79 54Z" fill="url(#scarf)" stroke="#c7521f" stroke-width="2"/>
+  <path fill="url(#gold)" d="M76 50Q120 31 165 51L164 62Q120 45 77 60Z"/>
+  <path d="M119 16Q102 29 99 43M124 16Q140 27 142 44" fill="none" stroke="#ffc461" stroke-width="3"/>
+  <circle cx="120" cy="16" r="11" fill="url(#gold)"/>
+  <circle cx="120" cy="48" r="9" fill="#d6101d" stroke="#fff1a4" stroke-width="3"/>
+  <ellipse cx="120" cy="147" rx="23" ry="17" fill="#ffefd7"/>
+  <path fill="#632927" d="M112 140Q120 136 128 140Q126 147 120 148Q114 147 112 140Z"/>
+  <path fill="none" stroke="#692526" stroke-width="2.7" stroke-linecap="round" d="M120 146V150Q113 159 106 151M120 150Q127 159 134 151"/>
+</svg>

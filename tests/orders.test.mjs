@@ -2152,6 +2152,19 @@ test("订单、收款核实和交付的数据库流程", async t => {
     for(let i=0;i<3;i++) await query({action:"send",email:randomUUID()+"@example.com"});
     assert.equal((await send()).status,429);
   });
+  await t.test("全站皮肤仅店主可改，过期版本不覆盖新设置", async () => {
+    const path = "/api/admin/skin";
+    const original = {skin:"goat",revision:1};
+    assert.deepEqual((await call("/api/skin")).data, original);
+    assert.equal((await call(path, original)).status, 401);
+    assert.equal((await call(path, {skin:"unknown",revision:1}, session)).status, 400);
+    assert.equal((await call(path, {skin:"classic"}, session)).status, 400);
+    const saved = await call(path, {skin:"classic",revision:1}, session);
+    assert.deepEqual(saved.data, {skin:"classic",revision:2});
+    assert.equal((await call(path, original, session)).status, 409);
+    assert.deepEqual((await call("/api/skin")).data, saved.data);
+    assert.deepEqual((await call(path, {skin:"goat",revision:2}, session)).data, {skin:"goat",revision:3});
+  });
   await t.test("仅店主能修改完整、不重复的商城分类顺序",async()=>{
     const tabs=["gemini","muse","gmail","gpt","mail","claude"];
     const url="/api/admin/navigation";

@@ -1,3 +1,4 @@
+import { isSiteSkin, type SkinSetting } from "../src/lib/site-skin";
 import { hongyun, HongyunError } from "./hongyun";
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "../src/lib/products";
@@ -143,6 +144,22 @@ async function limit(env: Env, request: Request, action: string, max: number, se
   if (!row || row.hits > max) throw new HttpError(429, "操作频繁，请稍后再试");
 }
 const buyerEmailSql = "lower(CASE WHEN product='muse-token' THEN contactEmail ELSE target END)";
+async function readSkin(env: Env): Promise<SkinSetting> {
+  const row = await env.DB.prepare("SELECT skin, revision FROM site_skin WHERE id=1").first<SkinSetting>();
+  if (!row || !isSiteSkin(row.skin)) throw new HttpError(503, "暂时无法读取全站皮肤");
+  return row;
+}
+
+// Decorate only documents. Stale static-asset validators must not mask a skin change.
+async function withSkin(env: Env, asset: Response, headers: Headers) {
+  const setting = await readSkin(env).catch(() => null);
+  const markup = await asset.text();
+  headers.set("Cache-Control", "private, no-store");
+  for (const key of ["ETag", "Last-Modified", "Content-Length", "Content-Encoding"]) headers.delete(key);
+  const html = setting ? markup.replace(/<html\b/i, '<html data-skin="' + setting.skin + '" data-skin-revision="' + setting.revision + '"') : markup;
+  return new Response(html, { status: asset.status, statusText: asset.statusText, headers });
+}
+
 async function tabOrder(env: Env) {
   const row=await env.DB.prepare("SELECT tabs FROM store_navigation WHERE id=1").first<{tabs:string}>();
   return {tabs: (orderedTabs(row && JSON.parse(row.tabs)) ?? storeTabs).map(t=>t.id)};
@@ -2251,6 +2268,16 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const recent = await env.DB.prepare("SELECT id,page,source,device,createdAt FROM visits ORDER BY createdAt DESC LIMIT 50").all();
     return json({ summary, recent: recent.results });
   }
+  if (path === "/api/admin/skin" && request.method === "POST") {
+    const { skin, revision } = await body(request);
+    if (!isSiteSkin(skin) || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
+      throw new HttpError(400, "请选择可用皮肤并重新读取设置");
+    }
+    const updated = await env.DB.prepare("UPDATE site_skin SET skin=?, revision=revision+1 WHERE id=1 AND revision=? RETURNING skin, revision")
+      .bind(skin, revision).first<SkinSetting>();
+    if (!updated) throw new HttpError(409, "另一台设备已修改皮肤，请重新读取后再应用");
+    return json(updated);
+  }
   if (path === "/api/admin/navigation" && request.method === "GET") return json(await tabOrder(env));
   if (path === "/api/admin/navigation" && request.method === "POST") {
     const tabs=orderedTabs((await body(request)).tabs);
@@ -2772,7 +2799,7 @@ const worker = {
           if (result && !result.success) return withCors(json({message:"操作频繁，请稍后再试"},429,{"Retry-After":"60","Cache-Control":"no-store"}));
         }
       }
-      if (path === "/api/admin/telegram-entry" && request.method === "GET" && url.hostname === "musetoken.store") return telegramAdminEntry();
+      if (path === "/api/admin/telegram-entry" && request.method === "GET" && url.hostname === "musetoken.store") return telegramAdminEntry((await readSkin(env).catch(() => null))?.skin);
       if (path === "/api/admin/telegram-login" && request.method === "POST" && url.hostname === "musetoken.store") return await telegramAdminLogin(env, request);
       if (path === "/api/telegram/orders" && request.method === "POST") {
         const response = await telegramOrderWebhook(env, request, async input => {
@@ -2800,7 +2827,13 @@ const worker = {
           url.hostname = "musetoken.store"; url.protocol = "https:"; url.port = "";
           return Response.redirect(url.toString(), 308);
         }
-        const asset = await env.ASSETS.fetch(request);
+        const documentRequest = request.method === "GET" && (!path.includes(".") || path.endsWith(".html"));
+        const source = documentRequest ? new Request(request) : request;
+        if (documentRequest) {
+          source.headers.delete("If-None-Match");
+          source.headers.delete("If-Modified-Since");
+        }
+        const asset = await env.ASSETS.fetch(source);
         const headers = new Headers(asset.headers);
         const publicPaths = new Set(["", "/account", "/token", "/gpt", "/mail", "/gmail", "/gemini", "/claude", "/guides/muse-account", "/guides/muse-token"]);
         const sensitiveQuery = [...url.searchParams.keys()].some(key => /^(order|orderId|token|receipt|receipts|payment|session|code)$/i.test(key));
@@ -2808,6 +2841,9 @@ const worker = {
           headers.set("X-Robots-Tag", "noindex, nofollow, nosnippet");
         }
         if (/^\/(admin|agent)(\/|$)/.test(path) || sensitiveQuery) headers.set("Cache-Control", "private, no-store");
+        if (request.method === "GET" && asset.body && headers.get("Content-Type")?.startsWith("text/html")) {
+          return await withSkin(env, asset, headers);
+        }
         return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
       }
       if (request.method === "OPTIONS") {
@@ -2822,6 +2858,7 @@ const worker = {
         await env.DB.prepare("SELECT id FROM orders LIMIT 1").all();
         return withCors(json({ ok: true, service: "muse-store", checkedAt: Date.now() }));
       }
+      if (path === "/api/skin" && request.method === "GET") return withCors(json(await readSkin(env)));
       if (path === "/api/navigation" && request.method === "GET") return withCors(json(await tabOrder(env),200,{"Cache-Control":"no-store"}));
       if (path === "/api/announcement" && request.method === "GET") {
         return withCors(json({ announcement: await readSiteAnnouncement(env.DB) }, 200, { "Cache-Control": "no-store" }));

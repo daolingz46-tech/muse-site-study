@@ -27,5 +27,13 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="zh-CN" className={geist.variable}><body>{children}</body></html>;
+  const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
+  const api = (process.env.NEXT_PUBLIC_STORE_API_BASE_URL || "").replace(/\/+$/, "");
+  return <html lang="zh-CN" className={geist.variable} suppressHydrationWarning>
+    <head>
+      <link rel="stylesheet" href={base + "/sites/muse/spring/site.css"} />
+      <script defer src={base + "/sites/muse/spring/skin.js"} data-api={api + "/api/skin"} />
+    </head>
+    <body>{children}</body>
+  </html>;
 }

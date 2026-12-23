@@ -14,7 +14,7 @@ import { SupportContact, type Contact } from "./SupportContact";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
 import { orderedTabs, storeTabs } from "@/lib/store-tabs";
 import "./muse.css";
-import { FestivalWindow, LionGreeting, Snowfall, SpringScene, WinterMark } from "./SpringFestival";
+import { FestivalWindow, RamGreeting, Snowfall, SpringScene, WinterMark } from "./SpringFestival";
 import { BrandPosition, ServicePreview, servicePreview } from "./ServicePreview";
 import { codexPhone, geminiPro, gmailAccount, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
@@ -1103,7 +1103,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 details={["无封号记录超稳老号 · 10 亿账号 + 30 次 CDK", "核款后人工发货 · 按邮件链接兑换 300 亿"]}
                 limited onChoose={() => { setAccountPlan(muse310.id); setError(""); }}
               />
-              <LionGreeting />
+              <RamGreeting />
               </>}
             </div>
             </div>

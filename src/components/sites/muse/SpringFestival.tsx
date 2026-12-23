@@ -157,12 +157,12 @@ export function SpringScene() {
   </div>;
 }
 
-const wishes = ["新春大吉", "万事胜意", "灵感常在", "岁岁安康", "财源广进", "好事成双"];
+const wishes = ["羊年大吉", "三阳开泰", "喜气洋洋", "灵感满格", "万事胜意", "福满新春", "岁岁安康", "财源广进"];
 
-export function LionGreeting() {
+export function RamGreeting() {
   const [index, setIndex] = useState(0);
   return <button type="button" className="spring-greeting" onClick={() => setIndex(i => (i + 1) % wishes.length)}>
     <i key={index} aria-hidden="true" />
-    <span><strong aria-live="polite">{wishes[index]}</strong>点醒狮，换句祝福</span>
+    <span><strong aria-live="polite">{wishes[index]}</strong>点福羊，换句祝福</span>
   </button>;
 }

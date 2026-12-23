@@ -1,5 +1,5 @@
 /* Storefront only. Keep the merchant's alert colors and the payment forms independent. */
-.muse-storefront.spring-shop {
+:where(html[data-skin="goat"]) .muse-storefront.spring-shop {
   --ink: #471f22;
   --cinnabar: #bc1d22;
   --muted: #855758;
@@ -9,7 +9,7 @@
     radial-gradient(ellipse at 26% 43%, #fff8e9 2%, transparent 43%),
     linear-gradient(158deg, #ffd3c2, #fff2e6 32%, #fff4e9 64%, #ffd4c1);
 }
-.spring-shop .muse-announcement.is-theme-muse-blue {
+:where(html[data-skin="goat"]) .spring-shop .muse-announcement.is-theme-muse-blue {
   animation: none;
   min-height: 56px;
   padding-block: 13px;
@@ -18,13 +18,13 @@
   background: linear-gradient(95deg, #a40c1c, #df2b23 45%, #b50e1d);
   box-shadow: 0 4px 16px #b92d131a;
 }
-.spring-shop .muse-announcement.is-theme-muse-blue::after {
+:where(html[data-skin="goat"]) .spring-shop .muse-announcement.is-theme-muse-blue::after {
   background: repeating-radial-gradient(circle at 50% 100%, transparent 0 4px, #ffd48655 4.5px 5px, transparent 5.5px 8px) 0 0/46px 23px;
   mask-image: linear-gradient(90deg, black, transparent 29%, transparent 71%, black);
 }
-.spring-shop .muse-wordmark { color: #581b1a; }
-.spring-shop .muse-wordmark::after {
-  content: "新春";
+:where(html[data-skin="goat"]) .spring-shop .muse-wordmark { color: #581b1a; }
+:where(html[data-skin="goat"]) .spring-shop .muse-wordmark::after {
+  content: "丁未";
   color: #fff0bf;
   font: bold 14px/1.1 KaiTi, STKaiti, serif;
   writing-mode: vertical-rl;
@@ -34,25 +34,25 @@
   box-shadow: inset 0 0 0 1px #be2925, inset 0 0 0 2px #ffda9c;
   rotate: 7deg;
 }
-.spring-shop :is(.muse-switch,.muse-subtabs) {
+:where(html[data-skin="goat"]) .spring-shop :is(.muse-switch,.muse-subtabs) {
   background: #f6dfd3ab;
   border-color: #e9ba9b88;
   box-shadow: inset 0 1px 4px #a7371110, 0 1px 0 #fffc;
 }
-.spring-shop :is(.muse-switch-indicator,.muse-subtabs-indicator) {
+:where(html[data-skin="goat"]) .spring-shop :is(.muse-switch-indicator,.muse-subtabs-indicator) {
   background: linear-gradient(white,#fff7e9);
   box-shadow: 0 2px 6px #933c2421, inset 0 0 0 1px #fff8;
 }
-.spring-shop :is(.muse-switch,.muse-subtabs) [role=tab] { color: #805248; }
-.spring-shop :is(.muse-switch,.muse-subtabs) [role=tab][aria-selected=true] { color: #a6141b; }
-.spring-shop .muse-subtabs [role=tab] .muse-subtab-tag { background: #ffe0ce; color: #ac331b; }
-body .spring-shop.muse-storefront :is(.muse-buy-action:enabled,.muse-orders-link,.muse-reward-action) {
+:where(html[data-skin="goat"]) .spring-shop :is(.muse-switch,.muse-subtabs) [role=tab] { color: #805248; }
+:where(html[data-skin="goat"]) .spring-shop :is(.muse-switch,.muse-subtabs) [role=tab][aria-selected=true] { color: #a6141b; }
+:where(html[data-skin="goat"]) .spring-shop .muse-subtabs [role=tab] .muse-subtab-tag { background: #ffe0ce; color: #ac331b; }
+:where(html[data-skin="goat"]) body .spring-shop.muse-storefront :is(.muse-buy-action:enabled,.muse-orders-link,.muse-reward-action) {
   --top: #ff5a40;
   --base: #d11620;
   --edge: #9f101c;
   --shadow: #da291c40;
 }
-body .spring-shop.muse-storefront .muse-header a.partner-entry {
+:where(html[data-skin="goat"]) body .spring-shop.muse-storefront .muse-header a.partner-entry {
   --top: #ffdd87;
   --base: #ffb945;
   --edge: #d6791b;
@@ -84,19 +84,20 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
 .spring-bough i+i { width: 25%; left: 40%; top: 51%; animation-delay: -3s; }
 .spring-bough:last-child i { left: 6%; top: 50%; width: 42%; transform: scaleX(-1); }
 
-.spring-shop .muse-product-stage .muse-stage-halo {
+:where(html[data-skin="goat"]) .spring-shop .muse-product-stage .muse-stage-halo {
   background: radial-gradient(closest-side, #ffac5370, #ffbda340 72%, transparent);
 }
-.spring-shop .service-milestone { color: #863629; background: none; }
-.spring-shop .service-laurel { color: #dc8e29; }
-.spring-shop .service-count strong {
+:where(html[data-skin="goat"]) .spring-shop .service-milestone { color: #863629; background: none; }
+:where(html[data-skin="goat"]) .spring-shop .service-laurel { color: #dc8e29; }
+:where(html[data-skin="goat"]) .spring-shop .service-count strong {
   background-image: linear-gradient(145deg, #f14827, #b5121a 75%);
   filter: drop-shadow(0 3px 6px #ad38091b);
 }
-.spring-shop :is(.service-preview small,.muse-trust-line,.muse-trust-line span,.brand-position span,.muse-subtitle) { color: var(--muted); }
-.spring-shop .brand-position { color: var(--ink); }
-.spring-shop .muse-logo-composition { isolation: isolate; }
-.spring-shop .muse-logo-composition::before, .spring-shop .muse-logo-composition::after { content: none; }
+:where(html[data-skin="goat"]) .spring-shop :is(.service-preview small,.muse-trust-line,.muse-trust-line span,.brand-position span,.muse-subtitle) { color: var(--muted); }
+:where(html[data-skin="goat"]) .spring-shop .brand-position { color: var(--ink); }
+:where(html[data-skin="goat"]) .spring-shop .muse-logo-composition { isolation: isolate; }
+:where(html[data-skin="goat"]) .spring-shop .muse-logo-composition::before,
+:where(html[data-skin="goat"]) .spring-shop .muse-logo-composition::after { content: none; }
 .spring-window, .spring-mark {
   position: absolute;
   inset: 0;
@@ -106,9 +107,9 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
   pointer-events: none;
 }
 .spring-mark { filter: drop-shadow(0 3px 2px #2d354e47); }
-.spring-shop .muse-logo-inner { inset: 8%; }
-.spring-shop .muse-logo-inner > img { filter: drop-shadow(0 15px 12px #6b202528); }
-.spring-shop .gemini-floating-logo { position: relative; border-color: #f1cdab; box-shadow: 0 15px 32px #95372e20; }
+:where(html[data-skin="goat"]) .spring-shop .muse-logo-inner { inset: 8%; }
+:where(html[data-skin="goat"]) .spring-shop .muse-logo-inner > img { filter: drop-shadow(0 15px 12px #6b202528); }
+:where(html[data-skin="goat"]) .spring-shop .gemini-floating-logo { position: relative; border-color: #f1cdab; box-shadow: 0 15px 32px #95372e20; }
 .spring-charm { transform-origin: 0 0; }
 
 .spring-snow {
@@ -158,54 +159,54 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
 }
 @media (prefers-reduced-motion: reduce) {
   .spring-toggle, .spring-snow, .spring-snow i { display: none; animation: none; }
-  .spring-shop .muse-stage-halo { animation: none; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-stage-halo { animation: none; }
 }
 
-.spring-shop .muse-checkout-card {
+:where(html[data-skin="goat"]) .spring-shop .muse-checkout-card {
   position: relative;
   background: linear-gradient(135deg, #fffffff7, #fffcf6f5);
   border: 1px solid #ffe5cd;
   box-shadow: 0 0 0 4px #ffffff55, 0 12px 48px -12px #9e411d22, inset 0 1px 0 white;
 }
-.spring-shop .muse-checkout-heading h1 { color: #371e20; }
-.spring-shop .muse-showcase .muse-offer {
+:where(html[data-skin="goat"]) .spring-shop .muse-checkout-heading h1 { color: #371e20; }
+:where(html[data-skin="goat"]) .spring-shop .muse-showcase .muse-offer {
   background: linear-gradient(120deg, white 32%, #fff4e9);
   border-color: #f2ceba;
   color: #472424;
 }
-.spring-shop .muse-showcase .muse-offer-details { color: #745353; }
-.spring-shop .muse-showcase .muse-offer-price { color: var(--cinnabar); }
-.spring-shop .muse-offer-spotlight { background: radial-gradient(190px circle at var(--mx,50%) var(--my,50%), #e03a24, #ffbd5c8a 55%, transparent 82%); }
-.spring-shop .muse-showcase .muse-offer:has(.muse-buy-action:enabled:hover) { border-color: #ff9d75; box-shadow: 0 12px 25px -14px #c9472540; }
-.spring-shop .muse-showcase .is-limited {
+:where(html[data-skin="goat"]) .spring-shop .muse-showcase .muse-offer-details { color: #745353; }
+:where(html[data-skin="goat"]) .spring-shop .muse-showcase .muse-offer-price { color: var(--cinnabar); }
+:where(html[data-skin="goat"]) .spring-shop .muse-offer-spotlight { background: radial-gradient(190px circle at var(--mx,50%) var(--my,50%), #e03a24, #ffbd5c8a 55%, transparent 82%); }
+:where(html[data-skin="goat"]) .spring-shop .muse-showcase .muse-offer:has(.muse-buy-action:enabled:hover) { border-color: #ff9d75; box-shadow: 0 12px 25px -14px #c9472540; }
+:where(html[data-skin="goat"]) .spring-shop .muse-showcase .is-limited {
   background: radial-gradient(ellipse at 100% 0%, #ffe2a6, transparent 66%), linear-gradient(120deg, #fff, #fff7e6);
   border-color: #f3c074;
 }
-.spring-shop .is-limited .muse-offer-badge.is-scarce { background: linear-gradient(115deg, #b35612, #d58213); box-shadow: 0 3px 12px #d3821e33; }
-.spring-shop .muse-footer { color: #754131; }
-.spring-shop .muse-footer button { color: #8c3124; }
+:where(html[data-skin="goat"]) .spring-shop .is-limited .muse-offer-badge.is-scarce { background: linear-gradient(115deg, #b35612, #d58213); box-shadow: 0 3px 12px #d3821e33; }
+:where(html[data-skin="goat"]) .spring-shop .muse-footer { color: #754131; }
+:where(html[data-skin="goat"]) .spring-shop .muse-footer button { color: #8c3124; }
 
 @media (max-width: 1250px) {
   .spring-bough { width: 12vw; top: -22px; }
   .spring-bough:last-child { top: -12px; }
 
-  .spring-shop .service-count { gap: 6px; font-size: 14px; }
+  :where(html[data-skin="goat"]) .spring-shop .service-count { gap: 6px; font-size: 14px; }
 }
 @media (min-width: 651px) and (max-width: 930px) {
-  .spring-shop .service-laurel { display: none; }
-  .spring-shop .service-count strong { font-size: 32px; }
+  :where(html[data-skin="goat"]) .spring-shop .service-laurel { display: none; }
+  :where(html[data-skin="goat"]) .spring-shop .service-count strong { font-size: 32px; }
   .spring-bough { top: 42px; width: 9vw; }
-  .spring-shop .muse-product-stage { padding-inline: 5px; }
-  .spring-shop .gemini-floating-logo { padding: 16px; gap: 10px; }
-  .spring-shop .gemini-floating-logo span { font-size: 12px; }
-  .spring-shop .gemini-floating-logo img { width: 60px; height: 60px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-product-stage { padding-inline: 5px; }
+  :where(html[data-skin="goat"]) .spring-shop .gemini-floating-logo { padding: 16px; gap: 10px; }
+  :where(html[data-skin="goat"]) .spring-shop .gemini-floating-logo span { font-size: 12px; }
+  :where(html[data-skin="goat"]) .spring-shop .gemini-floating-logo img { width: 60px; height: 60px; }
 }
 @media (max-width: 650px) {
-  .spring-shop .muse-wordmark::after { display: none; }
-  .spring-shop .muse-wordmark { min-height: 38px; }
-  .spring-shop .muse-header { width: calc(100% - 28px); }
-  .spring-shop .muse-product-stage:has(.service-preview) .muse-logo-composition { width: 156px; height: 156px; margin: 6px 0; }
-  .spring-shop .muse-product-stage.is-group-gemini .spring-window { width: 130%; left: -15%; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-wordmark::after { display: none; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-wordmark { min-height: 38px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-header { width: calc(100% - 28px); }
+  :where(html[data-skin="goat"]) .spring-shop .muse-product-stage:has(.service-preview) .muse-logo-composition { width: 156px; height: 156px; margin: 6px 0; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-product-stage.is-group-gemini .spring-window { width: 130%; left: -15%; }
   .spring-bough, .spring-bough:last-child { top: -15px; width: min(22vw, 102px); }
   .spring-bough i { width: 51%; }
   .spring-bough:last-child i { left: 10%; width: 44%; }
@@ -213,12 +214,12 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
   .spring-toggle span, .spring-snow i:nth-child(n+36) { display: none; }
 }
 @media (max-width: 360px) {
-  .spring-shop .muse-header { width: calc(100% - 18px); }
-  .spring-shop .muse-header .muse-switch { width: 100%; }
-  .spring-shop .muse-wordmark > img { width: 21px; height: 21px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-header { width: calc(100% - 18px); }
+  :where(html[data-skin="goat"]) .spring-shop .muse-header .muse-switch { width: 100%; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-wordmark > img { width: 21px; height: 21px; }
 }
 
-.spring-shop::before {
+:where(html[data-skin="goat"]) .spring-shop::before {
   content: "";
   position: fixed;
   pointer-events: none;
@@ -227,19 +228,19 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
   height: min(22vh, 17vw);
   background: url(village.svg) center bottom / 100% 100% no-repeat;
 }
-.spring-shop .muse-footer {
+:where(html[data-skin="goat"]) .spring-shop .muse-footer {
   background: #fffaf0ed;
   border: 1px solid #f6d8c9;
   border-bottom: none;
   padding: 0 18px;
   border-radius: 22px 22px 0 0;
 }
-.spring-shop .muse-visit-source {
+:where(html[data-skin="goat"]) .spring-shop .muse-visit-source {
   border-color: #ffd5b3;
   background: linear-gradient(110deg, #ffebd6, #fff8eb);
 }
-.spring-shop .muse-reward-copy { color: #86534a; }
-.spring-shop :is(.muse-reward-icon, .muse-reward-copy strong) { color: var(--cinnabar); }
+:where(html[data-skin="goat"]) .spring-shop .muse-reward-copy { color: #86534a; }
+:where(html[data-skin="goat"]) .spring-shop :is(.muse-reward-icon, .muse-reward-copy strong) { color: var(--cinnabar); }
 
 .spring-greeting {
   display: flex;
@@ -260,7 +261,7 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
   width: 32%;
   max-width: 112px;
   aspect-ratio: 23/21;
-  background: url(lion.svg) center/contain no-repeat;
+  background: url(ram.svg) center/contain no-repeat;
   filter: drop-shadow(0 6px 4px #cf471620);
   transform: rotate(-9deg);
   transform-origin: center bottom;
@@ -273,16 +274,16 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
   margin-bottom: 6px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .spring-greeting i { animation: lion-bow .72s ease-out; }
+  .spring-greeting i { animation: ram-bow .72s ease-out; }
   .spring-greeting:hover i { rotate: 8deg; transition: rotate .35s; }
 }
-@keyframes lion-bow {
+@keyframes ram-bow {
   30% { transform: rotate(8deg) scale(1.06,.82); }
   65% { transform: translateY(-10%) rotate(-14deg) scale(.97,1.08); }
 }
 @media (min-width: 1091px) and (max-width: 1200px) {
-  .spring-shop .muse-header .muse-switch { width: 51vw; left: calc(50% - 31px); }
-  .spring-shop .muse-wordmark::after { display: none; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-header .muse-switch { width: 51vw; left: calc(50% - 31px); }
+  :where(html[data-skin="goat"]) .spring-shop .muse-wordmark::after { display: none; }
 }
 @media (max-width: 1399px) {
   .spring-bough i+i { display: none; }
@@ -294,11 +295,11 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
 @media (min-width: 651px) and (max-width: 1100px) {
   .spring-bough:last-child i { display: none; }
   .spring-bough:last-child { top: -20px; }
-  .spring-shop .muse-product-stage:has(.service-preview) .muse-logo-composition { margin-block: 12px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-product-stage:has(.service-preview) .muse-logo-composition { margin-block: 12px; }
 }
 @media (min-width: 651px) and (max-width: 1090px) {
-  .spring-shop.muse-storefront { --storefront-header-height: 136px; }
-  .spring-shop .muse-header .muse-switch { top: 74px; left: 50%; width: min(540px,100%); }
+  :where(html[data-skin="goat"]) .spring-shop.muse-storefront { --storefront-header-height: 136px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-header .muse-switch { top: 74px; left: 50%; width: min(540px,100%); }
 }
 @media (max-width: 1100px) {
   .spring-greeting {
@@ -311,23 +312,23 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
   .spring-greeting strong { font-size: 21px; margin-bottom: 2px; }
 }
 @media (max-width: 930px) and (min-width: 651px) {
-  .spring-shop .muse-product-stage .brand-position span { font-size: 14px; }
-  .spring-shop .muse-product-stage .muse-trust-line { font-size: 12px; gap: 6px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-product-stage .brand-position span { font-size: 14px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-product-stage .muse-trust-line { font-size: 12px; gap: 6px; }
 }
 @media (max-width: 650px) {
-  .spring-shop::before { height: 110px; background-size: 620px 100%; background-position: left bottom; }
-  .spring-shop .muse-footer { padding: 0 8px; width: calc(100% - 12px); }
-  .spring-shop .muse-checkout-card h1 { font-size: clamp(24px, 7vw, 31px); letter-spacing: -.05em; }
-  .spring-shop .muse-announcement.is-theme-muse-blue { padding: 8px 39px 8px 14px; }
-  .spring-shop .muse-announcement.is-theme-muse-blue .muse-announcement-inner { display: block; line-height: 1.85; }
-  .spring-shop .is-theme-muse-blue .muse-announcement-text { display: inline; font-size: 12px; }
-  .spring-shop .is-theme-muse-blue .muse-announcement-badge { margin-right: 6px; line-height: 1.3; }
-  .spring-shop .is-theme-muse-blue .muse-announcement-cta { margin-left: 6px; padding-block: 2px; }
+  :where(html[data-skin="goat"]) .spring-shop::before { height: 110px; background-size: 620px 100%; background-position: left bottom; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-footer { padding: 0 8px; width: calc(100% - 12px); }
+  :where(html[data-skin="goat"]) .spring-shop .muse-checkout-card h1 { font-size: clamp(24px, 7vw, 31px); letter-spacing: -.05em; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-announcement.is-theme-muse-blue { padding: 8px 39px 8px 14px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-announcement.is-theme-muse-blue .muse-announcement-inner { display: block; line-height: 1.85; }
+  :where(html[data-skin="goat"]) .spring-shop .is-theme-muse-blue .muse-announcement-text { display: inline; font-size: 12px; }
+  :where(html[data-skin="goat"]) .spring-shop .is-theme-muse-blue .muse-announcement-badge { margin-right: 6px; line-height: 1.3; }
+  :where(html[data-skin="goat"]) .spring-shop .is-theme-muse-blue .muse-announcement-cta { margin-left: 6px; padding-block: 2px; }
 }
 @media (max-width: 380px) {
-  .spring-shop .service-laurel { visibility: hidden; }
-  .spring-shop .muse-header .muse-wordmark { font-size: 15px; gap: 4px; }
-  .spring-shop .muse-header :is(.partner-entry,.muse-orders-link) { padding: 0 7px; font-size: 11px; }
+  :where(html[data-skin="goat"]) .spring-shop .service-laurel { visibility: hidden; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-header .muse-wordmark { font-size: 15px; gap: 4px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-header :is(.partner-entry,.muse-orders-link) { padding: 0 7px; font-size: 11px; }
 }
 
 /* A handful of larger, six-point crystals in the foreground. */
@@ -343,19 +344,35 @@ body .spring-shop.muse-storefront .muse-header a.partner-entry {
   filter: drop-shadow(0 1px 1px #d6865f47);
 }
 @media (min-width: 651px) and (max-width: 740px) {
-  .spring-shop .muse-product-layout { gap: 12px; grid-template-columns: minmax(0, 1fr) 336px; }
-  .spring-shop .muse-product-stage.is-group-gemini .gemini-floating-logo { padding: 12px 10px; gap: 6px; }
-  .spring-shop .muse-product-stage .brand-position strong { font-size: 24px; }
-  .spring-shop .muse-showcase .muse-offer-brand { font-size: 14px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-product-layout { gap: 12px; grid-template-columns: minmax(0, 1fr) 336px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-product-stage.is-group-gemini .gemini-floating-logo { padding: 12px 10px; gap: 6px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-product-stage .brand-position strong { font-size: 24px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-showcase .muse-offer-brand { font-size: 14px; }
 }
 @media (min-width: 1101px) and (max-width: 1220px) {
-  .spring-shop .muse-showcase .muse-offer-brand { font-size: 14px; }
-  .spring-shop .muse-showcase .muse-offer { padding-inline: 14px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-showcase .muse-offer-brand { font-size: 14px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-showcase .muse-offer { padding-inline: 14px; }
 }
 @media (max-width: 355px) {
-  body:has(.spring-shop) { min-width: 0; }
-  .spring-shop .muse-header .muse-orders-link svg { display: none; }
-  .spring-shop .muse-switch [role=tab] { font-size: 9px; }
-  .spring-shop .muse-checkout-card { padding-inline: 14px; }
-  .spring-shop .muse-showcase .muse-offer { padding-inline: 12px; }
+  :where(html[data-skin="goat"]) body:has(.spring-shop) { min-width: 0; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-header .muse-orders-link svg { display: none; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-switch [role=tab] { font-size: 9px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-checkout-card { padding-inline: 14px; }
+  :where(html[data-skin="goat"]) .spring-shop .muse-showcase .muse-offer { padding-inline: 12px; }
+}
+
+/* The seasonal shop emblem leaves each product's own brand untouched. */
+:where(html[data-skin=goat]) .spring-shop .muse-wordmark > img { display:none; }
+:where(html[data-skin=goat]) .spring-shop .muse-wordmark::before {
+  content:"";
+  width:40px;
+  aspect-ratio:1;
+  background:url(ram.svg) center/contain no-repeat;
+  filter:drop-shadow(0 2px 2px #99271b20);
+}
+@media(max-width:650px) {
+  :where(html[data-skin=goat]) .spring-shop .muse-wordmark::before { width:28px; }
+}
+@media(max-width:355px) {
+  :where(html[data-skin=goat]) .spring-shop .muse-wordmark::before { width:23px; }
 }

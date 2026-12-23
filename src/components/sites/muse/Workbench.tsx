@@ -13,6 +13,7 @@ import {TrafficPanel,OrderTraffic} from "./TrafficPanel";
 import dynamic from "next/dynamic";
 import { WorkspaceTools, useWorkspaceView, WorkspaceView } from "./WorkspaceView";
 import { OrderOverview, OwnerHeader, type OrderSummary } from "./OwnerNavigation";
+import { SkinEditor } from "./SkinEditor";
 import { AnnouncementEditor } from "./AnnouncementEditor";
 import { storeTabs, orderedTabs } from "@/lib/store-tabs";
 import { defaultAnnouncement, normalizeAnnouncement, type SiteAnnouncement } from "@/lib/announcement";
@@ -191,10 +192,10 @@ export function Workbench() {
     return () => { active=false; window.clearInterval(timer); document.removeEventListener("visibilitychange",check); };
   }, [auth]);
   const [alert, setAlert] = useState(""), [desktopAlerts, setDesktopAlerts] = useState(false), [soundEnabled, setSoundEnabled] = useState(false);
-  const [settingsTab,setSettingsTab]=useState("announcement");
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("tab")==="alerts") setSettingsTab("alerts");
-  }, []);
+  const [settingsTab,setSettingsTab] = useState(() => {
+    const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
+    return tab === "alerts" || tab === "skin" ? tab : "announcement";
+  });
   const [settingsRetry,setSettingsRetry]=useState(0);
   const [tutorialFailed,setTutorialFailed]=useState(false);
   const [announcementFailed,setAnnouncementFailed]=useState(false);
@@ -870,9 +871,10 @@ export function Workbench() {
     </div>
     <div hidden={section !== "settings"}>
       <nav className="desk-settings-nav" aria-label="设置分类">
-        {[["announcement","商店公告"],["alerts","订单提醒"],["tutorial","发货教程"],["bridge","邮件核对"]].map(([id,label])=>
+        {[["announcement","商店公告"],["skin","全站皮肤"],["alerts","订单提醒"],["tutorial","发货教程"],["bridge","邮件核对"]].map(([id,label])=>
           <button key={id} type="button" aria-pressed={settingsTab===id} onClick={()=>setSettingsTab(id)}>{label}</button>)}
       </nav>
+      {section === "settings" && settingsTab === "skin" && <SkinEditor save={setting => api("skin", setting)} />}
       {((settingsTab==="announcement" && announcementFailed) || (settingsTab==="tutorial" && tutorialFailed)) &&
         <p className="wb-error" role="alert">读取失败，已保留原设置。 <button type="button" className="desk-reset" onClick={()=>setSettingsRetry(v=>v+1)}>重新读取</button></p>}
       <WorkspaceView active={section==="settings" && settingsTab==="announcement"}>
