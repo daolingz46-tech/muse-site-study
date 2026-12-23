@@ -4,18 +4,12 @@ const previewWorker = {
   async fetch(request, env) {
     const {pathname} = new URL(request.url);
     if (!["GET","HEAD"].includes(request.method)) return new Response(null,{status:405});
-    if (pathname === "/api/service-estimate") {
-      const row = await env.DB.prepare(
-        "SELECT CAST(COALESCE(SUM(amountCents),0)/800 AS INTEGER) AS estimate FROM orders WHERE paidAt IS NOT NULL"
-      ).first();
-      return Response.json({estimate:row.estimate},{headers:{"Cache-Control":"public, max-age=10"}});
-    }
     if (catalogPaths.has(pathname)) {
       const result = await fetch("https://musetoken.store"+pathname);
       return Response.json(await result.json(),{status:result.status});
     }
     if (pathname === "/api/announcement") return Response.json({announcement:{
-      enabled:true,badge:"效果预览",message:"切换商品分类，查看不同 AI 的定位",
+      enabled:true,badge:"效果预览",message:"服务人数为展示样例，仅供预览",
       theme:"muse-blue",dismissible:true,updatedAt:1
     }});
     if (pathname.startsWith("/api/")) return Response.json({stock:{},items:[]});

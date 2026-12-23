@@ -1,5 +1,3 @@
-import { useEffect, useState } from "react";
-
 import "./service-preview.css";
 
 export const servicePreview = process.env.NEXT_PUBLIC_SERVICE_PREVIEW === "true";
@@ -22,59 +20,21 @@ export function BrandPosition({brand}:{brand:keyof typeof brands}) {
   </div>;
 }
 
+function Laurel() {
+  return <svg className="service-laurel" viewBox="0 0 34 56" fill="currentColor" aria-hidden="true">
+    <path d="M31 53C11 46 4 25 17 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+    <path d="M14 12Q14 4 24 1Q23 9 14 12ZM11 21Q3 16 7 6Q13 13 11 21ZM11 23Q12 15 22 13Q19 21 11 23ZM11 33Q2 29 1 19Q10 23 11 33ZM12 34Q10 26 19 22Q19 31 12 34ZM17 44Q6 43 3 33Q13 35 17 44ZM18 43Q13 37 21 32Q23 39 18 43ZM29 52Q18 56 11 46Q22 45 29 52ZM28 51Q20 47 26 39Q31 44 28 51Z"/>
+  </svg>;
+}
+
 export function ServicePreview() {
-  const [base,setBase] = useState<number>();
-  const [extra,setExtra] = useState(0);
-  useEffect(() => {
-    let active = true;
-    let timer = 0;
-    let simulated = 0;
-    try { simulated = Number(sessionStorage.getItem("service-demo")) || 0; } catch {}
-    function animate() {
-      const seconds = 2 + Math.round(4 * (Math.random() + Math.random()));
-      timer = window.setTimeout(() => {
-        if (!document.hidden) {
-          simulated++;
-          setExtra(simulated);
-          try { sessionStorage.setItem("service-demo",String(simulated)); } catch {}
-        }
-        animate();
-      }, seconds * 1000);
-    }
-    async function refresh() {
-      if (document.hidden) return;
-      try {
-        const response = await fetch("/api/service-estimate",{cache:"no-store",signal:AbortSignal.timeout(8000)});
-        if (!response.ok) return;
-        const {estimate} = await response.json();
-        if (active && Number.isSafeInteger(estimate) && estimate >= 0) {
-          setExtra(simulated);
-          setBase(estimate);
-        }
-      } catch { /* Retry at the next refresh. */ }
-    }
-    animate();
-    void refresh();
-    const interval = window.setInterval(refresh,15000);
-    document.addEventListener("visibilitychange",refresh);
-    return () => {
-      active=false;
-      window.clearInterval(interval);
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange",refresh);
-    };
-  },[]);
-  const value = base == null ? "…" : (base + extra).toLocaleString("zh-CN");
   return <div className="service-preview">
+    <Laurel />
     <div className="service-count">
-      <span>已服务约</span>
-      <strong aria-label={value}>
-        {Array.from(value, (digit, i) => (
-          <span aria-hidden="true" key={digit + "-" + (value.length - i)}>{digit}</span>
-        ))}
-      </strong>
-      <span>人次</span>
+      <span>已服务</span>
+      <strong>1,000</strong>
+      <span>人</span>
     </div>
-    <small>按每 8 元折算 1 人次 · 含模拟增长</small>
+    <Laurel />
   </div>;
 }

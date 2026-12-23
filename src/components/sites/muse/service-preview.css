@@ -4,7 +4,19 @@
   padding-block: 24px;
   text-align: center;
 }
-.service-preview { color: #19334c; }
+.service-preview {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(6px, 1vw, 14px);
+  color: #233e67;
+  background: radial-gradient(ellipse, #d4e7ff80, transparent 72%);
+}
+.service-laurel {
+  width: clamp(24px, 2.45vw, 34px);
+  color: #759fe9;
+}
+.service-laurel:last-child { transform: scaleX(-1); }
 .service-count {
   display: flex;
   gap: 10px;
@@ -15,19 +27,17 @@
   white-space: nowrap;
 }
 .service-count strong {
-  display: inline-flex;
-  font-size: clamp(36px, 3.6vw, 48px);
+  display: inline-block;
+  font-size: clamp(38px, 4.15vw, 58px);
   font-weight: 800;
   line-height: 1.04;
   letter-spacing: -.035em;
-  color: #1659d8;
+  color: #1457da;
+  background: linear-gradient(150deg, #2188ff, #124bce 72%);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 3px 6px #2764dd17);
   font-variant-numeric: tabular-nums;
-}
-.service-preview small {
-  display: block;
-  margin-top: 7px;
-  color: #64758c;
-  font-size: 12px;
 }
 .muse-product-stage:has(.service-preview) .muse-logo-composition {
   flex-shrink: 0;
@@ -53,11 +63,8 @@
   line-height: 1.5;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .service-count strong span { animation: digit-rise .38s cubic-bezier(.2,.75,.32,1); }
+  .service-preview { animation: brand-in .5s ease-out; }
   .brand-position { animation: brand-in .32s ease-out; }
-}
-@keyframes digit-rise {
-  from { opacity: .18; transform: translateY(.46em); }
 }
 @keyframes brand-in {
   from { opacity: 0; transform: translateY(5px); }
@@ -65,8 +72,7 @@
 @media (max-width: 650px) {
   .muse-product-stage:has(.service-preview) { padding: 10px 0 14px; }
   .service-count { font-size: 14px; gap: 7px; }
-  .service-count strong { font-size: 34px; }
-  .service-preview small { margin-top: 4px; font-size: 11px; }
+  .service-count strong { font-size: 38px; }
   .muse-product-stage:has(.service-preview) .muse-logo-composition { margin: 0; }
   .brand-position { gap: 3px; }
   .brand-position strong { font-size: 23px; }
