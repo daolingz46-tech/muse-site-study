@@ -10,6 +10,7 @@ try {
       const endpoint=url.pathname.split("/").at(-1);
       const payload=route.request().postDataJSON();
       if(endpoint==="navigation" && payload) tabs=payload.tabs;
+      if(endpoint==="find") return route.fulfill({json:{kind:"summary",code:"1234",title:"测试商品",amountCents:9000,status:"complete"}});
       if(endpoint==="email"){
         expect(payload.email).toBe("sample@example.com");
         if(payload.action==="send") return route.fulfill({json:{id:"sample-id"}});
@@ -81,7 +82,9 @@ try {
     await page.getByText("结束查询").click();
     await expect(page.locator(".email-results")).toHaveCount(0);
     await page.getByText("用订单码或订单编号查询").click();
-    await expect(page.locator("#muse-order-number")).toBeVisible();
+    await page.locator("#muse-order-number").fill("M"+"a".repeat(32));
+    await page.locator(".history-alt .muse-order-lookup button").click();
+    await expect(page.locator(".muse-token-notice").filter({hasText:"验证下单邮箱"})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     tabs=["muse","gpt","mail","gmail","gemini"];
     await page.close();

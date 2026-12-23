@@ -209,6 +209,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
   await t.test("核实收款的交易号选填，填写后不能重复使用", async () => {
     assert.equal((await call("/api/admin/update", { id: order.id, action: "complete", checked: true }, session)).status, 409);
     assert.equal((await call("/api/admin/update", { id: order.id, action: "confirm" }, session)).status, 200);
+    assert.equal((await call("/api/admin/orders-updated")).status,401);
+    const stamp = await call("/api/admin/orders-updated",undefined,session);
+    assert.equal(stamp.status,200);
+    assert.deepEqual(stamp.data,await db.prepare("SELECT MAX(updatedAt) AS stamp FROM orders").first());
     const list = await call("/api/admin/orders?q=" + order.code, undefined, session);
     assert.equal(list.data.count.total, 1); assert.equal(list.data.summary.revenueCents, 150); assert.equal(list.data.orders[0].status, "processing");
     const first = (await call("/api/orders", { product: "muse", email: "first@example.com", method: "alipay", acceptedTerms: true, requestId: randomUUID() })).data;
@@ -230,10 +234,12 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/update", { id: account.id, action: "complete", checked: true, delivery }, session)).status, 200);
     assert.deepEqual((await call("/api/orders/lookup", account)).data.delivery, delivery);
     const byId = await call("/api/orders/find", { identifier: account.id });
-    assert.equal(byId.data.kind, "full"); assert.deepEqual(byId.data.order.delivery, delivery);
-    assert.equal((await call("/api/orders/lookup", byId.data.order)).data.status, "complete");
+    assert.equal(byId.data.kind, "summary");
+    const retired = createHash("sha256").update("order-id-access:"+account.id).digest("hex");
+    assert.equal((await call("/api/orders/lookup", {id:account.id,token:retired})).status,404);
+    assert.equal((await call("/api/orders/report", {id:account.id,token:retired,remarkConfirmed:true})).status,404);
     const byCode = await call("/api/orders/find", { identifier: account.code });
-    assert.equal(byCode.data.kind, "summary"); assert.equal(byCode.data.status, "complete");
+    assert.deepEqual(byId.data,byCode.data); assert.equal(byCode.data.kind, "summary"); assert.equal(byCode.data.status, "complete");
     for (const secret of ["id", "token", "email", "target", "delivery", "tokenHash"]) assert.equal(secret in byCode.data, false);
     assert.equal((await call("/api/orders/report", { id: account.code, token: account.code, remarkConfirmed: true })).status, 404);
   });
@@ -301,6 +307,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(firstMail.html.includes(url), false);
     assert.equal(firstMail.attachments.length, 1);
     assert.equal((await mf.dispatchFetch(firstMail.attachments[0].url)).status, 200);
+    const expired = new URL(firstMail.attachments[0].url);
+    assert.match(expired.search,/^\?signature=[a-f0-9]{64}$/);
+    expired.searchParams.set("signature","000000000000"+expired.searchParams.get("signature").slice(12));
+    assert.equal((await mf.dispatchFetch(expired)).status,403);
     const video = Uint8Array.from({ length: 1_800_123 }, (_, i) => i % 251);
     const videoStart = await call("/api/admin/delivery-file/start", { orderId: account.id, name: "video.mp4", mime: "video/mp4", size: video.length }, adminCookie);
     const uploadPart = part => mf.dispatchFetch(`https://shop.example/api/admin/delivery-file/${videoStart.data.id}/${part}`, { method: "POST", headers: { Origin: "https://shop.example", Cookie: adminCookie, "Content-Type": "application/octet-stream" }, body: video.slice(part * videoStart.data.chunkBytes, (part + 1) * videoStart.data.chunkBytes) });
@@ -367,6 +377,15 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const insufficient = await call("/api/admin/supplier-deliver", { id: gpt.id }, session);
     assert.equal(insufficient.status, 409); assert.match(insufficient.data.message, /运营钱包余额不足/); assert.equal(supplierPurchases, 0);
     supplierBalanceEnough = true;
+    for (const policy of ["paused=1", "paused=0,perOrder=1", "perOrder=NULL,daily=1"]) {
+      await db.prepare("UPDATE purchase_policy SET "+policy+" WHERE currency='CNY'").run();
+      const denied=await call("/api/admin/supplier-deliver", {id:gpt.id}, session);
+      assert.equal(denied.status,409);
+      assert.match(denied.data.message,/预算/);
+      assert.equal(supplierPurchases,0);
+      assert.equal(await db.prepare("SELECT orderId FROM supplier_fulfillment WHERE orderId=?").bind(gpt.id).first(),null);
+    }
+    await db.prepare("UPDATE purchase_policy SET daily=NULL").run();
     assert.equal((await call("/api/admin/supplier-deliver", { id: gpt.id }, session)).status, 200);
     assert.equal(supplierPurchases, 1);
     assert.equal((await call("/api/admin/supplier-deliver", { id: gpt.id }, session)).status, 409);
@@ -519,6 +538,12 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const purchase = {id,expectedGoodsNo:quote.data.goodsNo,expectedMicros:quote.data.micros,expectedVariantId:quote.data.variantId};
       assert.equal((await call("/api/admin/supplier-deliver",{...purchase,expectedMicros:"1"},session)).status,409);
       assert.equal(leadxusOrders.has(id),false);
+      await db.prepare("UPDATE purchase_policy SET paused=1 WHERE currency='USD'").run();
+      const blocked = await call("/api/admin/supplier-deliver",purchase,session);
+      assert.equal(blocked.status,409);
+      assert.match(blocked.data.message,/暂停/);
+      assert.equal(leadxusOrders.has(id),false);
+      await db.prepare("UPDATE purchase_policy SET paused=0 WHERE currency='USD'").run();
       if (planId==="codexPhone") {
         assert.equal(quote.data.goodsNo,"bbcbbd53-c7a6-49b5-ac39-1c5894ab4c86");
         assert.equal(quote.data.usd,"0.40");
@@ -1208,7 +1233,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal((await call("/api/agent/me",undefined,child.cookie)).status,401);
       assert.equal((await call("/api/referral?code="+member.referralCode)).data.valid,false);
       const found=await call("/api/orders/find",{identifier:(await fixed()).orderId});
-      assert.equal(found.data.order?.support?.wechat,"sample");
+      assert.equal(found.data.support?.wechat,"sample");
     });
     assert.equal((await call("/api/admin/agent-status",{id:created.data.id,status:"disabled"},session)).status,200);
     assert.equal((await call(`/api/referral?code=${created.data.referralCode}`)).data.valid,false);
