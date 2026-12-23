@@ -8,6 +8,7 @@ type Snapshot = {
   panel: DOMRect;
   stageX: number;
   width: number;
+  greetings: DOMRect[];
   cards: DOMRect[];
 };
 
@@ -15,6 +16,8 @@ const duration = 460;
 const easing = "cubic-bezier(.32, .08, .19, 1)";
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const cards = (node: HTMLElement) => Array.from(node.querySelectorAll<HTMLElement>(".muse-showcase .muse-offer"));
+const greetings = (node: HTMLElement) => Array.from(node.querySelectorAll<HTMLElement>(".spring-greeting"))
+  .filter(el => el.getClientRects().length > 0);
 const rect = (node: HTMLElement) => node.getBoundingClientRect();
 function centerX(node: Element | null) {
   const box = node?.getBoundingClientRect();
@@ -79,6 +82,7 @@ export class ProductSubpanel extends Component<Props> {
       panel: rect(panel),
       stageX: centerX(panel.previousElementSibling),
       width: rect(content).width,
+      greetings: greetings(content).map(rect),
       cards: cards(content).map(rect),
     };
   }
@@ -167,6 +171,25 @@ export class ProductSubpanel extends Component<Props> {
         { width: next.width + "px", translate: "0 0" },
       ]);
     }
+
+    // A greeting occupies a grid slot but has no price or other rolling fields.
+    const outgoing = greetings(layer);
+    const incoming = greetings(current);
+    outgoing.forEach((old, i) => {
+      const fresh = incoming[i];
+      const from = snapshot.greetings[i];
+      if (!fresh || !from) {
+        play(old, [{ opacity: 1 }, { opacity: 0, translate: "0 -12px" }], 230);
+        return;
+      }
+      const to = rect(fresh);
+      const offset = (from.left - to.left) + "px " + (from.top - to.top) + "px";
+      old.style.visibility = "hidden";
+      play(fresh, [{ translate: offset }, { translate: "0 0" }]);
+    });
+    incoming.slice(outgoing.length).forEach(fresh => {
+      play(fresh, [{ opacity: 0, translate: "0 14px" }, { opacity: 1, translate: "0 0" }], 320, 100);
+    });
 
     // A new row unfolds downwards in sync with the lower panel edge. If a
     // full-width offer splits into columns, reveal its neighbour from the right.

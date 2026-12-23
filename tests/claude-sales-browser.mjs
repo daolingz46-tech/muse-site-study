@@ -54,6 +54,10 @@ try {
     await page.keyboard.press("Escape");
     await page.locator("#claude-section-0").click();
     await check();
+    const kyc = page.locator(".muse-panel-motion:not([data-previous]) .muse-offer");
+    const positions = await kyc.evaluateAll(cards => cards.map(card => card.offsetTop));
+    assert.equal(positions.length, 2);
+    assert.equal(positions[0] === positions[1], width >= 1101);
     for (const item of [items[0],items[2]]) {
       const card=page.locator(".muse-offer").filter({hasText:item.title});
       assert.ok((await card.innerText()).includes("¥"+item.priceCents/100));
