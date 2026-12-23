@@ -77,7 +77,7 @@ function ProductOfferCard({ saying, title, logo, amountCents, priceLabel, recomm
     scarce = recommended = false;
   }
   const className = "muse-offer" + (limited ? " is-limited" : "");
-  return <article className={className} data-sale={saleState} onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}>
+  return <article className={className} data-sale={saleState} data-saying={servicePreview ? saying : undefined} onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}>
     <span className="muse-offer-spotlight" aria-hidden="true" />
     <span className="muse-offer-brand">
       <Image src={assetBase + "/sites/muse/" + logo} width={logo === "mail-com.svg" ? 64 : 36} height={36} alt="" />
@@ -88,7 +88,7 @@ function ProductOfferCard({ saying, title, logo, amountCents, priceLabel, recomm
       <strong>¥{formatMoney(amountCents).replace(/\.00$/, "")}</strong>
       {priceLabel && <span>{priceLabel}</span>}
     </span>
-    <span className="muse-offer-details">{details.map(detail => <span key={detail}>{detail}</span>)}{servicePreview && <OfferSaying code={saying}/>}</span>
+    <span className="muse-offer-details">{details.map(detail => <span key={detail}>{detail}</span>)}</span>
     {(status || sales) && <span className="muse-offer-meta">
       {status && <span>{status}</span>}
       {sales && <span className="muse-offer-sales">{sales}</span>}
@@ -790,6 +790,19 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     }
   }
 
+  const [highlighted,setHighlighted] = useState("");
+  const sayingCodes = {
+    muse: ["museWarranty",museOld.id,muse310.id],
+    "muse-token": tokenPlans.map(plan => "token-" + plan.id),
+    gpt: isPhone ? [codexPhone.id] : displayedGptPlans.map(plan => plan.id.startsWith("custom:") ? "pro" : plan.id),
+    claude: [claudeIndex ? "claudePro" : "kyc"],
+    gemini: [geminiPro.id],
+    gmail: ["gmailAccount"],
+    mail: ["mailCom"],
+  }[product];
+  function highlightOffer(target: EventTarget) {
+    if (target instanceof Element) setHighlighted(target.closest<HTMLElement>("[data-saying]")?.dataset.saying ?? "");
+  }
   const activeTopTab = topTabForProduct(product);
   const activeTopIndex = Math.max(0, productTabs.findIndex(tab => tab.id === activeTopTab));
   const isMuseGroup = activeTopTab === "muse";
@@ -838,16 +851,20 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         </button>
       </header>
 
-      {servicePreview && <ServicePreview />}
       <main className={isMuseGroup || usesPlan ? "muse-product-layout has-subtabs" : "muse-product-layout"} id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
         <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
+          {servicePreview && <ServicePreview />}
           <ProductLogo group={activeTopTab} secondary={isToken || isPhone} />
+          {servicePreview && <OfferSaying codes={sayingCodes} selected={highlighted} />}
           <div className="muse-pagination" aria-hidden="true" data-visible={isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
           <p className="muse-trust-line">核款发货 <span aria-hidden="true">·</span> 邮箱交付 <span aria-hidden="true">·</span> 售后支持</p>
         </section>
 
-        <section className="muse-checkout-card" aria-label="下单信息">
+        <section className="muse-checkout-card" aria-label="下单信息"
+          onPointerOver={servicePreview ? event => highlightOffer(event.target) : undefined}
+          onPointerLeave={servicePreview ? () => setHighlighted("") : undefined}
+          onFocus={servicePreview ? event => highlightOffer(event.target) : undefined}>
           <ProductSubpanel page={isClaude ? "claude-" + claudeIndex : isPhone ? "phone" : product} group={activeTopTab} forward={topDirection === "next"}>
           <div {...browseEvents} className="muse-panel-motion">
             {isClaude && <div className="muse-subtabs" role="tablist" aria-label="Claude 服务">

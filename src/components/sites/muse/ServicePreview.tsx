@@ -24,9 +24,20 @@ const sayings: Record<string,string> = {
   gmailAccount: "信鸽认准了家门——来信有着落",
 };
 
-export function OfferSaying({code}:{code?:string}) {
-  const saying = code && sayings[code];
-  return saying ? <span className="offer-saying">{saying}</span> : null;
+export function OfferSaying({codes,selected}:{codes: string[];selected:string}) {
+  const [index,setIndex] = useState(0);
+  const count = codes.length;
+  const active = codes.includes(selected) ? selected : "";
+  useEffect(() => {
+    if (count < 2 || active || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = window.setInterval(() => setIndex(i => (i + 1) % count), 6000);
+    return () => window.clearInterval(timer);
+  },[count,active]);
+  const code = active || codes[index % count];
+  const saying = sayings[code];
+  if (!saying) return null;
+  const [start,end] = saying.split("——");
+  return <p className="offer-saying" key={code}>{start}<span>——</span><strong>{end}</strong></p>;
 }
 
 export function ServicePreview() {
