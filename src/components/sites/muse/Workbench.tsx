@@ -171,6 +171,25 @@ export function Workbench() {
   }, []);
   const [selected, setSelected] = useState<AdminOrder | null>(null), [checked, setChecked] = useState(false), [reference, setReference] = useState("");
   const [delivery, setDelivery] = useState({ email: "", password: "", codeUrl: "" }), [actionError, setActionError] = useState("");
+  const [securityNotice, setSecurityNotice] = useState("");
+  useEffect(() => {
+    if (auth !== "ready") return;
+    let active = true;
+    const check = async () => {
+      if (document.hidden) return;
+      try {
+        const {login,purchase} = await api("security-notices");
+        if (active) setSecurityNotice([
+          login >= 5 ? `后台登录失败 ${login} 次，请核实是否为本人操作` : "",
+          purchase > 0 ? `采购保护已拦截 ${purchase} 次，请核对预算和订单状态，避免重复采购` : "",
+        ].filter(Boolean).join("。"));
+      } catch { if (active) setSecurityNotice("安全提醒暂时无法更新"); }
+    };
+    void check();
+    const timer = window.setInterval(check,60000);
+    document.addEventListener("visibilitychange",check);
+    return () => { active=false; window.clearInterval(timer); document.removeEventListener("visibilitychange",check); };
+  }, [auth]);
   const [alert, setAlert] = useState(""), [desktopAlerts, setDesktopAlerts] = useState(false), [soundEnabled, setSoundEnabled] = useState(false);
   const [settingsTab,setSettingsTab]=useState("announcement");
   const [settingsRetry,setSettingsRetry]=useState(0);
@@ -622,6 +641,7 @@ export function Workbench() {
     <WorkspaceTools/>
     <OwnerHeader section={section} onSelect={showSection} payouts={pendingPayouts}
       sound={soundEnabled} onSound={enableSound} onLogout={logout} offline={Boolean(error)} />
+    {securityNotice && <p className="wb-error" role="alert">{securityNotice}</p>}
     {alert && <div className="wb-alert" role="status"><span>{alert}</span><button aria-label="关闭提醒" onClick={() => setAlert("")}>×</button></div>}
     {error && <p className="wb-error" role="alert">{error} <button type="button" className="desk-reset" disabled={syncing} onClick={()=>void load()}>重新同步</button></p>}
     <WorkspaceView active={section === "agent-list"}>

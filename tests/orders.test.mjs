@@ -35,7 +35,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   let supplierQuoteErrors = new Map();
   let supplierQuotePrices = new Map();
   let supplierGoods = ""; let supplierQuantity = 0; let supplierRemark = "";
-  const options = (redeemUrl = "") => convertV4MiniflareOptions({ workers: [{ name: "test-store", modules: true, scriptPath: "temp/worker/index.js", compatibilityDate: "2026-10-01", d1Databases: { DB: "test-orders" }, bindings: { ADMIN_PASSWORD_HASH: createHash("sha256").update(password).digest("hex"), GMAIL_SCRIPT_URL: "https://mail.test/exec", GMAIL_SCRIPT_TOKEN: "test-token", SUPPLIER_APP_ID: "test-app", SUPPLIER_SECRET: "test-secret", LEADXUS_RESELLER_API_KEY: fixtureKey, MUSE310_REDEEM_URL: redeemUrl }, outboundService: async request => {
+  const options = (redeemUrl = "") => convertV4MiniflareOptions({ workers: [{ name: "test-store", ratelimits: { EMAIL_LIMIT: {namespace_id:"10292",simple:{limit:120,period:60}}, ACCESS_LIMIT: {namespace_id:"10291",simple:{limit:30,period:60}} }, modules: true, scriptPath: "temp/worker/index.js", compatibilityDate: "2026-10-01", d1Databases: { DB: "test-orders" }, bindings: { ADMIN_PASSWORD_HASH: createHash("sha256").update(password).digest("hex"), GMAIL_SCRIPT_URL: "https://mail.test/exec", GMAIL_SCRIPT_TOKEN: "test-token", SUPPLIER_APP_ID: "test-app", SUPPLIER_SECRET: "test-secret", LEADXUS_RESELLER_API_KEY: fixtureKey, MUSE310_REDEEM_URL: redeemUrl }, outboundService: async request => {
     const url = new URL(request.url);
     if (url.hostname === "tal.leadxus.org") {
       assert.equal(request.headers.get("authorization"), "Bearer " + fixtureKey);
@@ -118,6 +118,29 @@ test("订单、收款核实和交付的数据库流程", async t => {
   };
   const input = { product: "muse-token", planId: "10", inviteCode: "TEST-INVITE", method: "wechat", acceptedTerms: true, requestId: randomUUID(), amountCents: 1 };
   let order, session, other;
+  await t.test("边缘限流按来源和用途隔离", async () => {
+    const check = (ip, path="orders/find") => mf.dispatchFetch("https://shop.example/api/"+path, {
+      method:"POST",headers:{"CF-Connecting-IP":ip,Origin:"https://shop.example","Content-Type":"application/json"},body:"{}"
+    });
+    for(let i=0;i<30;i++) assert.equal((await check("192.0.2.10")).status,400);
+    const limited = await check("192.0.2.10");
+    assert.equal(limited.status,429);
+    assert.equal(limited.headers.get("Retry-After"),"60");
+    assert.equal((await check("192.0.2.11")).status,400);
+    assert.equal((await check("192.0.2.10","admin/login")).status,401);
+    await db.prepare("DELETE FROM rate_limits").run();
+  });
+  await t.test("工作台限制跨站登录，异常统计仅登录可见并过期", async () => {
+    const url = "/api/admin/security-notices";
+    assert.equal((await call(url)).status,401);
+    assert.equal((await call("/api/admin/login",{}, "", "https://daolingz46-tech.github.io")).status,403);
+    for(let i=0;i<5;i++) assert.equal((await call("/api/admin/login",{})).status,401);
+    const login = await call("/api/admin/login",{password});
+    assert.deepEqual((await call(url,undefined,login.cookie)).data,{login:5,purchase:0});
+    await db.prepare("UPDATE rate_limits SET expiresAt=0 WHERE key='incident:login'").run();
+    assert.equal((await call(url,undefined,login.cookie)).data.login,0);
+    await db.prepare("DELETE FROM rate_limits").run();
+  });
   await t.test("Telegram 店主管理员链接仅用一次并可撤销结算权限", async () => {
     const chatId = "42", site = "https://musetoken.store";
     await db.prepare("INSERT INTO telegram_delivery_partners(chatId,approvedAt,role) VALUES(?,?,'admin')").bind(chatId,Date.now()).run();
@@ -525,6 +548,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const blocked = await call("/api/admin/supplier-deliver",purchase,session);
       assert.equal(blocked.status,409);
       assert.match(blocked.data.message,/暂停/);
+      assert.ok((await call("/api/admin/security-notices",undefined,session)).data.purchase>0);
       assert.equal(leadxusOrders.has(id),false);
       await db.prepare("UPDATE purchase_policy SET paused=0 WHERE currency='USD'").run();
       if (planId==="codexPhone") {

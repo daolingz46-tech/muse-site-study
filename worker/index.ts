@@ -20,7 +20,8 @@ import { applyCommissionControl, type CommissionControlAction } from "./commissi
 
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
 
-type Env = TelegramOrderEnv & { HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
+type Env = TelegramOrderEnv & { ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -121,6 +122,17 @@ async function body(request: Request, maxSize = 8192): Promise<Record<string, un
   try { const value = JSON.parse(new TextDecoder().decode(bytes)); if (!value || Array.isArray(value) || typeof value !== "object") throw Error(); return value; }
   catch { throw new HttpError(400, "请求内容无效"); }
 }
+// Store counts only. The normal rate-limit cleanup removes expired windows.
+async function noteIncident(env: Env, kind: "login" | "purchase") {
+  const now = Date.now();
+  try {
+    await env.DB.prepare(`INSERT INTO rate_limits(key,hits,expiresAt) VALUES(?,1,?)
+      ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN expiresAt<=? THEN 1 ELSE hits+1 END,
+      expiresAt=CASE WHEN expiresAt<=? THEN excluded.expiresAt ELSE expiresAt END`)
+      .bind("incident:"+kind,now+900000,now,now).run();
+  } catch { console.error("incident_counter_failed"); }
+}
+
 async function limit(env: Env, request: Request, action: string, max: number, seconds: number) {
   const now = Date.now(); const key = await hash(`${action}:${request.headers.get("CF-Connecting-IP") || "local"}:${Math.floor(now / (seconds * 1000))}`);
   const row = await env.DB.prepare("INSERT INTO rate_limits(key,hits,expiresAt) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=hits+1 RETURNING hits").bind(key, now + seconds * 1000).first<{ hits: number }>();
@@ -554,7 +566,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
 }
 function cookie(request: Request) { return request.headers.get("Cookie")?.match(/(?:^|;\s*)muse_admin=([a-f0-9]{64})(?:;|$)/)?.[1] || ""; }
 function adminSession(request: Request) { return cookie(request) || request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] || ""; }
-function cookieHeader(request: Request, value: string, age: number) { const secure = new URL(request.url).protocol === "https:"; return `muse_admin=${value}; HttpOnly; SameSite=${secure ? "None" : "Lax"}; Path=/api/admin; Max-Age=${age}${secure ? "; Secure" : ""}`; }
+function cookieHeader(request: Request, value: string, age: number) { const secure = new URL(request.url).protocol === "https:"; return `muse_admin=${value}; HttpOnly; SameSite=Lax; Path=/api/admin; Max-Age=${age}${secure ? "; Secure" : ""}`; }
 async function requireAdmin(env: Env, request: Request) {
   const session = adminSession(request);
   if (!session || !await env.DB.prepare(`SELECT hash FROM sessions WHERE hash=? AND expiresAt>?
@@ -1298,7 +1310,10 @@ async function reservePurchase(env: Env, id: string, currency: "CNY" | "USD", am
     ON CONFLICT(orderId) DO UPDATE SET day=excluded.day
       WHERE currency=excluded.currency AND amount=excluded.amount AND day=excluded.day
   `).bind(amount,currency,id,amount,amount).run();
-  if (!result.meta.changes) throw new HttpError(409, "采购已暂停、超出预算或订单需复核，请人工核查，勿重复采购");
+  if (!result.meta.changes) {
+    await noteIncident(env, "purchase");
+    throw new HttpError(409, "采购已暂停、超出预算或订单需复核，请人工核查，勿重复采购");
+  }
 }
 
 async function fulfillLeadxus(env: Env, order: Row, input: Record<string, unknown>): Promise<SupplierTask> {
@@ -1677,7 +1692,10 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
     await limit(env, request, "login", 8, 900);
     if (!/^[a-f0-9]{64}$/.test(env.ADMIN_PASSWORD_HASH || "")) throw new HttpError(503, "工作台尚未配置登录密码");
     const input = await body(request); const password = str(input.password, 256);
-    if (!password || !same(await hash(password), env.ADMIN_PASSWORD_HASH)) throw new HttpError(401, "密码不正确");
+    if (!password || !same(await hash(password), env.ADMIN_PASSWORD_HASH)) {
+      await noteIncident(env, "login");
+      throw new HttpError(401, "密码不正确");
+    }
     const session = await hash(crypto.randomUUID() + crypto.randomUUID());
     await env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(await hash(session), Date.now() + 8 * 3600000).run();
     return miniLogin ? json({ ok: true, session }) : json({ ok: true }, 200, { "Set-Cookie": cookieHeader(request, session, 28800) });
@@ -2148,6 +2166,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({ ok: true });
   }
   if (path === "/api/admin/logout" && request.method === "POST") { await env.DB.prepare("DELETE FROM sessions WHERE hash=?").bind(await hash(adminSession(request))).run(); return json({ ok: true }, 200, { "Set-Cookie": cookieHeader(request, "", 0) }); }
+  if (path === "/api/admin/security-notices" && request.method === "GET") {
+    const rows = await env.DB.prepare("SELECT key,hits FROM rate_limits WHERE key IN ('incident:login','incident:purchase') AND expiresAt>?")
+      .bind(Date.now()).all<{key:string;hits:number}>();
+    const count = (kind:string) => rows.results.find(r=>r.key==="incident:"+kind)?.hits ?? 0;
+    return json({login:count("login"),purchase:count("purchase")},200,{"Cache-Control":"private, no-store"});
+  }
   if (path === "/api/admin/orders-updated" && request.method === "GET") {
     const latest = await env.DB.prepare("SELECT MAX(updatedAt) AS stamp FROM orders").first<{stamp:number|null}>();
     return json({stamp:latest?.stamp ?? 0});
@@ -2668,14 +2692,14 @@ const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
     const acceptedAt = Date.now();
     const url = new URL(request.url), path = url.pathname.replace(/\/$/, "");
-    if (url.hostname === "musetoken.store" && url.protocol === "http:") {
+    if (["musetoken.store","api.musetoken.store"].includes(url.hostname) && url.protocol === "http:") {
       url.protocol = "https:";
       return Response.redirect(url.toString(), 308);
     }
     const syncTelegram = () => ctx.waitUntil(syncTelegramOrders(env, acceptedAt).catch(() => console.error("telegram_order_sync_failed")));
     const origin = request.headers.get("Origin");
     const githubPagesOrigin = "https://daolingz46-tech.github.io";
-    const corsOrigin = origin === url.origin || origin === githubPagesOrigin ? origin : "";
+    const corsOrigin = origin === url.origin || (origin === githubPagesOrigin && !path.startsWith("/api/admin/")) ? origin : "";
     const withCors = (response: Response) => {
       const headers = new Headers(response.headers);
       headers.set("X-Robots-Tag", "noindex, nofollow, nosnippet");
@@ -2689,6 +2713,17 @@ const worker = {
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     };
     try {
+      if (request.method === "POST") {
+        const group = ["/api/admin/login","/api/admin/mini-login","/api/admin/telegram-login","/api/agent/login"].includes(path)
+          ? "login" : path === "/api/orders/find" ? "lookup" : path === "/api/orders/email" ? "email" : "";
+        const limiter = group === "email" ? env.EMAIL_LIMIT : env.ACCESS_LIMIT;
+        const ip = request.headers.get("CF-Connecting-IP");
+        if (group && ip && limiter) {
+          // Keep the existing per-action D1 limits even if the edge binding is unavailable.
+          const result = await limiter.limit({key:group+":"+ip}).catch(()=>null);
+          if (result && !result.success) return withCors(json({message:"操作频繁，请稍后再试"},429,{"Retry-After":"60","Cache-Control":"no-store"}));
+        }
+      }
       if (path === "/api/admin/telegram-entry" && request.method === "GET" && url.hostname === "musetoken.store") return telegramAdminEntry();
       if (path === "/api/admin/telegram-login" && request.method === "POST" && url.hostname === "musetoken.store") return await telegramAdminLogin(env, request);
       if (path === "/api/telegram/orders" && request.method === "POST") {
