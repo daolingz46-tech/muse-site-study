@@ -4,7 +4,14 @@
   padding-block: 24px;
   text-align: center;
 }
-.service-preview {
+.service-preview small {
+  display: block;
+  margin-top: 6px;
+  color: #61728c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.service-milestone {
   display: flex;
   justify-content: center;
   align-items: center;

@@ -9,7 +9,7 @@ const previewWorker = {
       return Response.json(await result.json(),{status:result.status});
     }
     if (pathname === "/api/announcement") return Response.json({announcement:{
-      enabled:true,badge:"效果预览",message:"服务人数为展示样例，仅供预览",
+      enabled:true,badge:"效果预览",message:"仅供浏览，暂不支持下单",
       theme:"muse-blue",dismissible:true,updatedAt:1
     }});
     if (pathname.startsWith("/api/")) return Response.json({stock:{},items:[]});

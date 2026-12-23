@@ -29,12 +29,15 @@ function Laurel() {
 
 export function ServicePreview() {
   return <div className="service-preview">
-    <Laurel />
-    <div className="service-count">
-      <span>已服务</span>
-      <strong>1,000</strong>
-      <span>人</span>
+    <div className="service-milestone">
+      <Laurel />
+      <div className="service-count">
+        <span>已服务</span>
+        <strong>44</strong>
+        <span>位客户</span>
+      </div>
+      <Laurel />
     </div>
-    <Laurel />
+    <small>按已完成订单的收件邮箱去重</small>
   </div>;
 }
