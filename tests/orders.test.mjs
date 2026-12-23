@@ -1508,6 +1508,30 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.deepEqual([supplierPurchases,leadxusOrders.size],before);
   });
 
+  await t.test("分类排序校验、持久化与私有货源备注隔离", async () => {
+    const url = "/api/admin/catalog-preferences";
+    const catalog = (await call("/api/admin/catalog",undefined,session)).data;
+    const note = "仅店主采购测试";
+    for (const section of ["Muse","Muse Token","GPT","Gemini"]) {
+      const keys = catalog.products.filter(p=>p.category===section).map(p=>p.key).reverse();
+      assert.ok(keys.length);
+      const input = {action:"order",section,keys};
+      assert.equal((await call(url,input)).status,401);
+      assert.equal((await call(url,{...input,keys:[...keys,keys[0]]},session)).status,409);
+      assert.equal((await call(url,{...input,keys:["unknown"]},session)).status,409);
+      assert.equal((await call(url,input,session)).status,200);
+      assert.deepEqual((await call("/api/catalog/custom")).data.displayOrder[section],keys);
+    }
+    const input = {action:"note",key:"museWarranty",note};
+    assert.equal((await call(url,input)).status,401);
+    assert.equal((await call(url,{...input,note:"a".repeat(2001)},session)).status,400);
+    assert.equal((await call(url,input,session)).status,200);
+    const data = (await call("/api/admin/catalog",undefined,session)).data;
+    assert.equal(data.products.find(p=>p.key===input.key).sourceNote,note);
+    assert.ok(!JSON.stringify((await call("/api/catalog/custom")).data).includes(note));
+    assert.equal((await call(url,{...input,note:""},session)).status,200);
+  });
+
   for (const [plan, price, warranty] of [
     ["month", 12800, /剩余天数退差价/],
     ["ultra", 64800, /Ultra 5X/],
@@ -1525,6 +1549,9 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const order = (await call("/api/orders",input)).data;
       assert.equal(order.amountCents,price);
       assert.equal((await call("/api/orders",input)).data.id,order.id);
+      const note = "店主专用采购入口";
+      assert.equal((await call("/api/admin/catalog-preferences",{action:"note",key:input.planId,note},session)).status,200);
+      assert.equal((await call("/api/admin/delivery-files?orderId="+order.id,undefined,session)).data.sourceNote,note);
       const delivery = {id:order.id,goodsNo:"手工交付",card:"TEST-MONTH"};
       const send = () => call("/api/admin/send-delivery",delivery,session);
       assert.equal((await send()).status,409);
@@ -1534,6 +1561,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const mail = sentMessages.findLast(m => m.to === input.email);
       assert.match(mail.text,/TEST-MONTH/);
       assert.match(mail.text,warranty);
+      assert.ok(!JSON.stringify(mail).includes(note));
       assert.equal(supplierPurchases,before);
       await db.prepare("DELETE FROM custom_products WHERE id=?").bind(offer.id).run();
     });
