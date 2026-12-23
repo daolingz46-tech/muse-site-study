@@ -450,9 +450,20 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [requestError, setRequestError] = useState("");
   const requestId = useRef("");
   const proProducts = customProducts.filter(item => item.category === "GPT" && item.title === "GPT Pro 100 美元档 · 30 天直充");
+  const monthlyTerms = [
+    { title: "独享月卡", body: "Google AI Pro 个人订阅 1 个月，非家庭组。可用于 Gemini 对话、文档分析和编程辅助。模型、额度和附加权益以 Google 账号实际显示为准。" },
+    { title: "兑换条件", body: "仅限没有有效会员的个人 Google 账号，不能叠加。请先确认所在地区及账号可用。曾试用或参加优惠的账号可能有权益限制。" },
+    { title: "手动发货", body: "店主核款后将卡密和兑换教程发至收件邮箱，请自行兑换。无需提供账号密码或验证码。" },
+    { title: "订阅质保 30 天", body: "质保期内掉订阅，按剩余天数退差价。账号封禁不在质保范围。Antigravity 的地区、网络和登录验证问题不属于订阅售后，请先确认能正常登录。" },
+  ];
+  const geminiProducts = customProducts.filter(item => item.category.toLowerCase() === "gemini");
+  const [selectedGemini, setSelectedGemini] = useState<(typeof customProducts)[number] | null>(null);
+  const monthly = isGemini ? selectedGemini : null;
+  const geminiPlanId = monthly ? "custom:" + monthly.id : geminiPro.id;
+  const geminiThreePrice = geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents;
   const claudeProducts = customProducts.filter(item => item.category.toLowerCase() === "claude");
   const claudeOffers = claudeProducts.filter(item => (/kyc|门户验证/i.test(item.title) ? 0 : 1) === claudeIndex);
-  const otherProducts = customProducts.filter(item => !proProducts.includes(item) && !claudeProducts.includes(item));
+  const otherProducts = customProducts.filter(item => !proProducts.includes(item) && !claudeProducts.includes(item) && !geminiProducts.includes(item));
   const displayedGptPlans = [
     ...gptPlans,
     ...proProducts.map(item => ({
@@ -491,7 +502,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const isOld = product === "muse" && accountPlan === museOld.id;
   const isLimited = product === "muse" && accountPlan === muse310.id;
   const isToken = product === "muse-token";
-  const productTitle = isOld ? museOld.title : isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? geminiPro.title : product === "gmail" ? gmailAccount.title : product === "mail" ? "Mail.com · 邮箱账号" : usesPlan ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
+  const productTitle = isOld ? museOld.title : isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? (monthly?.title ?? geminiPro.title) : product === "gmail" ? gmailAccount.title : product === "mail" ? "Mail.com · 邮箱账号" : usesPlan ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
   let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = isLimited ? [{ title: "绝版号 · 无封号记录超稳老号", body: muse310.guide }] : isOld ? [
     { title: "超稳老号", body: "已过风控期，零封号记录。封号可补，请保留订单号联系售后。" },
     { title: "商品内容", body: `每份包含 1 个自带 10 亿 Token 的老号。${oldInviteLimit}。充值卡需另购。` },
@@ -503,7 +514,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       { title: "邮件交付", body: "核实收款后，商品凭据将发送到收件邮箱。请勿向客服发送密码或短信验证码。" },
     ];
   } else if (isGemini) {
-    purchaseTerms = geminiTerms;
+    purchaseTerms = monthly ? monthlyTerms : geminiTerms;
   } else if (isToken) {
     purchaseTerms = tokenTerms;
   } else if (product === "gmail") {
@@ -526,7 +537,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       { title: "交付与售后", body: "核实收款后发送卡密及对应说明。订阅异常可按货源售后规则处理，账号封禁或风控不在售后范围。" },
     ];
   }
-  const amountCents = isOld ? museOld.priceCents : isLimited ? muse310.priceCents : isPhone ? codexPhone.priceCents : isGemini ? (geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents) : product === "gmail" ? gmailAccount.priceCents : product === "mail" ? 500 : usesPlan ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
+  const amountCents = isOld ? museOld.priceCents : isLimited ? muse310.priceCents : isPhone ? codexPhone.priceCents : isGemini ? (monthly?.priceCents ?? geminiThreePrice) : product === "gmail" ? gmailAccount.priceCents : product === "mail" ? 500 : usesPlan ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
   const feeCents = 0;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("alipay");
   const [accepted, setAccepted] = useState(false);
@@ -704,9 +715,13 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
 
   function submitDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const selectedKey = isPhone ? codexPhone.id : isGemini ? geminiPro.id : product === "gmail" ? "gmailAccount" :
+    const selectedKey = isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" :
       product === "mail" ? "mailCom" : isToken ? "token:" + selectedTokenPlan.label :
       usesPlan ? gptPlanId : accountPlan === "warranty" ? "museWarranty" : accountPlan;
+    if (monthly && !geminiProducts.some(item => item.id === monthly.id && item.priceCents === monthly.priceCents)) {
+      setError("商品已更新，请重新选择套餐。");
+      return;
+    }
     if (holds?.[selectedKey]) { setError(holds[selectedKey] === "soldOut" ? "该商品已售罄" : "该商品暂停销售"); return; }
     if (isPhone && stock[codexPhone.id] === false) { setError("接码商品暂时缺货，请稍后重试。"); return; }
     if (usesPlan && !isPhone && gptPlanId.startsWith("custom:") && !customProduct) { setError("该商品已下架，请重新选择商品。"); return; }
@@ -744,7 +759,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         if (!referralVerified) throw new Error("推广链接暂时无法验证，请检查网络后重试。");
         let referralCode = temporaryReferral.current;
         if (!referralCode) { try { referralCode = storedReferralCode(sessionStorage); } catch { /* Storage may be disabled. */ } }
-        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, referralCode, planId: isPhone ? codexPhone.id : isGemini ? geminiPro.id : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
+        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, referralCode, planId: isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
           expectedUnitPriceCents: isGemini ? geminiQuote : usesPlan && !isPhone ? customProduct?.priceCents : undefined,
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
@@ -761,7 +776,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   }
 
   const openOrder = useCallback((order: StoreOrder) => {
-    const targetProduct: Product = order.planId === geminiPro.id ? "gemini" : /^Claude /i.test(order.title) ? "claude" : order.product;
+    const targetProduct: Product = order.planId === geminiPro.id || /^Gemini Pro/i.test(order.title) ? "gemini" : /^Claude /i.test(order.title) ? "claude" : order.product;
     setSavedOrders(saveOrder(order));
     setActiveOrder(order);
     setPrevProduct(targetProduct);
@@ -977,10 +992,10 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             <div className="muse-subpanel-motion">
             <header className="muse-checkout-heading">
               {refContact && <button type="button" className="support-open" onClick={()=>setDialog("support")}>联系售后 <ArrowUpRight size={14}/></button>}
-              <h1 id="muse-showcase-title">{isClaude ? (claudeIndex ? "Claude Pro 代充" : "Claude KYC 门户验证") : isPhone ? "Codex 接码" : isGemini ? "Gemini Pro 3 个月" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
-              <p className="muse-subtitle">{isClaude ? (claudeIndex ? "1 个月 · 人工充值" : "邮件发送验证入口链接") : isPhone ? "独立商品 · 核款后邮件交付" : isGemini ? "兑换码（CDK） · 无需绑定付款卡" : product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 · 选择套餐"}</p>
+              <h1 id="muse-showcase-title">{isClaude ? (claudeIndex ? "Claude Pro 代充" : "Claude KYC 门户验证") : isPhone ? "Codex 接码" : isGemini ? "Gemini Pro" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
+              <p className="muse-subtitle">{isClaude ? (claudeIndex ? "1 个月 · 人工充值" : "邮件发送验证入口链接") : isPhone ? "独立商品 · 核款后邮件交付" : isGemini ? "选择订阅时长 · 邮箱交付" : product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 · 选择套餐"}</p>
             </header>
-            <div id="muse-checkout-form" className="muse-checkout-viewport muse-showcase">
+            <div id="muse-checkout-form" className="muse-checkout-viewport muse-showcase" data-gemini={isGemini || undefined}>
               {isClaude ? <>
                 {claudeOffers.map(item => (
                   <ProductOfferCard key={item.id} onBuy={openCheckout} saleState={stateFor("custom:" + item.id)}
@@ -990,10 +1005,20 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 ))}
                 {!claudeOffers.length && <p role="status">{catalogError ? "商品加载失败，正在重试…" : holds ? "此服务暂未上架" : "正在加载商品…"}</p>}
               </> : isGemini ? <>
-                <ProductOfferCard onBuy={openCheckout} saleState={stateFor(geminiPro.id)}
-                  title="Gemini Pro"
+                {geminiProducts.map(item => (
+                  <ProductOfferCard key={item.id} title={item.title} logo="gemini.svg" badge="手动发货"
+                    amountCents={item.priceCents} saleState={stateFor("custom:" + item.id)}
+                    details={[item.description, "核款后通过邮箱发送卡密和兑换教程"]}
+                    onChoose={() => setSelectedGemini(item)} onBuy={openCheckout} />
+                ))}
+                {geminiProducts.length > 0 && <details className="muse-product-summary">
+                  <summary>查看月卡权益、兑换条件与质保</summary>
+                  {monthlyTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
+                </details>}
+                <ProductOfferCard onBuy={openCheckout} onChoose={() => setSelectedGemini(null)} saleState={stateFor(geminiPro.id)}
+                  title={geminiPro.title}
                   logo="gemini.svg"
-                  amountCents={amountCents}
+                  amountCents={geminiThreePrice}
                   priceLabel={geminiEarlyPrice ? "早鸟价" : "正式价"}
                   details={[
                     "3 个月 Gemini Pro · 支持反重力（Antigravity）",
@@ -1007,7 +1032,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   scarce
                 />
                 <details className="muse-product-summary">
-                  <summary>查看兑换、账号条件与售后</summary>
+                  <summary>查看三个月兑换码的账号条件与售后</summary>
                   {geminiTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
                   <div><a href="https://antigravity.google/docs/plans/">Google Antigravity 官方权益说明</a></div>
                 </details>
@@ -1146,7 +1171,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   <input id="muse-email" type="email" placeholder="you@example.com" autoComplete="off" maxLength={254}
                     value={email} onChange={event => { setEmail(event.target.value); setError(""); }} />
                 </div>
-                  <p className="muse-field-hint">{isLimited ? "绝版账号、30 次 CDK 和兑换链接将发到此邮箱" : isGemini ? "兑换码和兑换地址将发送至此邮箱" : "交付资料将发送至此邮箱，请仔细核对"}</p>
+                  <p className="muse-field-hint">{isLimited ? "绝版账号、30 次 CDK 和兑换链接将发到此邮箱" : monthly ? "店主核款后将卡密和兑换说明发至此邮箱" : isGemini ? "兑换码和兑换地址将发送至此邮箱" : "交付资料将发送至此邮箱，请仔细核对"}</p>
               </div>
               <div className="muse-payment-row">
                 <label htmlFor="muse-quantity">购买数量</label>
@@ -1230,7 +1255,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-          </> : step === "notice" ? <PurchaseNotice support={refContact} title={isGemini ? geminiPro.title + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </> : step === "notice" ? <PurchaseNotice support={refContact} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
           </dialog>
         </section>
       </main>

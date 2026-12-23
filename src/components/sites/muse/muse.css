@@ -1536,3 +1536,5 @@ body:has(.muse-buy[open]) { overflow: hidden; }
 @media (max-width: 380px) {
   .muse-switch #tab-gpt { font-size: 9px; letter-spacing: -.25px; }
 }
+
+.muse-showcase[data-gemini] > .muse-product-summary + .muse-offer { margin-top: 14px; }
