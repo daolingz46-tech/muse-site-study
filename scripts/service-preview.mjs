@@ -15,7 +15,7 @@ const previewWorker = {
       return Response.json(await result.json(),{status:result.status});
     }
     if (pathname === "/api/announcement") return Response.json({announcement:{
-      enabled:true,badge:"效果预览",message:"每 8 元折算 1 人次 · 含模拟增长",
+      enabled:true,badge:"效果预览",message:"切换商品分类，查看不同 AI 的定位",
       theme:"muse-blue",dismissible:true,updatedAt:1
     }});
     if (pathname.startsWith("/api/")) return Response.json({stock:{},items:[]});
