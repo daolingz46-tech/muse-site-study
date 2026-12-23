@@ -2833,7 +2833,13 @@ const worker = {
           source.headers.delete("If-None-Match");
           source.headers.delete("If-Modified-Since");
         }
-        const asset = await env.ASSETS.fetch(source);
+        let asset = await env.ASSETS.fetch(source);
+        if (asset.status === 404 && request.method === "GET" && (documentRequest || request.headers.get("Accept")?.includes("text/html"))) {
+          const missing = await env.ASSETS.fetch(new Request(new URL("/404/", url)));
+          if (missing.ok && missing.headers.get("Content-Type")?.startsWith("text/html")) {
+            asset = new Response(missing.body, {status:404, headers:missing.headers});
+          }
+        }
         const headers = new Headers(asset.headers);
         const publicPaths = new Set(["", "/account", "/token", "/gpt", "/mail", "/gmail", "/gemini", "/claude", "/guides/muse-account", "/guides/muse-token"]);
         const sensitiveQuery = [...url.searchParams.keys()].some(key => /^(order|orderId|token|receipt|receipts|payment|session|code)$/i.test(key));
