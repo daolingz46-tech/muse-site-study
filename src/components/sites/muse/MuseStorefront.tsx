@@ -64,15 +64,16 @@ type ProductOfferCardProps = {
   badge?: string;
   scarce?: boolean;
   onBuy: () => void;
+  pausedLabel?: string;
   saleState?: "soldOut" | "paused" | "checking";
   unavailable?: string;
   limited?: boolean;
   onChoose?: () => void;
 };
 
-function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, onChoose }: ProductOfferCardProps) {
+function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, pausedLabel, onChoose }: ProductOfferCardProps) {
   if (saleState) {
-    unavailable = saleState === "checking" ? "正在确认库存" : saleState === "soldOut" ? "已售罄" : "暂停销售";
+    unavailable = saleState === "checking" ? "正在确认库存" : saleState === "soldOut" ? "已售罄" : pausedLabel ?? "暂停销售";
     badge = unavailable;
     status = undefined;
     scarce = recommended = false;
@@ -474,7 +475,10 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const claudeProducts = customProducts.filter(item => item.category.toLowerCase() === "claude");
   const sortedClaude = byDisplayOrder(claudeProducts,displayOrder.Claude,item=>"custom:"+item.id);
   const claudeTabs = displayOrder.Claude && sortedClaude.length && !/kyc|门户验证/i.test(sortedClaude[0].title) ? [1,0] : [0,1];
-  const claudeIndex = chosenClaude ?? claudeTabs[0];
+  const kycProducts = claudeProducts.filter(item=>/kyc|门户验证/i.test(item.title));
+  const onlyTopup = kycProducts.length > 0 && kycProducts.every(item=>holds?.["custom:"+item.id]==="paused")
+    && claudeProducts.some(item=>!kycProducts.includes(item) && !holds?.["custom:"+item.id]);
+  const claudeIndex = chosenClaude ?? (onlyTopup ? 1 : claudeTabs[0]);
   const claudeOffers = sortedClaude.filter(item => (/kyc|门户验证/i.test(item.title) ? 0 : 1) === claudeIndex);
   const otherProducts = customProducts.filter(item => !proProducts.includes(item) && !claudeProducts.includes(item) && !geminiProducts.includes(item) && item.category.toUpperCase() !== "GPT");
   const displayedGptPlans = [
@@ -1008,15 +1012,15 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             <div className="muse-subpanel-motion">
             <header className="muse-checkout-heading">
               {refContact && <button type="button" className="support-open" onClick={()=>setDialog("support")}>联系售后 <ArrowUpRight size={14}/></button>}
-              <h1 id="muse-showcase-title">{isClaude ? (claudeIndex ? "Claude Pro 代充" : "Claude KYC 门户验证") : isPhone ? "Codex 接码" : isGemini ? "Gemini 订阅" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
-              <p className="muse-subtitle">{isClaude ? (claudeIndex ? "1 个月 · 人工充值" : "邮件发送验证入口链接") : isPhone ? "独立商品 · 核款后邮件交付" : isGemini ? "选择订阅时长 · 邮箱交付" : product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 · 选择套餐"}</p>
+              <h1 id="muse-showcase-title">{isClaude ? (claudeIndex ? "Claude Pro 代充" : "Claude KYC 验证") : isPhone ? "Codex 接码" : isGemini ? "Gemini 订阅" : product === "gmail" ? "Gmail 邮箱" : product === "mail" ? "Mail.com 邮箱" : product === "gpt" ? "GPT 账号与代充" : isToken ? "Muse Token 充值" : "Muse AI 账号"}</h1>
+              <p className="muse-subtitle">{isClaude ? (claudeIndex ? "1 个月 · 人工充值" : "请核对验证类型 · 本人在官方页面完成验证") : isPhone ? "独立商品 · 核款后邮件交付" : isGemini ? "选择订阅时长 · 邮箱交付" : product === "gmail" ? "谷歌邮箱成品号 · 邮件交付" : product === "mail" ? "邮箱账号 · 邮件交付" : product === "gpt" ? "选择商品 · 邮箱交付" : isToken ? "Token 充值 · 不含账号" : "成品账号 · 选择套餐"}</p>
             </header>
-            <div id="muse-checkout-form" className="muse-checkout-viewport muse-showcase" data-gemini={isGemini || undefined}>
+            <div id="muse-checkout-form" className="muse-checkout-viewport muse-showcase" data-gemini={isGemini || undefined} data-claude={isClaude || undefined}>
               {isClaude ? <>
                 {claudeOffers.map(item => (
                   <ProductOfferCard key={item.id} onBuy={openCheckout} saleState={stateFor("custom:" + item.id)}
                     title={item.title} logo="claude.svg" amountCents={item.priceCents}
-                    badge={claudeIndex ? "人工代充" : "邮件交付"}
+                    badge={claudeIndex ? "人工代充" : "邮件交付"} pausedLabel={claudeIndex ? undefined : "敬请期待"}
                     details={[item.description]} onChoose={() => setGptPlanId("custom:" + item.id)} />
                 ))}
                 {!claudeOffers.length && <p role="status">{catalogError ? "商品加载失败，正在重试…" : holds ? "此服务暂未上架" : "正在加载商品…"}</p>}

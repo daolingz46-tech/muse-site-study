@@ -2235,6 +2235,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   await t.test("店主管理售罄与暂停，Claude 单价和既有订单保持一致",async()=>{
     await db.prepare("DELETE FROM rate_limits").run();
     for (const sql of readFileSync("scripts/launch-claude.sql","utf8").split(";").filter(s=>s.trim())) await db.prepare(sql).run();
+    for (const sql of readFileSync("scripts/launch-claude-korea.sql","utf8").split(";").filter(s=>s.trim())) await db.prepare(sql).run();
     const url="/api/admin/product-sale-state", gemini="geminiPro3m";
     const change=(key,state)=>call(url,{key,state},session);
     const buy=(planId,extra={})=>call("/api/orders",{product:"gpt",planId,email:"service@example.com",
@@ -2250,10 +2251,15 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const {items,holds}=(await call("/api/catalog/custom")).data;
     assert.equal(holds[gemini],"soldOut");
     const offers=items.filter(p=>p.category==="Claude");
-    assert.deepEqual(offers.map(p=>p.priceCents),[9000,15900]);
+    assert.deepEqual(offers.map(p=>p.priceCents),[9000,14000,15900]);
     for (const offer of offers) {
       const key="custom:"+offer.id, requestId=randomUUID();
-      const stalePrice = offer.priceCents === 9000 ? 900 : 1;
+      if (offer.title.includes("KYC")) {
+        assert.equal(holds[key],"paused");
+        assert.equal((await buy(key)).status,409);
+        assert.equal((await change(key,"normal")).status,200);
+      } else assert.equal(holds[key],undefined);
+      const stalePrice = offer.priceCents === 14000 ? 9000 : 1;
       assert.equal((await buy(key,{expectedUnitPriceCents:stalePrice})).status,409);
       const first=await buy(key,{requestId,expectedUnitPriceCents:offer.priceCents});
       assert.equal(first.status,201);

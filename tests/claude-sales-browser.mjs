@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright";
 
-const browser=await chromium.launch({channel:"chrome"});
+const browser=await chromium.launch({channel:"msedge"});
 try {
   for(const width of [375,1280,320,1091]){
     const page=await browser.newPage({viewport:{width,height:850},serviceWorkers:"block"});
@@ -11,9 +11,10 @@ try {
     const errors=[];
     page.on("pageerror",error=>errors.push(error.message));
     const items=["Claude KYC 门户验证","Claude Pro 代充 · 1 个月"].map((title,i)=>({
-      id:String(i),title,category:"Claude",priceCents:i?15900:9000,description:i?"店主通过邮件联系":"邮件发送验证入口链接"
+      id:String(i),title,category:"Claude",priceCents:i?15900:14000,description:i?"店主通过邮件联系":"邮件发送验证入口链接"
     }));
-    const holds={geminiPro3m:"soldOut"};
+    items.push({id:"2",title:"Claude KYC · 韩国 Persona",category:"Claude",priceCents:9000,description:"邮件指导本人验证"});
+    const holds={geminiPro3m:"soldOut","custom:0":"paused","custom:2":"paused"};
     const summary={total:0,awaiting:0,processing:0,completed:0,revenueCents:0,todayCents:0};
     await page.route("**/*",route=>{
       const req=route.request(),path=new URL(req.url()).pathname;
@@ -48,14 +49,15 @@ try {
     assert.deepEqual(await page.locator(".muse-switch a").allTextContents(),["Muse","ChatGPT","Gemini","Claude","Mail","Gmail"]);
     assert.ok(await page.locator("#tab-claude img").evaluate(img=>img.naturalWidth>0));
     assert.ok(await page.locator(".muse-switch a").evaluateAll(nodes=>nodes.every(el=>el.scrollWidth<=el.clientWidth+1)),"nav overflow "+width);
-    for(const [i,item] of items.entries()){
-      if(i) await page.locator("#claude-section-1").click();
-      await page.getByText(item.title,{exact:false}).last().waitFor();
-      await check();
-      await buy.click();
-      await page.locator("form.muse-checkout-viewport").waitFor();
-      assert.ok((await page.locator("form.muse-checkout-viewport").innerText()).includes("¥"+(item.priceCents/100).toFixed(2)));
-      await page.getByRole("button",{name:"关闭下单窗口"}).click();
+    await page.getByRole("button",{name:/立即下单.*Pro 代充/}).click();
+    assert.ok((await page.locator("dialog.muse-buy").innerText()).includes("¥159"));
+    await page.keyboard.press("Escape");
+    await page.locator("#claude-section-0").click();
+    await check();
+    for (const item of [items[0],items[2]]) {
+      const card=page.locator(".muse-offer").filter({hasText:item.title});
+      assert.ok((await card.innerText()).includes("¥"+item.priceCents/100));
+      assert.ok(await card.getByRole("button",{name:/敬请期待/}).isDisabled());
     }
     await page.locator("#tab-gemini").click();
     await page.getByRole("button",{name:/已售罄.*Gemini/}).waitFor();
@@ -70,7 +72,7 @@ try {
       assert.equal(await select.inputValue(),value);
     }
     await go("gemini");
-    await page.getByRole("button",{name:/立即下单交付.*Gemini/}).waitFor();
+    await page.getByRole("button",{name:/立即下单.*Gemini/}).waitFor();
     assert.ok(await buy.isEnabled());
     await page.close();
     console.log("OK",width);
