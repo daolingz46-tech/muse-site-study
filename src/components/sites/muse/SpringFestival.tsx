@@ -1,5 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
-import { Snowflake } from "lucide-react";
+import { useState, type CSSProperties } from "react";
 import type { storeTabs } from "@/lib/store-tabs";
 
 type Brand = (typeof storeTabs)[number]["id"];
@@ -129,25 +128,9 @@ const flakes = Array.from({ length: 76 }, (_, i) => ({
 } as CSSProperties));
 
 export function Snowfall() {
-  const [paused, setPaused] = useState(false);
-  useEffect(() => {
-    try {
-      if (localStorage.getItem("muse-pause-snow") === "1") queueMicrotask(() => setPaused(true));
-    } catch { /* Private browsing may block storage. */ }
-  }, []);
-
-  return <>
-    <div className="spring-snow" aria-hidden="true" hidden={paused}>
-      {flakes.map((style, i) => <i key={i} style={style}/>)}
-    </div>
-    <button type="button" className="spring-toggle" aria-label="飘雪" aria-pressed={!paused}
-      title={paused ? "开启飘雪" : "关闭飘雪"} onClick={() => {
-        setPaused(!paused);
-        try { localStorage.setItem("muse-pause-snow", paused ? "0" : "1"); } catch { /* Use in-memory state. */ }
-      }}>
-      <Snowflake size={16} aria-hidden="true"/><span>飘雪</span>
-    </button>
-  </>;
+  return <div className="spring-snow" aria-hidden="true">
+    {flakes.map((style, i) => <i key={i} style={style}/>)}
+  </div>;
 }
 
 export function SpringScene() {

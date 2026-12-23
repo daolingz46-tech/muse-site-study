@@ -1,5 +1,5 @@
 /* The server selects a skin for the first paint. Keep the classic layout intact. */
-html:not([data-skin="goat"]) :is(.spring-snow,.spring-toggle,.spring-scene,.spring-window,.spring-mark,.spring-greeting) {
+html:not([data-skin="goat"]) :is(.spring-snow,.spring-scene,.spring-window,.spring-mark,.spring-greeting) {
   display: none !important;
 }
 html[data-skin="goat"] {

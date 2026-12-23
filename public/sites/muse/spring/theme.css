@@ -130,24 +130,6 @@
 }
 .spring-snow i:nth-child(3n) { opacity: .64; }
 .spring-snow i:nth-child(5n) { filter: blur(1.4px); }
-.spring-toggle {
-  order: 1;
-  position: relative;
-  border: 1px solid #e2ac85;
-  background: #fff8eaab;
-  border-radius: 24px;
-  color: #9b3023;
-  font-size: 12px;
-  font-weight: 600;
-  margin-top: 14px;
-  padding: 7px 14px;
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  cursor: pointer;
-}
-.spring-toggle[aria-pressed=false] { color: #73584c; background: transparent; text-decoration: line-through; }
-.spring-toggle:hover { background: white; }
 @keyframes snow-fall {
   50% { transform: translate3d(var(--drift), 51vh, 0); }
   to { transform: translate3d(0, calc(100vh + 20px), 0); }
@@ -158,7 +140,7 @@
   .spring-charm { animation-duration: 2.1s; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spring-toggle, .spring-snow, .spring-snow i { display: none; animation: none; }
+  .spring-snow, .spring-snow i { display: none; animation: none; }
   :where(html[data-skin="goat"]) .spring-shop .muse-stage-halo { animation: none; }
 }
 
@@ -210,8 +192,7 @@
   .spring-bough, .spring-bough:last-child { top: -15px; width: min(22vw, 102px); }
   .spring-bough i { width: 51%; }
   .spring-bough:last-child i { left: 10%; width: 44%; }
-  .spring-toggle { position: absolute; right: 0; bottom: 66px; width: 34px; height: 34px; padding: 0; justify-content: center; }
-  .spring-toggle span, .spring-snow i:nth-child(n+36) { display: none; }
+  .spring-snow i:nth-child(n+36) { display: none; }
 }
 @media (max-width: 360px) {
   :where(html[data-skin="goat"]) .spring-shop .muse-header { width: calc(100% - 18px); }
