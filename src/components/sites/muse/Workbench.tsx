@@ -348,33 +348,38 @@ export function Workbench() {
   const signedOut = auth === "login";
   useEffect(() => {
     if (signedOut) return;
-    let running=false;
-    const refresh = () => {
-      if(document.hidden || running) return;
-      running=true;
-      void load().finally(()=>{running=false;});
-    };
-    const initial = window.setTimeout(refresh, 0);
-    const timer = window.setInterval(refresh, 5000);
-    document.addEventListener("visibilitychange", refresh);
-    return () => { window.clearTimeout(initial); window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [load, signedOut]);
-  useEffect(() => {
-    if (auth !== "ready" || onFirstPage) return;
-    let active = true;
-    const checkOrders = async () => {
+    let active = true, busy = false;
+    let stamp: number | undefined, lastFull = 0;
+    const refreshOrders = async (force: boolean) => {
       try {
-        const data: Result = await api("orders?page=0");
-        if (!active) return;
-        if (notifyOrders(data)) void load();
-      } catch { /* 主订单列表会显示连接错误；下一轮继续检查。 */ }
+        if (!force && Date.now()-lastFull < 60000) {
+          const change: {stamp:number} = await api("orders-updated");
+          if (!active || change.stamp === stamp) return;
+          stamp = change.stamp;
+        }
+        if (!onFirstPage && auth === "ready") {
+          const latest: Result = await api("orders?page=0");
+          if (active) notifyOrders(latest);
+        }
+      } catch {
+        // Let the normal list request handle login expiry and connection errors.
+        stamp = undefined;
+      }
+      if (!active) return;
+      lastFull = Date.now();
+      await load();
     };
-    void checkOrders();
-    const timer = window.setInterval(() => { if (!document.hidden) void checkOrders(); }, 5000);
-    const visible = () => { if (!document.hidden) void checkOrders(); };
+    const refresh = async (force = false) => {
+      if (!active || document.hidden || busy) return;
+      busy = true;
+      try { await refreshOrders(force); } finally { busy = false; }
+    };
+    const visible = () => void refresh(true);
+    const initial = window.setTimeout(visible, 0);
+    const timer = window.setInterval(() => void refresh(), 5000);
     document.addEventListener("visibilitychange", visible);
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [auth, load, notifyOrders, onFirstPage]);
+    return () => { active = false; window.clearTimeout(initial); window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
+  }, [auth, load, notifyOrders, onFirstPage, signedOut]);
   useEffect(() => {
     if (auth !== "ready" || section !== "stats") return;
     let active = true;

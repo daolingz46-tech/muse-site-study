@@ -809,9 +809,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         const identifier = orderNumber.trim();
         const saved = readSavedOrders().find(r => r.code === identifier || r.id === identifier);
         if (saved) { openOrder(await lookupStoreOrder(saved.id, saved.token)); return; }
-        const found = await findStoreOrder(identifier);
-        if (found.kind === "full") openOrder(found.order);
-        else setOrderSummary(found);
+        setOrderSummary(await findStoreOrder(identifier));
       }
       catch (cause) { setOrderError(cause instanceof Error ? cause.message : "订单查询失败，请联系支持。"); }
       finally { setQueryingOrder(false); }
@@ -1265,12 +1263,12 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             <form className="muse-order-lookup" onSubmit={queryOrder}>
               <label htmlFor="muse-order-number">4 位订单码 / 订单编号</label>
               <input id="muse-order-number" placeholder="任选一个填写，例如 0123" maxLength={64} autoComplete="off" autoCapitalize="off" spellCheck={false} value={orderNumber} onChange={event => { setOrderNumber(event.target.value); setOrderSummary(null); }}/>
-              <p>只需填写其中一个，无需另外复制查询口令。当前浏览器会自动保存最近的订单入口。</p>
+              <p>任选一个查询订单状态。原下单浏览器可通过已保存的订单凭证查看详情。</p>
               <button className="muse-primary" type="submit" disabled={queryingOrder}>{queryingOrder ? "查询中…" : "查询订单"} <ArrowRight size={16}/></button>
             </form>
             </details>
             {orderError && <p className="muse-error" role="alert">{orderError}</p>}
-            {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {{ pending: "待付款", reported: "等待核实到账", processing: "已收款，处理中", complete: "订单已完成", expired: "订单已超时", cancelled: "订单已取消" }[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>成品账号卡密会发到下单邮箱；订单状态可在原下单浏览器或用完整订单编号查询。{!orderSummary.support && "需要协助请联系 QQ："+supportQQ+"。"}</p>{orderSummary.support && <SupportContact contact={orderSummary.support}/>} </div>}
+            {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {{ pending: "待付款", reported: "等待核实到账", processing: "已收款，处理中", complete: "订单已完成", expired: "订单已超时", cancelled: "订单已取消" }[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>如需查看发货内容，请在上方验证下单邮箱。{!orderSummary.support && "需要协助请联系 QQ："+supportQQ+"。"}</p>{orderSummary.support && <SupportContact contact={orderSummary.support}/>} </div>}
             {savedOrders.length > 0 ? <div className="muse-saved-orders"><h3>已保存的订单 · 无需复制</h3>{savedOrders.map(saved => <button key={saved.id} type="button" onClick={async () => { try { openOrder(await lookupStoreOrder(saved.id, saved.token)); } catch { setOrderError("订单暂时无法打开，请稍后重试"); } }}><ShoppingBag size={14}/><span>{saved.code} · {saved.title}</span><ArrowRight size={15}/></button>)}</div> : <RecentOrders orders={orders} onOpen={openOrder}/>}
           </>}
       </dialog>}
