@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerE
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
+import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
 import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
@@ -824,8 +824,16 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const isMuseGroup = activeTopTab === "muse";
 
   return (
-    <div className={`muse-storefront${hasAnnouncement ? " has-announcement" : ""}`}>
+    <div onPointerMove={event => {
+      if (event.pointerType !== "mouse" || !(event.target instanceof Element)) return;
+      const control = event.target.closest<HTMLElement>(".partner-entry,.muse-orders-link,.muse-offer,.muse-announcement-cta,.muse-primary");
+      if (!control) return;
+      const rect = (control.querySelector(".muse-buy-action") ?? control).getBoundingClientRect();
+      control.style.setProperty("--hot", Math.min(100, Math.max(0, (event.clientX - rect.left) * 100 / rect.width)) + "%");
+    }} className={`muse-storefront${hasAnnouncement ? " has-announcement" : ""}`}>
       <AnnouncementBar onSelectProduct={selectProduct} onVisibilityChange={setHasAnnouncement} />
+      <style href="partner-navigation" precedence="high">{"@view-transition{navigation:auto}"}</style>
+      <link rel="stylesheet" href={assetBase + "/partner/motion.css"} precedence="high" />
       <header className="muse-header">
         <Link className="muse-wordmark" href="/" aria-label={`${storeName}首页`} draggable={false} onDragStart={event => event.preventDefault()}>
           <Image src={assetBase + "/sites/muse/store-logo.png"} width={34} height={34} alt="" draggable={false} />
@@ -862,6 +870,16 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             );
           })}
         </div>
+        <a className="partner-entry" href={assetBase + "/partner/"} onClick={event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          const rect = event.currentTarget.querySelector("svg")?.getBoundingClientRect();
+          if (!rect) return;
+          try {
+            sessionStorage.setItem("portal", (rect.x + rect.width / 2) + "px " + (rect.y + rect.height / 2) + "px");
+          } catch { /* The transition has a default origin when storage is unavailable. */ }
+        }}>
+          <Gem size={17} aria-hidden="true" />合伙人
+        </a>
         <button className="muse-orders-link" type="button" onClick={() => { setOrderError(""); setOrderSummary(null); setDialog("orders"); }}>
           <Mail size={17} /> <span>邮箱查订单</span>
         </button>
