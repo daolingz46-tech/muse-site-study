@@ -1538,3 +1538,5 @@ body:has(.muse-buy[open]) { overflow: hidden; }
 }
 
 .muse-showcase[data-gemini] > .muse-product-summary + .muse-offer { margin-top: 14px; }
+
+.muse-showcase[data-claude] > .muse-offer + .muse-offer { margin-top:14px; }
