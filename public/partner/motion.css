@@ -17,22 +17,22 @@
 html.partner-page::view-transition-old(root){animation:none;mix-blend-mode:normal}
 html.partner-page::view-transition-new(root){animation:portal .54s cubic-bezier(.45,0,.18,1) both;mix-blend-mode:normal}
 @keyframes portal{from{clip-path:circle(0 at var(--origin,82% 12%))}to{clip-path:circle(145vmax at var(--origin,82% 12%))}}
-body :is(.muse-header .partner-entry,.muse-storefront .muse-orders-link,.muse-storefront .muse-buy-action:enabled,.muse-storefront .muse-primary,.muse-announcement .muse-announcement-cta,.muse-storefront .muse-reward-action,.actions .btn,dialog .btn){
+body :is(.muse-header .partner-entry,.muse-storefront .muse-orders-link,.muse-storefront .muse-buy-action:enabled,.muse-storefront .muse-primary,.muse-storefront .muse-reward-action,.actions .btn,dialog .btn){
 --top:#498bff;--base:#114ad5;--edge:#103bab;--shadow:#144de63d;
 position:relative;isolation:isolate;overflow:hidden;
 background:radial-gradient(ellipse 70px 35px at var(--hot,32%) 0%,#ffffff54,transparent),linear-gradient(175deg,var(--top),var(--base) 82%)!important;
 box-shadow:inset 0 1px 1px #ffffffb8,inset 0 -1px 2px #00174433,inset 0 0 0 1px #ffffff30,0 3px 0 var(--edge),0 7px 14px var(--shadow)!important;
 transition:translate .32s cubic-bezier(.22,1.6,.3,1),scale .32s cubic-bezier(.22,1.6,.3,1),box-shadow .18s,filter .2s;touch-action:manipulation}
-body :is(.muse-header a.partner-entry,article+article .actions .btn){--top:#9967ff;--base:#5522c9;--edge:#391692;--shadow:#5d2ace40}
-body .muse-announcement a.muse-announcement-cta,body .muse-announcement button.muse-announcement-cta{--top:#fff3a4;--base:#ffc52b;--edge:#d78d0b;--shadow:#54300436}
+body .muse-storefront .muse-header a.partner-entry,html.partner-page body article+article .actions .btn,html.partner-page body dialog.api .btn{--top:#9967ff;--base:#5522c9;--edge:#391692;--shadow:#5d2ace40}
+dialog [role=alert]{color:#a32038;margin-top:12px}dialog .btn:disabled{opacity:.65}dialog p{overflow-wrap:anywhere}
 body .muse-storefront .muse-buy-action:enabled svg{transition:translate .25s}
 body .muse-header .partner-entry:hover{transform:none}
 body :is(.muse-subtabs-indicator,.muse-switch-indicator,.muse-qty-btn,.back){box-shadow:inset 0 1px white,0 1px 2px #15326720,0 4px 9px #18356610;background:linear-gradient(white,#f5f8ff)}
 @media(hover:hover){
-body :is(.muse-header .partner-entry,.muse-orders-link,.muse-offer:hover .muse-buy-action:enabled,.muse-primary,.muse-announcement-cta,.btn):not(:disabled):hover,body .muse-offer:hover .muse-buy-action:enabled{translate:0 -2px;filter:brightness(1.07)}
+body :is(.muse-header .partner-entry,.muse-orders-link,.muse-offer:hover .muse-buy-action:enabled,.muse-primary,.btn):not(:disabled):hover,body .muse-offer:hover .muse-buy-action:enabled{translate:0 -2px;filter:brightness(1.07)}
 body .muse-offer:hover .muse-buy-action:enabled svg{translate:3px 0}
 }
-body :is(.muse-header .partner-entry,.muse-orders-link,.muse-primary,.muse-announcement-cta,.btn,.muse-qty-btn):not(:disabled):active,body .muse-storefront .muse-offer:active .muse-buy-action:enabled{scale:.97;translate:0 2px;transform:none;transition-duration:55ms;box-shadow:inset 0 2px 4px #09195038,0 1px 0 var(--edge,#bac9e1)!important}
+body :is(.muse-header .partner-entry,.muse-orders-link,.muse-primary,.btn,.muse-qty-btn):not(:disabled):active,body .muse-storefront .muse-offer:active .muse-buy-action:enabled{scale:.97;translate:0 2px;transform:none;transition-duration:55ms;box-shadow:inset 0 2px 4px #09195038,0 1px 0 var(--edge,#bac9e1)!important}
 body .muse-header .partner-entry svg{display:block}
 @media(max-width:355px){body .muse-header .partner-entry svg{width:13px}}
 .partner-page .hero>.prism{position:absolute;width:21%;height:auto;top:9%;right:12%;overflow:visible;filter:drop-shadow(0 14px 22px #385eff94);z-index:1}
@@ -50,13 +50,13 @@ body .muse-header .partner-entry svg{display:block}
 @media(prefers-reduced-motion:reduce){
 .partner-entry svg,.partner-page .hero>.prism{view-transition-name:none}
 ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
-body :is(.partner-entry,.muse-buy-action:enabled,.muse-primary,.muse-orders-link,.muse-announcement-cta,.btn,.prism,.partner-page .hero *,.cards article){animation:none!important;transition:none!important;translate:none!important;scale:1!important}
+body :is(.partner-entry,.muse-buy-action:enabled,.muse-primary,.muse-orders-link,.btn,.prism,.partner-page .hero *,.cards article){animation:none!important;transition:none!important;translate:none!important;scale:1!important}
 }
 body .muse-storefront .muse-reward-action{border-radius:22px;padding:7px 12px;color:white;flex-shrink:0}
 @media(max-width:480px){body .muse-storefront .muse-reward-action{padding:6px 8px;font-size:11px}}
 body .partner-page .hero svg.prism{opacity:1}
 body .muse-storefront .muse-primary:disabled{filter:grayscale(.6);opacity:.6;box-shadow:none!important}
-@media(prefers-reduced-motion:reduce){body :is(.muse-offer:hover .muse-buy-action:enabled,.muse-qty-btn,.btn,.partner-entry,.muse-announcement-cta,.muse-orders-link,.muse-primary){transform:none!important;translate:none!important;scale:1!important}}
+@media(prefers-reduced-motion:reduce){body :is(.muse-offer:hover .muse-buy-action:enabled,.muse-qty-btn,.btn,.partner-entry,.muse-orders-link,.muse-primary){transform:none!important;translate:none!important;scale:1!important}}
 @media(max-width:720px) and (prefers-reduced-motion:no-preference){
 body .partner-page .hero>.prism{opacity:1;animation:gemIn .62s cubic-bezier(.17,.84,.24,1.13) both;view-transition-name:none}
 body .partner-entry svg{view-transition-name:none}

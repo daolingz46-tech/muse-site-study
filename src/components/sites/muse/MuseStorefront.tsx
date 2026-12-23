@@ -93,9 +93,9 @@ function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, d
       {sales && <span className="muse-offer-sales">{sales}</span>}
     </span>}
     <button type="button" className="muse-buy-action" disabled={servicePreview || !!unavailable} aria-haspopup="dialog"
-      aria-label={(unavailable ?? "立即下单交付") + " · " + title}
+      aria-label={(unavailable ?? "立即下单") + " · " + title}
       onClick={() => { onChoose?.(); onBuy(); }}>
-      {unavailable ?? (servicePreview ? "预览中" : <>立即下单交付 <ArrowRight size={15} aria-hidden="true" /></>)}
+      {unavailable ?? (servicePreview ? "预览中" : <>立即下单 <ArrowRight size={15} aria-hidden="true" /></>)}
     </button>
   </article>;
 }

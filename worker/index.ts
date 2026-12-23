@@ -2813,6 +2813,23 @@ const worker = {
       }
       if (request.method !== "POST") throw new HttpError(405, "请求方式无效");
       const input = await body(request);
+      if (path === "/api/partner-application") {
+        await limit(env, request, "partner-application", 5, 3600);
+        const id = str(input.id, 36), email = str(input.email, 160), intro = str(input.intro, 120);
+        const channel = str(input.channel, 12), api = input.kind === "api";
+        const choices = api ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"];
+        if ((!api && input.kind !== "promotion") || !choices.includes(channel) ||
+            !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
+            !/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(email) || !intro || /[\r\n]/.test(intro)) {
+          throw new HttpError(400, "请核对申请资料");
+        }
+        const subject = api ? "合伙人申请 · API 接入" : "合伙人申请 · 推广合作";
+        const message = [subject, channel, intro, email].join("\n");
+        try {
+          await sendEmail(env, "partner:" + id, subject, "<p>" + escapeHtml(message).replaceAll("\n", "<br>") + "</p>", message);
+        } catch { throw new HttpError(502, "申请发送失败，请稍后重试"); }
+        return withCors(json({ ok: true }));
+      }
       if (path === "/api/product-request") {
         await limit(env, request, "product-request", 5, 3600);
         const message = str(input.message, 1000), id = str(input.id, 64);
