@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -68,10 +68,11 @@ type ProductOfferCardProps = {
   saleState?: "soldOut" | "paused" | "checking";
   unavailable?: string;
   limited?: boolean;
+  children?: React.ReactNode;
   onChoose?: () => void;
 };
 
-function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, pausedLabel, onChoose }: ProductOfferCardProps) {
+function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, pausedLabel, onChoose, children }: ProductOfferCardProps) {
   if (saleState) {
     unavailable = saleState === "checking" ? "正在确认库存" : saleState === "soldOut" ? "已售罄" : pausedLabel ?? "暂停销售";
     badge = unavailable;
@@ -90,7 +91,7 @@ function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, d
       <strong>¥{formatMoney(amountCents).replace(/\.00$/, "")}</strong>
       {priceLabel && <span>{priceLabel}</span>}
     </span>
-    <span className="muse-offer-details">{details.map(detail => <span key={detail}>{detail}</span>)}</span>
+    <div className="muse-offer-details">{details.map(detail => <span key={detail}>{detail}</span>)}{children}</div>
     {(status || sales) && <span className="muse-offer-meta">
       {status && <span>{status}</span>}
       {sales && <span className="muse-offer-sales">{sales}</span>}
@@ -922,7 +923,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       </header>
       <SpringScene />
 
-      <main className={isMuseGroup || usesPlan ? "muse-product-layout has-subtabs" : "muse-product-layout"} id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
+      <main className={isMuseGroup || usesPlan || isGemini ? "muse-product-layout has-subtabs" : "muse-product-layout"} id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
         <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
           <ServicePreview total={totalLabel} />
@@ -1027,21 +1028,19 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </> : isGemini ? <>
                 {byDisplayOrder([...geminiProducts, null],displayOrder.Gemini,
                   item=>item ? "custom:"+item.id : geminiPro.id).map(item=>item ? (
-                  <Fragment key={item.id}>
-                    <ProductOfferCard title={item.title} logo="gemini.svg" badge="手动发货"
+                  <ProductOfferCard key={item.id} title={item.title} logo="gemini.svg" badge="手动发货"
                       amountCents={item.priceCents} saleState={stateFor("custom:" + item.id)}
                       details={[item.description, "核款后通过邮箱发送兑换码和使用说明"]}
-                      onChoose={() => setSelectedGemini(item)} onBuy={openCheckout} />
+                      onChoose={() => setSelectedGemini(item)} onBuy={openCheckout}>
                     <details className="muse-product-summary">
                       <summary>查看{item.id === ultraId ? " Ultra 5X " : " Pro "}月卡兑换与质保</summary>
                       {(item.id === ultraId ? ultraTerms : monthlyTerms).map(term => (
                         <div key={term.title}><strong>{term.title}</strong><p>{term.body}</p></div>
                       ))}
                     </details>
-                  </Fragment>
+                  </ProductOfferCard>
                 ) : (
-                  <Fragment key={geminiPro.id}>
-                    <ProductOfferCard onBuy={openCheckout} onChoose={() => setSelectedGemini(null)} saleState={stateFor(geminiPro.id)}
+                  <ProductOfferCard key={geminiPro.id} onBuy={openCheckout} onChoose={() => setSelectedGemini(null)} saleState={stateFor(geminiPro.id)}
                       title={geminiPro.title}
                       logo="gemini.svg"
                       amountCents={geminiThreePrice}
@@ -1056,14 +1055,15 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                       ]}
                       status={geminiStatus}
                       scarce
-                    />
+                  >
                     <details className="muse-product-summary">
                       <summary>查看三个月兑换码的账号条件与售后</summary>
                       {geminiTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
                       <div><a href="https://antigravity.google/docs/plans/">Google Antigravity 官方权益说明</a></div>
                     </details>
-                  </Fragment>
+                  </ProductOfferCard>
                 ))}
+                {geminiProducts.length === 2 && <RamGreeting />}
               </> : product === "gmail" || product === "mail" ? <>
                 <ProductOfferCard onBuy={openCheckout} saleState={stateFor(product === "gmail" ? "gmailAccount" : "mailCom")}
                   title={product === "gmail" ? gmailAccount.title : "Mail.com 邮箱账号"}

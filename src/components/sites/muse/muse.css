@@ -1454,6 +1454,7 @@ body:has(.muse-buy[open]) { overflow: hidden; }
     grid-template-columns: minmax(0, 1fr) clamp(650px, 54vw, 740px);
     gap: 36px;
   }
+  .muse-showcase[data-gemini],
   .muse-showcase:has(> .is-limited),
   .muse-showcase .muse-token-plans {
     display: grid;
@@ -1537,6 +1538,24 @@ body:has(.muse-buy[open]) { overflow: hidden; }
   .muse-switch #tab-gpt { font-size: 9px; letter-spacing: -.25px; }
 }
 
-.muse-showcase[data-gemini] > .muse-product-summary + .muse-offer { margin-top: 14px; }
+.muse-showcase[data-gemini] .muse-offer-brand > span:first-of-type,
+.muse-showcase[data-gemini] .muse-offer-details > span { text-wrap: balance; }
+html .muse-storefront .muse-showcase[data-gemini] .muse-offer .muse-product-summary {
+  margin: 3px 0 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+@media (max-width: 1100px) {
+  .muse-showcase[data-gemini] .spring-greeting { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .muse-showcase[data-gemini] .spring-greeting i { animation: gemini-hop .65s ease-out; }
+}
+@keyframes gemini-hop {
+  0%, 100% { transform: rotate(-9deg); }
+  42% { transform: translateY(-12px) rotate(9deg); }
+  75% { transform: translateY(0) rotate(-12deg); }
+}
 
 .muse-showcase[data-claude] > .muse-offer + .muse-offer { margin-top:14px; }
