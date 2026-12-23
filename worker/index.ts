@@ -21,7 +21,7 @@ import { applyCommissionControl, type CommissionControlAction } from "./commissi
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
 
 type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
-type Env = TelegramOrderEnv & { ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type Env = TelegramOrderEnv & { notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -126,10 +126,14 @@ async function body(request: Request, maxSize = 8192): Promise<Record<string, un
 async function noteIncident(env: Env, kind: "login" | "purchase") {
   const now = Date.now();
   try {
-    await env.DB.prepare(`INSERT INTO rate_limits(key,hits,expiresAt) VALUES(?,1,?)
+    const incident = await env.DB.prepare(`INSERT INTO rate_limits(key,hits,expiresAt) VALUES(?,1,?)
       ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN expiresAt<=? THEN 1 ELSE hits+1 END,
-      expiresAt=CASE WHEN expiresAt<=? THEN excluded.expiresAt ELSE expiresAt END`)
-      .bind("incident:"+kind,now+900000,now,now).run();
+      expiresAt=CASE WHEN expiresAt<=? THEN excluded.expiresAt ELSE expiresAt END RETURNING hits,expiresAt`)
+      .bind("incident:"+kind,now+900000,now,now).first<{hits:number;expiresAt:number}>();
+    if (incident?.hits !== (kind==="login" ? 5 : 1)) return;
+    const queued = await env.DB.prepare("INSERT OR IGNORE INTO security_push_queue(kind,windowEnd,endpoint,nextAttemptAt) SELECT ?,?,endpoint,? FROM security_push_devices")
+      .bind(kind,incident.expiresAt,now).run();
+    if (queued.meta.changes) env.notifySecurity?.();
   } catch { console.error("incident_counter_failed"); }
 }
 
@@ -375,6 +379,33 @@ async function sendAgentPushes(env: Env) {
     } catch {await env.DB.prepare("UPDATE agent_push_outbox SET nextAttemptAt=? WHERE orderId=? AND agentId=? AND endpoint=? AND sentAt IS NULL").bind(Date.now()+Math.min(3600000,15000*2**Math.min(item.attempts,8)),item.orderId,item.agentId,item.endpoint).run();}
   }
 }
+async function sendSecurityPushes(env: Env) {
+  if (!env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY) return;
+  const now = Date.now();
+  await env.DB.prepare("DELETE FROM security_push_queue WHERE windowEnd<=?").bind(now).run();
+  const pending = await env.DB.prepare(`SELECT q.kind,q.windowEnd,q.endpoint,s.subscription
+    FROM security_push_queue q JOIN push_subscriptions s ON s.endpoint=q.endpoint
+    WHERE q.nextAttemptAt<=? AND q.windowEnd>? AND q.attempts<3 LIMIT 20`)
+    .bind(now,now).all<{kind:string;windowEnd:number;endpoint:string;subscription:string}>();
+  for (const item of pending.results) {
+    const id = [item.kind,item.windowEnd,item.endpoint] as const;
+    const claim = await env.DB.prepare(`UPDATE security_push_queue SET attempts=attempts+1,nextAttemptAt=?
+      WHERE kind=? AND windowEnd=? AND endpoint=? AND nextAttemptAt<=? AND attempts<3`)
+      .bind(now+60000,...id,now).run();
+    if (!claim.meta.changes) continue;
+    try {
+      const sub = pushSubscription(JSON.parse(item.subscription));
+      if (!sub || sub.endpoint !== item.endpoint) throw new Error("invalid_subscription");
+      const body = item.kind === "login" ? "工作台多次登录失败，请核实是否为本人操作。" : "采购保护已触发，请打开工作台核实。";
+      const res = await deliverPush(env,sub,"工作台安全提醒",body,"security:"+item.kind+":"+item.windowEnd);
+      if (res.ok || res.status === 404 || res.status === 410) {
+        await env.DB.prepare("DELETE FROM security_push_queue WHERE kind=? AND windowEnd=? AND endpoint=?").bind(...id).run();
+      }
+    } catch { console.error("security_push_failed"); }
+  }
+}
+
+
 async function sendOrderPushes(env: Env) {
   if (!env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY) return;
   const now = Date.now();
@@ -2145,7 +2176,21 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (!existing && (count?.total || 0) >= 5) throw new HttpError(409, "已连接 5 台设备，请联系支持清理旧设备");
     await env.DB.prepare("INSERT INTO push_subscriptions(endpoint,subscription,createdAt) VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET subscription=excluded.subscription")
       .bind(subscription.endpoint, JSON.stringify(subscription), Date.now()).run();
-    return json({ ok: true });
+    const enabled = await env.DB.prepare("SELECT 1 FROM security_push_devices WHERE endpoint=?").bind(subscription.endpoint).first();
+    return json({ ok:true, security:!!enabled });
+  }
+  if (path === "/api/admin/security-push" && request.method === "POST") {
+    const input = await body(request);
+    const endpoint = str(input.endpoint,2048);
+    if (!endpoint || typeof input.enabled !== "boolean") throw new HttpError(400,"请选择本机提醒方式");
+    if (input.enabled) {
+      const device = await env.DB.prepare("SELECT endpoint FROM push_subscriptions WHERE endpoint=?").bind(endpoint).first();
+      if (!device) throw new HttpError(409,"请先开启本机手机推送");
+      await env.DB.prepare("INSERT OR IGNORE INTO security_push_devices(endpoint) VALUES(?)").bind(endpoint).run();
+    } else {
+      await env.DB.prepare("DELETE FROM security_push_devices WHERE endpoint=?").bind(endpoint).run();
+    }
+    return json({security:input.enabled});
   }
   if (path === "/api/admin/push-test" && request.method === "POST") {
     await limit(env, request, "push-test", 10, 3600);
@@ -2846,7 +2891,10 @@ const worker = {
         for (const key of Object.keys(await saleHolds(env))) stock[key==="museWarranty"?"museAccount":key]=false;
         return withCors(json({ stock }, 200, {"Cache-Control":"no-store"}));
       }
-      if (path.startsWith("/api/admin/")) return withCors(await admin(env, request, path, syncTelegram));
+      if (path.startsWith("/api/admin/")) return withCors(await admin({
+        ...env,
+        notifySecurity: () => ctx.waitUntil(sendSecurityPushes(env).catch(() => console.error("security_queue_failed"))),
+      }, request, path, syncTelegram));
       if (path === "/api/catalog/custom" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(); return withCors(json({items:rows.results,holds:await saleHolds(env)},200,{"Cache-Control":"no-store"})); }
       if (path.startsWith("/api/agent/")) return withCors(await agentApi(env, request, path, ctx));
       if (path === "/api/traffic" && request.method === "POST") {
@@ -2960,6 +3008,7 @@ const worker = {
   async scheduled(_event: {scheduledTime: number}, env: Env) {
     await expire(env);
     await Promise.all([
+      sendSecurityPushes(env).catch(() => console.error("security_queue_failed")),
       syncTelegramOrders(env).catch(() => console.error("telegram_order_sync_failed")),
       (async () => {
         await sendOrderEmails(env);

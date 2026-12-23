@@ -290,6 +290,30 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const queued = await db.prepare("SELECT eventType FROM push_outbox WHERE orderId=? ORDER BY eventType").bind(created.id).all();
     assert.deepEqual(queued.results.map(row => row.eventType), ["created", "reported"]);
   });
+  await t.test("仅主动开启的设备接收安全提醒，同窗口去重，关闭不影响订单推送", async () => {
+    const endpoint = "https://web.push.apple.com/new-device";
+    const path = "/api/admin/security-push";
+    await db.prepare("INSERT INTO push_subscriptions VALUES(?,?,?)").bind(endpoint,"{}",Date.now()).run();
+    const signIn = payload => mf.dispatchFetch("https://shop.example/api/admin/login", {
+      method:"POST",headers:{"CF-Connecting-IP":"192.0.2.98",Origin:"https://shop.example","Content-Type":"application/json"},body:JSON.stringify(payload)
+    });
+    const deviceLogin = (await signIn({password})).headers.get("set-cookie").split(";")[0];
+    const toggle = enabled => call(path,{endpoint,enabled},deviceLogin);
+    assert.equal((await call(path,{endpoint,enabled:true})).status,401);
+    assert.equal((await toggle(true)).data.security,true);
+    await db.prepare("DELETE FROM rate_limits").run();
+    const recipients = async () => (await db.prepare("SELECT endpoint FROM security_push_queue WHERE kind='login'").all()).results;
+    for(let i=0;i<4;i++) await signIn({});
+    assert.deepEqual(await recipients(),[]);
+    await signIn({});
+    await signIn({});
+    assert.deepEqual(await recipients(),[{endpoint}]);
+    assert.equal((await toggle(false)).data.security,false);
+    assert.deepEqual(await recipients(),[]);
+    assert.equal((await db.prepare("SELECT count(*) n FROM push_subscriptions").first()).n,2);
+    await db.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(endpoint).run();
+    await db.prepare("DELETE FROM rate_limits").run();
+  });
   await t.test("公开健康检查不暴露订单；店主邮箱作为买家邮箱时仍按交付邮件处理", async () => {
     const health = await call("/api/health"); assert.equal(health.status, 200); assert.equal(health.data.ok, true);
     assert.deepEqual(Object.keys(health.data).sort(), ["checkedAt", "ok", "service"]);
