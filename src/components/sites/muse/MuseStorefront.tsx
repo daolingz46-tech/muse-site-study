@@ -15,7 +15,7 @@ import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral"
 import { orderedTabs, storeTabs } from "@/lib/store-tabs";
 import "./muse.css";
 import { BrandPosition, ServicePreview, servicePreview } from "./ServicePreview";
-import { codexPhone, geminiPro, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
+import { codexPhone, geminiPro, gmailAccount, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
 import {trackProduct} from "./traffic-client";
 import { ProductSubpanel } from "./ProductSubpanel";
@@ -486,7 +486,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const isOld = product === "muse" && accountPlan === museOld.id;
   const isLimited = product === "muse" && accountPlan === muse310.id;
   const isToken = product === "muse-token";
-  const productTitle = isOld ? museOld.title : isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? geminiPro.title : product === "gmail" ? "Gmail · 谷歌邮箱成品号" : product === "mail" ? "Mail.com · 邮箱账号" : usesPlan ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
+  const productTitle = isOld ? museOld.title : isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? geminiPro.title : product === "gmail" ? gmailAccount.title : product === "mail" ? "Mail.com · 邮箱账号" : usesPlan ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
   let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = isLimited ? [{ title: "绝版号 · 无封号记录超稳老号", body: muse310.guide }] : isOld ? [
     { title: "超稳老号", body: "已过风控期，零封号记录。封号可补，请保留订单号联系售后。" },
     { title: "商品内容", body: `每份包含 1 个自带 10 亿 Token 的老号。${oldInviteLimit}。充值卡需另购。` },
@@ -502,10 +502,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   } else if (isToken) {
     purchaseTerms = tokenTerms;
   } else if (product === "gmail") {
-    purchaseTerms = [
-      { title: "商品内容", body: "Gmail 邮箱成品号，请用手机 Gmail App 登录并检查收件。桌面端登录以实际账号为准。" },
-      { title: "首次登录及售后", body: "请在收到邮件后尽快检查，如有登录或收件问题，请联系售后。" },
-    ];
+    purchaseTerms = gmailAccount.terms;
   } else if (product === "mail") {
     purchaseTerms = [
       { title: "商品内容", body: "Mail.com 邮箱账号，交付内容为邮箱与密码；请先确认你会使用 Mail.com 邮箱。" },
@@ -524,7 +521,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       { title: "交付与售后", body: "核实收款后发送卡密及对应说明。订阅异常可按货源售后规则处理，账号封禁或风控不在售后范围。" },
     ];
   }
-  const amountCents = isOld ? museOld.priceCents : isLimited ? muse310.priceCents : isPhone ? codexPhone.priceCents : isGemini ? (geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents) : product === "gmail" ? 1580 : product === "mail" ? 500 : usesPlan ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
+  const amountCents = isOld ? museOld.priceCents : isLimited ? muse310.priceCents : isPhone ? codexPhone.priceCents : isGemini ? (geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents) : product === "gmail" ? gmailAccount.priceCents : product === "mail" ? 500 : usesPlan ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
   const feeCents = 0;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("alipay");
   const [accepted, setAccepted] = useState(false);
@@ -1008,10 +1005,10 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 </details>
               </> : product === "gmail" || product === "mail" ? <>
                 <ProductOfferCard onBuy={openCheckout} saleState={stateFor(product === "gmail" ? "gmailAccount" : "mailCom")}
-                  title={product === "gmail" ? "Gmail 邮箱成品号" : "Mail.com 邮箱账号"}
+                  title={product === "gmail" ? gmailAccount.title : "Mail.com 邮箱账号"}
                   logo={product === "gmail" ? "gmail-mark.png" : "mail-com.svg"}
                   amountCents={amountCents}
-                  details={product === "gmail" ? ["请用手机 Gmail App 登录并检查收件", "桌面端登录以实际账号为准"] : ["交付邮箱和密码"]}
+                  details={product === "gmail" ? gmailAccount.details : ["交付邮箱和密码"]}
                   status={stock[product === "gmail" ? "gmailAccount" : "mailCom"] === false ? "核款后由店主安排发货" : "核款后邮件交付"}
                   sales={product === "gmail" ? sales.get("gpt:gmailAccount") : sales.get("gpt:mailCom")}
                 />

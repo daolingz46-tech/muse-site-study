@@ -32,6 +32,17 @@ export const retiredTokenPlans = [
 ] as const;
 export const accountPriceCents = 800;
 export const gptPlusPriceCents = 9000;
+export const gmailAccount = {
+  id: "gmailAccount",
+  title: "全新 Gmail 账号 · 100% 支持移动端登录",
+  priceCents: 1580,
+  details: ["全新谷歌邮箱账号", "支持手机 Gmail App 登录 · 登录质保", "电脑端可尝试使用，兼容性不保证", "质保仅限手机端登录"] as const,
+  terms: [
+    { title: "商品内容", body: "全新 Gmail 邮箱账号，100% 支持移动端登录。请使用手机 Gmail App 添加账号并检查收件。" },
+    { title: "电脑端使用", body: "可尝试在 PC 或桌面端使用，具体兼容性以账号实际使用情况为准，电脑端登录不在质保范围内。" },
+    { title: "登录质保", body: "质保仅限手机端 Gmail App 登录。收到商品后请尽快完成首次登录检查，如有手机端登录问题，请凭订单号联系售后。" },
+  ],
+} as const;
 export const codexPhone = {
   id: "codexPhone",
   title: "Codex Verify Phone · Codex 接码",

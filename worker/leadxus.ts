@@ -21,7 +21,7 @@ export const leadxusProducts = {
   },
   gmailAccount: {
     id: "57100db3-508b-4d2f-8a91-f05838204afa",
-    instructions: "请使用手机 Gmail App 添加邮件中的账号，首次登录后请确认可以正常收件。如有问题请尽快联系店主。桌面端登录及其他关联服务以实际账号为准。",
+    instructions: "全新 Gmail 邮箱账号，支持手机 Gmail App 登录。请在收到邮件后尽快使用手机 Gmail App 添加账号并检查收件。登录质保仅限手机端 Gmail App。PC 或桌面端可尝试使用，兼容性不保证。如有手机端登录问题，请凭订单号联系售后。",
   },
 } as const;
 
