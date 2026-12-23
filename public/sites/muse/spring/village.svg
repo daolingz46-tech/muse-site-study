@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 260" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="#efa88a"/><stop offset="1" stop-color="#fff6e8"/>
+    </linearGradient>
+    <linearGradient id="fog" x2="0" y2="1">
+      <stop stop-color="#e88c73"/><stop offset="1" stop-color="#fff3e1"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#fcd7be"/><stop offset="1" stop-color="#fff7eb"/>
+    </linearGradient>
+    <g id="eave">
+      <path fill="#bb5131" d="M-61 -9Q-48 4 -24 -14L0 -28L24 -14Q48 4 61 -9L51 7H-51Z"/>
+      <path fill="white" d="M-63 -10Q-37 -3 -4 -30H4Q37 -3 63 -10Q60 -4 47 -2Q15 -4 0 -21Q-15 -4 -47 -2Q-60 -4 -63 -10Z"/>
+      <path stroke="#ffca6a" stroke-width="2" d="M-54 4H54"/>
+      <path fill="#ee4823" d="M-47 7v18h2V7M47 7v18h-2V7"/>
+      <circle cx="-46" cy="15" r="5" fill="#ff6533"/><circle cx="46" cy="15" r="5" fill="#ff6533"/>
+    </g>
+    <g id="level">
+      <path fill="#b64029" d="M-37 3H37V40H-37Z"/>
+      <path fill="#ffcb68" d="M-31 9H31V32H-31Z"/>
+      <path stroke="#b64029" stroke-width="3" d="M-22 8V32M-12 8V32M0 8V32M12 8V32M22 8V32M-36 18H36"/>
+      <use href="#eave"/>
+    </g>
+    <g id="tower">
+      <path stroke="#ae4326" stroke-width="3" d="M0 -126V-75"/>
+      <circle cy="-119" r="4" fill="#e79528"/>
+      <use href="#level" transform="translate(0 -90) scale(.63)"/>
+      <use href="#level" transform="translate(0 -65) scale(.79)"/>
+      <use href="#level" transform="translate(0 -33)"/>
+      <path d="M-55 -6H55V6H-55Z" fill="#ca5531"/>
+      <path d="M-55 -11V0M-39 -11V0M-21 -11V0M-7 -11V0M7 -11V0M21 -11V0M39 -11V0M55 -11V0M-57 -9H57" stroke="#b84e34" stroke-width="3"/>
+      <path stroke="#fff5dd" stroke-width="3" d="M-57 -11H57"/>
+    </g>
+    <g id="tree">
+      <path d="M0 -78L-15 -45H-10L-23 -25H-15L-29 -5L-3 -7V4H3V-7L29 -5L15 -25H23L10 -45H15Z" fill="#c9654b"/>
+      <path d="M0 -81L-15 -47L-7 -49L1 -62L8 -53L14 -50ZM-9 -44L-21 -27L-9 -32L1 -42L11 -34L20 -31L10 -44L0 -52ZM-16 -23L-29 -6L-9 -17L1 -28L10 -20L25 -12L13 -25L0 -33Z" fill="#fff9e9"/>
+    </g>
+    <g id="grove">
+      <use href="#tree" transform="translate(-29) scale(.7)"/><use href="#tree"/>
+      <use href="#tree" transform="translate(24) scale(.6)"/>
+    </g>
+    <g id="village">
+      <use href="#grove" transform="translate(24 184) scale(1.3)"/>
+      <use href="#tower" transform="translate(95 175) scale(.91)"/>
+      <use href="#level" transform="translate(172 162) scale(.69)"/>
+      <use href="#grove" transform="translate(133 185) scale(.54)"/>
+      <use href="#grove" transform="translate(230 194) scale(.51)"/>
+      <path fill="#fffaf0" d="M0 173Q37 157 90 179Q164 164 284 197L0 211Z"/>
+      <path fill="#f5b491" d="M0 183Q63 160 115 185L279 197Q187 197 94 209H0Z"/>
+      <use href="#grove" transform="translate(8 213) scale(1.08)"/>
+      <path d="M0 192Q53 180 101 200L173 208L0 227" fill="#fff9f4"/>
+      <path d="M0 208Q70 189 230 221L0 236Z" fill="#ffefe6"/>
+    </g>
+  </defs>
+  <path fill="url(#mist)" opacity=".48" d="M0 0L60 41L83 36L158 90L186 85L211 103L277 69L296 74L349 48L444 116L508 93L555 131L640 91L719 127L797 91L829 107L947 29L1066 116L1152 77L1187 108L1281 24L1322 49L1390 12L1440 45V224H0Z"/>
+  <path fill="url(#fog)" opacity=".54" d="M0 40L72 83L146 54L226 107L244 97L322 133L412 102L450 122L490 105L551 159L623 136L683 166L787 123L844 148L952 101L1020 111L1109 43L1225 116L1320 67L1377 110L1440 74V215H0Z"/>
+  <path fill="#fff6ed" d="M0 118Q205 180 383 159T766 166T1440 94V217H0Z"/>
+  <path fill="url(#water)" d="M0 182H1440V260H0Z"/>
+  <path stroke="#fffcf3" stroke-width="3" d="M0 211H485M312 221H604M395 197H586M121 233H330M373 233H444M497 205H658M911 202H1270M1031 216H1324"/>
+  <use href="#village"/>
+  <use href="#village" transform="translate(1440 38) scale(-.8 .8)"/>
+  <g transform="translate(308 191)">
+    <path d="M-87 0Q-15 -45 87 0L46 0Q-6 -39 -46 0Z" fill="#c07559"/>
+    <path d="M-87 -4Q-12 -47 87 -4M-87 -13Q-12 -56 87 -13M-75 -21V-9M-53 -30V-17M-30 -36V-23M-7 -38V-27M16 -37V-26M39 -34V-21M62 -27V-15" stroke="#bd6442" fill="none" stroke-width="2"/>
+    <path d="M-90 -14Q-12 -57 90 -14" stroke="#fff" stroke-width="3" fill="none"/>
+  </g>
+</svg>

@@ -14,6 +14,7 @@ import { SupportContact, type Contact } from "./SupportContact";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
 import { orderedTabs, storeTabs } from "@/lib/store-tabs";
 import "./muse.css";
+import { FestivalWindow, LionGreeting, Snowfall, SpringScene, WinterMark } from "./SpringFestival";
 import { BrandPosition, ServicePreview, servicePreview } from "./ServicePreview";
 import { codexPhone, geminiPro, gmailAccount, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
@@ -105,6 +106,7 @@ function GeminiFloatingLogo() {
     <span><Image src={assetBase + "/sites/muse/glass/gemini.webp"} width={92} height={92} alt="" draggable={false} />Gemini</span>
     <b aria-hidden="true">×</b>
     <span><Image src={assetBase + "/sites/muse/glass/antigravity.webp"} width={92} height={92} alt="" draggable={false} />Antigravity</span>
+    <WinterMark brand="gemini" />
   </div>;
 }
 
@@ -130,11 +132,13 @@ function ProductLogo({ group, secondary }: { group: TopTabId; secondary: boolean
   }, [group, visible]);
 
   return <div ref={frame} className="muse-logo-composition" data-secondary={secondary}>
+    <FestivalWindow />
     {storeTabs.map(({ id, label }) => (
       <div key={id} className="muse-logo-layer" data-brand={id} aria-hidden={visible !== id}>
         {id === "gemini" ? <GeminiFloatingLogo /> : <span className="muse-logo-inner">
           <Image src={id === "claude" ? assetBase + "/sites/muse/claude.svg" : assetBase + "/sites/muse/glass/" + glassMarks[id] + ".webp"}
             width={768} height={768} alt={label + " 商品标志"} loading="eager" draggable={false} />
+          <WinterMark brand={id} />
         </span>}
       </div>
     ))}
@@ -825,10 +829,11 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       if (!control) return;
       const rect = (control.querySelector(".muse-buy-action") ?? control).getBoundingClientRect();
       control.style.setProperty("--hot", Math.min(100, Math.max(0, (event.clientX - rect.left) * 100 / rect.width)) + "%");
-    }} className={`muse-storefront${hasAnnouncement ? " has-announcement" : ""}`}>
+    }} className={`muse-storefront spring-shop${hasAnnouncement ? " has-announcement" : ""}`}>
       <AnnouncementBar onSelectProduct={selectProduct} onVisibilityChange={setHasAnnouncement} />
       <style href="partner-navigation" precedence="high">{"@view-transition{navigation:auto}"}</style>
       <link rel="stylesheet" href={assetBase + "/partner/motion.css"} precedence="high" />
+      <link rel="stylesheet" href={assetBase + "/sites/muse/spring/theme.css"} precedence="high" />
       <header className="muse-header">
         <Link className="muse-wordmark" href="/" aria-label={`${storeName}首页`} draggable={false} onDragStart={event => event.preventDefault()}>
           <Image src={assetBase + "/sites/muse/store-logo.png"} width={34} height={34} alt="" draggable={false} />
@@ -879,11 +884,13 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           <Mail size={17} /> <span>邮箱查订单</span>
         </button>
       </header>
+      <SpringScene />
 
       <main className={isMuseGroup || usesPlan ? "muse-product-layout has-subtabs" : "muse-product-layout"} id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
         <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
           <ServicePreview total={totalLabel} />
+          <Snowfall />
           <ProductLogo group={activeTopTab} secondary={isToken || isPhone} />
           <BrandPosition brand={isPhone ? "codex" : activeTopTab} />
           <div className="muse-pagination" aria-hidden="true" data-visible={isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
@@ -1096,6 +1103,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 details={["无封号记录超稳老号 · 10 亿账号 + 30 次 CDK", "核款后人工发货 · 按邮件链接兑换 300 亿"]}
                 limited onChoose={() => { setAccountPlan(muse310.id); setError(""); }}
               />
+              <LionGreeting />
               </>}
             </div>
             </div>
