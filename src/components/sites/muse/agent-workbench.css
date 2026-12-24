@@ -346,5 +346,21 @@
 }
 
 .agent-phone-settings { margin: 14px 0; }
-.agent-phone-settings summary { cursor: pointer; font-weight: 600; }
-.agent-phone-settings[open] summary { margin-bottom: 12px; }
+.agent-page .agent-bind-dialog {
+  margin: auto; width: min(430px, calc(100vw - 28px)); max-height: 92dvh;
+  border: 1px solid var(--line); border-radius: 22px; padding: clamp(18px, 4vw, 26px);
+  background: white; color: #162239; overflow-y: auto; overscroll-behavior: contain;
+  box-shadow: 0 24px 80px #14244930;
+}
+.agent-bind-dialog::backdrop { background: rgb(18 32 58 / 40%); backdrop-filter: blur(4px); }
+.agent-bind-heading { display:flex; align-items:center; gap:12px; }
+.agent-bind-heading .agent-auth-icon { flex-shrink:0; margin:0; }
+.agent-bind-heading h2 { font-size:21px; line-height:1.35; font-weight:700; margin:0; }
+.agent-bind-heading p { margin:4px 0 0; font-size:13px; color:#53647e; }
+.agent-bind-dialog form { margin-top:14px; gap:8px; }
+.agent-bind-dialog .agent-hint { margin:0; font-size:13px; line-height:1.6; }
+.agent-sms-number { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; }
+.agent-sms-number input { min-width:0; width:100%; }
+.agent-sms-number .agent-secondary { white-space:nowrap; padding-inline:12px; }
+.agent-bind-dialog .agent-bind-later { margin-top:8px; width:100%; }
+.agent-page:has(.agent-bind-dialog[open]) { overflow:hidden; }
