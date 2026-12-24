@@ -1135,6 +1135,35 @@ function HongyunPanel({ products }: { products: CatalogProduct[] }) {
   </section>;
 }
 
+function PriceEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>void;onSaved:(notice:string)=>void}) {
+  const modal=useRef<HTMLDialogElement>(null);
+  const [value,setValue]=useState(item.priceCents==null?"":formatMoney(item.priceCents));
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const valid=/^\d+(?:\.\d{1,2})?$/.test(value.trim());
+  const cents=valid?Math.round(Number(value.trim())*100):null;
+  useEffect(()=>{const el=modal.current!;el.showModal();return ()=>el.close();},[]);
+  async function save(e:FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    if (!valid || cents==null || cents<1 || cents>100000000) { setError("请输入 0.01 至 1,000,000 之间的售价（最多两位小数）"); return; }
+    setBusy(true); setError("");
+    try {
+      await api("product-price",{key:item.key,priceCents:cents});
+      onSaved("商品售价已更新");
+    } catch(err) {setError(err instanceof Error?err.message:"保存失败");setBusy(false);}
+  }
+  return <dialog className="goods-entry" ref={modal} onCancel={e=>{e.preventDefault();if(!busy)close();}}>
+    <header><div><h2>修改售价</h2><p>{item.title}</p></div><button type="button" aria-label="关闭" disabled={busy} onClick={close}>×</button></header>
+    <form onSubmit={save}><fieldset disabled={busy}>
+      <label>商品售价（元）<input type="number" inputMode="decimal" min="0.01" max="1000000" step="0.01" required value={value} placeholder="例如 12.00" onChange={e=>setValue(e.target.value)}/></label>
+      <small>保存后立即同步商城前端展示价、新订单结算金额及代理端售价；不影响已生成的历史订单。</small>
+      {item.provisionalUnitCents!=null && cents!=null && <p>暂定成本 ¥{formatMoney(item.provisionalUnitCents)}　分佣前毛利 ¥{formatMoney(cents-item.provisionalUnitCents)}</p>}
+      {error && <p role="alert">{error}</p>}
+    </fieldset><footer><button type="button" disabled={busy} onClick={close}>取消</button><button className="wb-primary" disabled={busy}>保存售价</button></footer></form>
+  </dialog>;
+}
+
 function CostEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>void;onSaved:(notice:string)=>void}) {
   const modal=useRef<HTMLDialogElement>(null);
   const [index,select]=useState(-1);
@@ -1272,6 +1301,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
   const [query, setQuery] = useState("");
   const [catalogEdit,setCatalogEdit]=useState<CatalogEdit|null>(null);
   const [editingCost,setEditingCost]=useState<CatalogProduct|null>(null);
+  const [editingPrice,setEditingPrice]=useState<CatalogProduct|null>(null);
   const [switching,setSwitching]=useState("");
   const [savingSale,setSavingSale] = useState("");
   async function changeSale(p:CatalogProduct,state:SaleState) {
@@ -1416,7 +1446,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
                     {switching===p.key?"切换中…":p.upstreamEnabled?"上游已开 · 关闭":"上游已关 · 开启"}
                   </button>}</div>
               </div>
-              <div className="goods-money">{p.priceCents!=null ? "¥"+formatMoney(p.priceCents):"—"}</div>
+              <div className="goods-money"><span>{p.priceCents!=null ? "¥"+formatMoney(p.priceCents):"—"}</span><button className="edit-unit-price" type="button" onClick={()=>setEditingPrice(p)}>修改售价</button></div>
               <div className="goods-sales">{p.sales}</div>
               <div className="goods-stock">
                 <button type="button" disabled={!p.batches.length} onClick={()=>open(p.title,p.batches)}>
@@ -1452,6 +1482,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
     <div hidden={tab!=="import"}><InventoryManager onChange={refresh}/><GeminiInventoryImport onChange={refresh}/></div>
     {tab==="manage" && <NavigationEditor/>}
     {editor && <ProductEditor item={editor.item} categories={groups} api={api} close={()=>setEditor(null)} onSaved={saved}/>}
+    {editingPrice && <PriceEditor item={editingPrice} onSaved={message=>{setNotice(message);setEditingPrice(null);refresh();}} close={()=>setEditingPrice(null)}/>}
     {editingCost && <CostEditor item={editingCost} onSaved={message=>{setNotice(message);setEditingCost(null);refresh();}} close={()=>setEditingCost(null)}/>}
     {entry && <ProductStockDialog item={entry.item} editing={entry.editing} api={api} refresh={refresh} close={()=>setEntry(null)}/>}
     {selection && <StockCards refresh={refresh} key={selection.index} batch={selection.batches[selection.index]} title={selection.title}

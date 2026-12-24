@@ -531,7 +531,11 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   else if (input.product === "gpt") { if (typeof input.planId !== "string" || (!custom && !Object.hasOwn(GPT_SUPPLIER_PRODUCTS, input.planId))) throw new HttpError(400, "商品不存在"); const plan = custom || GPT_SUPPLIER_PRODUCTS[input.planId as keyof typeof GPT_SUPPLIER_PRODUCTS]; title = plan.title; amount = plan.priceCents; target = str(input.email, 254); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) throw new HttpError(400, "请填写有效邮箱"); }
   else if (input.product === "muse-token") { const plan = [...tokenPlans, ...retiredTokenPlans].find(p => p.id === input.planId); if (!plan) throw new HttpError(400, "充值档次无效"); amount = plan.amountCents; title = `Muse Token · ${plan.label}`; target = str(input.inviteCode); if (!target) throw new HttpError(400, "账号邀请码为必填项"); }
   else throw new HttpError(400, "商品不存在");
-  amount *= quantity;
+  const supplierPlan = input.product === "gpt" ? String(input.planId) : input.product === "muse" ? (input.planId === museOld.id || input.planId === muse310.id ? input.planId : "museWarranty") : null;
+  const key = supplyKey(supplierPlan, title);
+  const priceOverride = !custom ? await env.DB.prepare("SELECT priceCents FROM product_price_overrides WHERE productKey=?").bind(key).first<{priceCents:number}>() : null;
+  const unitAmount = priceOverride ? priceOverride.priceCents : amount;
+  amount = unitAmount * quantity;
   const contactEmail = input.product === "muse-token" && input.email ? str(input.email, 254) : "";
   if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) throw new HttpError(400, "请填写有效邮箱");
   const requestHash = await hash(requestId), token = await hash(`order-lookup:${requestId}`);
@@ -556,10 +560,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     throw new HttpError(410, "该充值档位已下架，请重新选择。");
   }
   if (input.product === "muse" && input.planId === "basic") throw new HttpError(410, "该规格已下架，请选择封号质保款。");
-  const supplierPlan = input.product === "gpt" ? String(input.planId) : input.product === "muse" ? (input.planId === museOld.id || input.planId === muse310.id ? input.planId : "museWarranty") : null;
-  if (custom && input.expectedUnitPriceCents !== undefined && input.expectedUnitPriceCents !== custom.priceCents)
+  if (input.expectedUnitPriceCents !== undefined && (!gemini || priceOverride) && input.expectedUnitPriceCents !== unitAmount)
     throw new HttpError(409,"商品价格已更新，请重新选择商品。");
-  const key=supplyKey(supplierPlan,title);
   const supply=await env.DB.prepare("SELECT unitCents,upstream FROM product_supply WHERE productKey=?").bind(key).first<Supply>();
   const supplierProvider = ((supplierPlan!=="museWarranty" || upstreamOn(key,supply)) && leadxusProduct(supplierPlan)) || (input.product === "muse-token" && input.planId === "300") ? "leadxus" : null;
   await limit(env, request, "create", 20, 3600);
@@ -580,7 +582,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const values = [id, requestHash, inputHash, await hash(token), code, input.product, title, amount, target, input.method, now, now + 15 * 60000, now, supplierPlan, contactEmail || null, custom?.goodsNo || null, custom?.instructions || null, supplierProvider, quantity];
     // Check inside the insert so an already-open checkout cannot bypass a new hold.
     const saleOpen = "NOT EXISTS (SELECT 1 FROM product_sale_holds WHERE productKey=?)";
-    const orderInsert = gemini
+    const orderInsert = gemini && !priceOverride
       ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer WHERE (places>=?)=? AND " + saleOpen).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), key)
       : env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + saleOpen).bind(...values, key);
     const provisional = supply?.unitCents;
@@ -603,7 +605,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const hold = (await saleHolds(env))[key];
     if (hold) throw new HttpError(409,hold === "soldOut" ? "该商品已售罄" : "该商品暂停销售");
 
-    if (gemini) {
+    if (gemini && !priceOverride) {
       const offer = await getGeminiOffer(env.DB, now);
       const currentUnitPrice = offer.earlyRemaining >= quantity ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents;
       if (currentUnitPrice !== amount / quantity) throw new HttpError(409, "售价已更新，请返回商品页核对后重新下单");
@@ -672,6 +674,11 @@ async function saleHolds(env: Env) {
     .all<{productKey:string;state:"soldOut"|"paused"}>();
   return Object.fromEntries(rows.results.map(row => [row.productKey,row.state]));
 }
+async function priceOverrideMap(db: Env["DB"]) {
+  const rows = await db.prepare("SELECT productKey,priceCents FROM product_price_overrides")
+    .all<{productKey:string;priceCents:number}>();
+  return new Map(rows.results.map(row => [row.productKey, row.priceCents]));
+}
 function supplyKey(plan:string|null, title:string) {
   return plan ?? "token:"+title.replace(/^Muse Token · /,"");
 }
@@ -703,17 +710,19 @@ async function agentProducts(db: Env["DB"]) {
   const custom = await db.prepare("SELECT id,title,priceCents,category FROM custom_products WHERE active=1 ORDER BY createdAt DESC")
     .all<{id:string;title:string;priceCents:number;category:string}>();
   const offer = await getGeminiOffer(db, Date.now());
+  const overrides = await priceOverrideMap(db);
+  const priceFor = (key: string, fallback: number) => overrides.get(key) ?? fallback;
   return [
-    { productKey: "museAccount", name: museWarrantyTitle, details: newAccountDetails, priceCents: accountPriceCents, category: "Muse" },
-    { productKey: museOld.id, name: museOld.title, details: museOld.details, available: !(await db.prepare("SELECT 1 FROM product_sale_holds WHERE productKey=?").bind(museOld.id).first()), priceCents: museOld.priceCents, category: "Muse" },
-    { productKey: muse310.id, name: muse310.title, priceCents: muse310.priceCents, category: "Muse" },
-    ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: plan.amountCents, category: "Muse Token" })),
+    { productKey: "museAccount", name: museWarrantyTitle, details: newAccountDetails, priceCents: priceFor("museWarranty", accountPriceCents), category: "Muse" },
+    { productKey: museOld.id, name: museOld.title, details: museOld.details, available: !(await db.prepare("SELECT 1 FROM product_sale_holds WHERE productKey=?").bind(museOld.id).first()), priceCents: priceFor(museOld.id, museOld.priceCents), category: "Muse" },
+    { productKey: muse310.id, name: muse310.title, priceCents: priceFor(muse310.id, muse310.priceCents), category: "Muse" },
+    ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: priceFor(`token:${plan.label}`, plan.amountCents), category: "Muse Token" })),
     ...activeGptProducts().map(([key,plan]) => ({
-      productKey: `gpt:${key}`, name: plan.title, priceCents: plan.priceCents,
+      productKey: `gpt:${key}`, name: plan.title, priceCents: priceFor(key, plan.priceCents),
       ...(key === gmailAccount.id ? { category: "Gmail", details: gmailAccount.details } : { category: "GPT" }),
     })),
-    { productKey: "gpt:" + codexPhone.id, name: codexPhone.title, priceCents: codexPhone.priceCents, category: "GPT 接码" },
-    { productKey: "gpt:" + geminiPro.id, name: geminiPro.title, priceCents: offer.earlyRemaining > 0 ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents, category: "Gemini" },
+    { productKey: "gpt:" + codexPhone.id, name: codexPhone.title, priceCents: priceFor(codexPhone.id, codexPhone.priceCents), category: "GPT 接码" },
+    { productKey: "gpt:" + geminiPro.id, name: geminiPro.title, priceCents: priceFor(geminiPro.id, offer.earlyRemaining > 0 ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents), category: "Gemini" },
     ...custom.results.map(p => ({ productKey: "gpt:custom:" + p.id, name: p.title, priceCents: p.priceCents, category: p.category || "其他商品" })),
   ];
 }
@@ -2039,6 +2048,23 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       .bind(section,JSON.stringify(keys)).run();
     return json({ok:true});
   }
+  if (path === "/api/admin/product-price" && request.method === "POST") {
+    const input = await body(request), key = str(input.key, 150), cents = input.priceCents;
+    if (!key) throw new HttpError(400, "商品标识无效");
+    if (!Number.isSafeInteger(cents) || Number(cents) < 1 || Number(cents) > 100000000) throw new HttpError(400, "请填写有效的商品售价（0.01 至 1,000,000 元）");
+    const now = Date.now();
+    if (key.startsWith("custom:")) {
+      const updated = await env.DB.prepare("UPDATE custom_products SET priceCents=?,updatedAt=? WHERE id=?").bind(Number(cents), now, key.slice(7)).run();
+      if (!updated.meta.changes) throw new HttpError(404, "商品不存在");
+      return json({ ok: true, key, priceCents: Number(cents) });
+    }
+    if (!(await agentProducts(env.DB)).some(p => agentSupplyKey(p.productKey, p.name) === key)) {
+      throw new HttpError(400, "商品不存在");
+    }
+    await env.DB.prepare("INSERT INTO product_price_overrides(productKey,priceCents,updatedAt) VALUES(?,?,?) ON CONFLICT(productKey) DO UPDATE SET priceCents=excluded.priceCents,updatedAt=excluded.updatedAt")
+      .bind(key, Number(cents), now).run();
+    return json({ ok: true, key, priceCents: Number(cents) });
+  }
   if (path === "/api/admin/product-sale-state" && request.method === "POST") {
     const {key,state} = await body(request);
     if (typeof key !== "string" || (state !== "normal" && state !== "soldOut" && state !== "paused"))
@@ -2267,7 +2293,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const lastCosts = new Map(history.results.map(row => [row.plan, row]));
     const policies=await supplyMap(env);
     const holds = await saleHolds(env);
+    const priceOverrides = await priceOverrideMap(env.DB);
     const catalog = products.map(product => {
+      const effectivePrice = product.key.startsWith("custom:") ? product.priceCents : (priceOverrides.get(product.key) ?? product.priceCents);
       const rule=policies.get(product.key);
       const enabled=hasUpstream(product.key) && upstreamOn(product.key,rule);
       const connected = enabled && (product.key === token300Key || !!leadxusProduct(product.key));
@@ -2279,6 +2307,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       const prices = usable.flatMap(batch => [batch.low, batch.high]).filter((v): v is number => typeof v === "number");
       return {
         ...product,
+        priceCents: effectivePrice,
         saleState: holds[product.key] ?? "normal",
         fulfillment: connected ? "leadxus" : local ? "inventory" : product.key.startsWith("token:") ? "recharge" : "manual",
         batches: stock,
@@ -3066,11 +3095,12 @@ const worker = {
       }
       if (path === "/api/catalog/gemini" && request.method === "GET") {
         const now = Date.now();
-        const [offer, supplierStock] = await Promise.all([
+        const [offer, supplierStock, override] = await Promise.all([
           getGeminiOffer(env.DB, now),
           saleHolds(env).then(holds => holds[geminiPro.id] ? "out_of_stock" : getGeminiSupplierStock(env.LEADXUS_RESELLER_API_KEY, now)),
+          env.DB.prepare("SELECT priceCents FROM product_price_overrides WHERE productKey=?").bind(geminiPro.id).first<{priceCents:number}>(),
         ]);
-        return withCors(json({ ...offer, supplierStock }));
+        return withCors(json({ ...offer, ...(override ? { unitPriceCents: override.priceCents, priceOverrideCents: override.priceCents } : {}), supplierStock }));
       }
       if (path === "/api/catalog/sales" && request.method === "GET") {
         const rows=await env.DB.prepare("SELECT product,supplierPlan,title,SUM(quantity) AS n FROM orders WHERE paidAt>=? AND status IN ('processing','complete') GROUP BY product,supplierPlan,title").bind(1793898022000).all<{product:string;supplierPlan:string|null;title:string;n:number}>();
@@ -3134,7 +3164,7 @@ const worker = {
         ...env,
         notifySecurity: () => ctx.waitUntil(sendSecurityPushes(env).catch(() => console.error("security_queue_failed"))),
       }, request, path, syncTelegram));
-      if (path === "/api/catalog/custom" && request.method === "GET") { const rows=await env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(); return withCors(json({items:rows.results,holds:await saleHolds(env),displayOrder:await displayOrder(env.DB)},200,{"Cache-Control":"no-store"})); }
+      if (path === "/api/catalog/custom" && request.method === "GET") { const [rows, holds, order, overrides] = await Promise.all([env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(), saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB)]); return withCors(json({items:rows.results,holds,displayOrder:order,prices:Object.fromEntries(overrides)},200,{"Cache-Control":"no-store"})); }
       if (path.startsWith("/api/agent/")) return withCors(await agentApi(env, request, path, ctx));
       if (path === "/api/traffic" && request.method === "POST") {
         await limit(env,request,"traffic",60,60);

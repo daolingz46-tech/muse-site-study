@@ -427,6 +427,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const isPhone = product === "gpt" && phoneSelected;
   const [displayOrder,setDisplayOrder] = useState<DisplayOrder>({});
   const [customProducts,setCustomProducts]=useState<{id:string;title:string;category:string;description:string;priceCents:number}[]>([]);
+  const [priceOverrides,setPriceOverrides] = useState<Record<string,number>>({});
+  const priceFor = (key:string,fallback:number) => priceOverrides[key] ?? fallback;
   const [holds,setHolds] = useState<Record<string,"soldOut"|"paused"> | null>(null);
   const [catalogError,setCatalogError] = useState(false);
   const stateFor = (key:string) => holds ? holds[key] : "checking" as const;
@@ -442,6 +444,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         if (active) {
           setDisplayOrder(data.displayOrder ?? {});
           setCustomProducts(data.items);
+          setPriceOverrides(data.prices && typeof data.prices === "object" ? data.prices : {});
           setHolds(data.holds ?? {});
           setCatalogError(false);
         }
@@ -476,7 +479,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [selectedGemini, setSelectedGemini] = useState<(typeof customProducts)[number] | null>(null);
   const monthly = isGemini ? selectedGemini : null;
   const geminiPlanId = monthly ? "custom:" + monthly.id : geminiPro.id;
-  const geminiThreePrice = geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents;
+  const geminiThreePrice = priceFor(geminiPro.id, geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents);
   const claudeProducts = customProducts.filter(item => item.category.toLowerCase() === "claude");
   const sortedClaude = byDisplayOrder(claudeProducts,displayOrder.Claude,item=>"custom:"+item.id);
   const claudeTabs = displayOrder.Claude && sortedClaude.length && !/kyc|门户验证/i.test(sortedClaude[0].title) ? [1,0] : [0,1];
@@ -487,7 +490,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const claudeOffers = sortedClaude.filter(item => (/kyc|门户验证/i.test(item.title) ? 0 : 1) === claudeIndex);
   const otherProducts = customProducts.filter(item => !proProducts.includes(item) && !claudeProducts.includes(item) && !geminiProducts.includes(item) && item.category.toUpperCase() !== "GPT");
   const displayedGptPlans = [
-    ...gptPlans,
+    ...gptPlans.map(plan => ({ ...plan, amountCents: priceFor(plan.id, plan.amountCents) })),
     ...customProducts.filter(item=>item.category.toUpperCase()==="GPT" && !proProducts.includes(item)).map(item=>({
       id:"custom:"+item.id,label:item.title,amountCents:item.priceCents,type:"",details:[item.description],
     })),
@@ -527,7 +530,11 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     { title: "超稳老号", body: "已过风控期，零封号记录。封号可补，请保留订单号联系售后。" },
     { title: "商品内容", body: `每份包含 1 个自带 10 亿 Token 的老号。${oldInviteLimit}。充值卡需另购。` },
     ...terms.slice(2),
-  ] : terms;
+  ] : [
+    terms[0],
+    { title: "商品内容", body: `${formatMoney(priceFor("museWarranty", accountPriceCents))} 元包含 1 个 Muse AI 成品账号及该账号的 10 亿 Token，无需另购此额度。${newInviteLimit}。` },
+    ...terms.slice(2),
+  ];
   if (isPhone) {
     purchaseTerms = [
       { title: "商品内容", body: "Codex Verify Phone 单独销售，不含 GPT 账号或订阅。" },
@@ -557,7 +564,13 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       { title: "交付与售后", body: "核实收款后发送卡密及对应说明。订阅异常可按货源售后规则处理，账号封禁或风控不在售后范围。" },
     ];
   }
-  const amountCents = isOld ? museOld.priceCents : isLimited ? muse310.priceCents : isPhone ? codexPhone.priceCents : isGemini ? (monthly?.priceCents ?? geminiThreePrice) : product === "gmail" ? gmailAccount.priceCents : product === "mail" ? 500 : usesPlan ? (customProduct?.priceCents ?? gptPlan.amountCents) : isToken ? selectedTokenPlan.amountCents : accountPriceCents;
+  const warrantyPriceCents = priceFor("museWarranty", accountPriceCents);
+  const oldPriceCents = priceFor(museOld.id, museOld.priceCents);
+  const limitedPriceCents = priceFor(muse310.id, muse310.priceCents);
+  const phonePriceCents = priceFor(codexPhone.id, codexPhone.priceCents);
+  const gmailPriceCents = priceFor("gmailAccount", gmailAccount.priceCents);
+  const mailPriceCents = priceFor("mailCom", 500);
+  const amountCents = isOld ? oldPriceCents : isLimited ? limitedPriceCents : isPhone ? phonePriceCents : isGemini ? (monthly?.priceCents ?? geminiThreePrice) : product === "gmail" ? gmailPriceCents : product === "mail" ? mailPriceCents : usesPlan ? (customProduct?.priceCents ?? priceFor(gptPlan.id, gptPlan.amountCents)) : isToken ? priceFor("token:" + selectedTokenPlan.label, selectedTokenPlan.amountCents) : warrantyPriceCents;
   const feeCents = 0;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("alipay");
   const [accepted, setAccepted] = useState(false);
@@ -780,7 +793,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         let referralCode = temporaryReferral.current;
         if (!referralCode) { try { referralCode = storedReferralCode(sessionStorage); } catch { /* Storage may be disabled. */ } }
         const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, referralCode, planId: isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
-          expectedUnitPriceCents: isGemini ? geminiQuote : usesPlan && !isPhone ? customProduct?.priceCents : undefined,
+          expectedUnitPriceCents: isGemini ? geminiQuote : amountCents,
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
@@ -1075,7 +1088,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 />
               </> : product === "gpt" ? <>
                 {isPhone ? <ProductOfferCard onBuy={openCheckout} saleState={stateFor(codexPhone.id)} title={codexPhone.title} logo="openai-mark.svg"
-                  amountCents={codexPhone.priceCents} priceLabel="接码" badge={stock[codexPhone.id] === true ? "有货" : stock[codexPhone.id] === false ? "缺货" : "库存待确认"}
+                  amountCents={phonePriceCents} priceLabel="接码" badge={stock[codexPhone.id] === true ? "有货" : stock[codexPhone.id] === false ? "缺货" : "库存待确认"}
                   details={["仅含接码商品，不含 GPT 账号或会员", "下单只需填写收件邮箱"]}
                   status={stock[codexPhone.id] === false ? "暂时缺货" : undefined}
                   sales={sales.get("gpt:" + codexPhone.id)}
@@ -1126,7 +1139,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     key={plan.id}
                     title={"Muse Token · " + plan.label}
                     logo="muse-logo.svg"
-                    amountCents={plan.amountCents}
+                    amountCents={priceFor("token:" + plan.label, plan.amountCents)}
                     priceLabel={plan.id === "10" ? "手动充值" : "兑换码"}
                     details={plan.id === "10" ? ["按购买份数充值到同一个 Muse 账号"] : ["每份 1 张兑换码，可用于不同账号", "新号限邀 3 人 · 老号限邀 30 人", "充值前请核对账号剩余额度"]}
                     sales={sales.get("token:" + plan.id)}
@@ -1139,7 +1152,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 <ProductOfferCard key={"museWarranty"} onBuy={openCheckout} saleState={stateFor("museWarranty")}
                 title="Muse AI · 新号" badge="10 亿 Token"
                 logo="muse-logo.svg"
-                amountCents={accountPriceCents}
+                amountCents={warrantyPriceCents}
                 details={newAccountDetails}
                 status={stock.museAccount === false ? "库存不足，需等店主补货" : undefined}
                 onChoose={() => { setAccountPlan("warranty"); setError(""); }}
@@ -1147,7 +1160,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 <ProductOfferCard key={museOld.id} onBuy={openCheckout} saleState={stateFor(museOld.id)}
                 title="Muse AI · 超稳老号" badge="10 亿 Token"
                 logo="muse-logo.svg"
-                amountCents={museOld.priceCents}
+                amountCents={oldPriceCents}
                 details={museOld.details}
                 onChoose={() => { setAccountPlan(museOld.id); setError(""); }}
               />,
@@ -1156,7 +1169,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 badge="绝版号"
                 scarce
                 logo="muse-logo.svg"
-                amountCents={muse310.priceCents}
+                amountCents={limitedPriceCents}
                 details={["无封号记录超稳老号 · 10 亿账号 + 30 次 CDK", "核款后人工发货 · 按邮件链接兑换 300 亿"]}
                 limited onChoose={() => { setAccountPlan(muse310.id); setError(""); }}
               />

@@ -2134,6 +2134,38 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.deepEqual(thousand.map(s=>s.kind==="digit" ? s.current : ","),["1",",","2","3","4"]);
   });
 
+  await t.test("店主可在商品目录修改内置与自定义商品售价并同步前端、下单与代理端", async () => {
+    await db.prepare("DELETE FROM rate_limits").run();
+    assert.equal((await call("/api/admin/product-price",{key:"museOld",priceCents:1680})).status,401);
+    assert.equal((await call("/api/admin/product-price",{key:"museOld",priceCents:0},session)).status,400);
+    assert.equal((await call("/api/admin/product-price",{key:"museOld",priceCents:12.5},session)).status,400);
+    assert.equal((await call("/api/admin/product-price",{key:"unknownProduct",priceCents:1000},session)).status,400);
+    try {
+      const updated = await call("/api/admin/product-price",{key:"museOld",priceCents:1680},session);
+      assert.equal(updated.status,200);
+      assert.equal(updated.data.priceCents,1680);
+      const adminCatalog = (await call("/api/admin/catalog",undefined,session)).data;
+      assert.equal(adminCatalog.products.find(p=>p.key==="museOld").priceCents,1680);
+      const publicCatalog = (await call("/api/catalog/custom")).data;
+      assert.equal(publicCatalog.prices.museOld,1680);
+      const agentCatalog = (await call("/api/admin/agents",undefined,session)).data;
+      assert.equal(agentCatalog.products.find(p=>p.productKey==="museOld").priceCents,1680);
+      const stale = await call("/api/orders",{product:"muse",planId:"museOld",expectedUnitPriceCents:1200,email:"stale-price@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()});
+      assert.equal(stale.status,409);
+      const fresh = await call("/api/orders",{product:"muse",planId:"museOld",expectedUnitPriceCents:1680,email:"new-price@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()});
+      assert.equal(fresh.status,201);
+      assert.equal(fresh.data.amountCents,1680);
+
+      const tokenUpdate = await call("/api/admin/product-price",{key:"token:300亿 Token",priceCents:4500},session);
+      assert.equal(tokenUpdate.status,200);
+      const tokenOrder = await call("/api/orders",{product:"muse-token",planId:"300",inviteCode:"PRICE-INV",expectedUnitPriceCents:4500,method:"wechat",acceptedTerms:true,requestId:randomUUID()});
+      assert.equal(tokenOrder.status,201);
+      assert.equal(tokenOrder.data.amountCents,4500);
+    } finally {
+      await db.prepare("DELETE FROM product_price_overrides").run();
+    }
+  });
+
   await t.test("来源会话去重、只存域名、核款成交归因与重试隔离",async()=>{
     await db.prepare("DELETE FROM rate_limits").run();
     const visit=randomUUID(),payload={id:visit,referrer:"https://www.google.com/search?q=PRIVATE-QUERY",page:"/",product:"muse",device:"mobile",wechat:true};
