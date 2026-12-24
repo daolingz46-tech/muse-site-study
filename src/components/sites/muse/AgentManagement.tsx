@@ -7,12 +7,12 @@ import { Eye, EyeOff } from "lucide-react";
 import { formatMoney } from "./catalog";
 import { storeApiUrl } from "./store-api";
 
-type Agent = { hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
+type Agent = { phoneBound?:number; hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
 type Rule = { productKey: string; amountCents: number; updatedAt: number };
 type Product = { provisionalUnitCents?: number; productKey: string; name: string; priceCents: number; category: string };
 type ProductRate = { agentId: string; productKey: string; rateBps: number };
-type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin">;
-type AgentData = { members?:(LoginAccount & {partnerId:string})[]; rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
+type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin"|"phoneBound">;
+type AgentData = { smsEnabled?:boolean; members?:(LoginAccount & {partnerId:string})[]; rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
 type Api = (path: string, input?: unknown) => Promise<unknown>;
 type Withdrawal = { id: string; agentId: string; agentName: string; amountCents: number; status: string; requestedAt: number; approvedAt: number | null; dueAt: number | null; paidAt: number | null; payoutMethod: "alipay" | "wechat" | null; payoutCodeId:string|null };
 type Commission = { orderId: string; code: string; title: string; saleCents: number; agentName: string; amountCents: number | null; payoutInFlight: boolean; state: "active" | "held" | "refunded" | "unconfigured" | "unpaid" | "review" };
@@ -245,7 +245,7 @@ function RuleEditor({ product, rule, disabled, save }: { product: Product; rule?
   </form>;
 }
 
-function LoginDetails({account,api,member=false}:{account:LoginAccount;api:Api;member?:boolean}) {
+function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<boolean>;account:LoginAccount;api:Api;member?:boolean}) {
   const [issued,setIssued]=useState("");
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState("");
@@ -258,10 +258,10 @@ function LoginDetails({account,api,member=false}:{account:LoginAccount;api:Api;m
     return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",clear);};
   },[issued]);
   async function reset() {
-    if (busy || !window.confirm("确定为 "+account.name+" 生成新密码？旧密码和现有登录会立即失效，新密码仅在本次显示。")) return;
+    if (busy || !window.confirm("确定为 "+account.name+" 生成新密码？旧密码、手机号绑定和现有登录会立即失效，新密码仅在本次显示。")) return;
     const password=crypto.randomUUID().replaceAll("-","");
     setBusy(true);setMessage("");
-    try {await api("agent-reset",{id:account.id,password});setIssued(password);setConfigured(true);}
+    try {await api("agent-reset",{id:account.id,password});setIssued(password);setConfigured(true);void reload();}
     catch(err){setMessage(err instanceof Error?err.message:"重置结果未确认，请核对后再试");}
     finally {setBusy(false);}
   }
@@ -275,6 +275,7 @@ function LoginDetails({account,api,member=false}:{account:LoginAccount;api:Api;m
     </label>
     <div className="wb-agent-card-actions">
       <button type="button" className="wb-action" onClick={()=>void copy(account.referralCode,"账号")}>复制账号</button>
+      <span>{account.phoneBound && !issued ? "手机号已绑定" : "手机号未绑定"}</span>
       {!issued && <><span>{configured || account.hasLogin?"密码已设置":"密码未设置"}</span>
         <button type="button" disabled={busy} className="wb-action" onClick={()=>void reset()}>{busy?"保存中…":configured || account.hasLogin?"重置密码":"生成密码"}</button></>}
     </div>
@@ -348,7 +349,7 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
   }
   async function copy(value: string) {
     setNotice("");setError("");
-    try { await navigator.clipboard.writeText(value); setNotice("推广链接已复制。"); }
+    try { await navigator.clipboard.writeText(value); setNotice(value.endsWith("/agent/") ? "代理登录入口已复制。" : "推广链接已复制。"); }
     catch { setError("复制失败，请手动选择并复制下方链接。"); }
   }
   const [search, setSearch] = useState("");
@@ -356,6 +357,8 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
   const [productQuery,setProductQuery]=useState("");
   const products=(data?.products ?? []).filter(p=>(p.name+" "+p.category).toLowerCase().includes(productQuery.trim().toLowerCase()));
   const agents = data?.agents || [];
+  const activeAccounts = [...agents.filter(a=>a.status==="active" && a.hasLogin),
+    ...(data?.members??[]).filter(m=>m.status==="active" && m.hasLogin && agents.some(a=>a.id===m.partnerId && a.status==="active"))];
   const childrenOf=(id:string)=>data?.members?.filter(m=>m.partnerId===id)??[];
   const matches=(a:LoginAccount)=>[a.name,a.referralCode].some(s=>s.toLowerCase().includes(search.trim().toLowerCase()));
   const visibleAgents = agents.filter(agent => (!filter || (filter==="team"?childrenOf(agent.id).length>0:agent.status===filter)) && (matches(agent)||childrenOf(agent.id).some(matches)));
@@ -371,6 +374,7 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
     {data && <>
       <WorkspaceView active={view==="agent-list"}>
       <div className="wb-agent-summary"><div><span>一级代理</span><strong>{agents.length}</strong></div><div><span>二级代理</span><strong>{data.members?.length ?? 0}</strong></div><div><span>一级启用中</span><strong>{agents.filter(a => a.status === "active").length}</strong></div><div><span>代理订单</span><strong>{agents.reduce((sum,a) => sum + (a.orderCount || 0), 0)}</strong></div><div><span>已完成</span><strong>{agents.reduce((sum,a) => sum + (a.completedOrderCount || 0), 0)}</strong></div><div><span>已冲正</span><strong>{agents.reduce((sum,a)=>sum+(a.refundedOrderCount || 0),0)}</strong></div></div>
+      {data.smsEnabled && <p className="wb-agent-help">短信登录已开放 · 有效账号已绑定 {activeAccounts.filter(a=>a.phoneBound).length} / {activeAccounts.length}。首次请用代理编号和密码登录并绑定本人手机号。 <button type="button" className="wb-action" onClick={()=>void copy("https://musetoken.store/agent/")}>复制登录入口</button></p>}
       <p className="wb-agent-help">一级代理最多显示 200 位。已完成笔数不含冲正订单。</p>
       <div className="wb-agent-section-title"><h3 id="agent-list">代理列表 · {visibleAgents.length} 位</h3><button className="wb-primary" type="button" onClick={() => { setCreateOpen(!createOpen); setShowPassword(false); setError(""); }} disabled={busy}>{createOpen ? "取消创建" : "创建代理"}</button></div>
       {createOpen && <form className="wb-agent-create" onSubmit={create}>
@@ -389,10 +393,10 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
         const link = `https://musetoken.store/?ref=${encodeURIComponent(agent.referralCode)}`;
         return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><button className="wb-action" type="button" disabled={busy} data-toggle={agent.status} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用代理" : "重新启用"}</button></div>
           <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p>{agent.status==="active" ? <><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button></div></> : <p>登录与推广已暂停，重新启用后可复制链接。</p>}
-          <LoginDetails account={agent} api={api}/>
+          <LoginDetails reload={load} account={agent} api={api}/>
           {childrenOf(agent.id).length>0 && <details className="wb-agent-orders" open={!!search.trim()}>
             <summary>二级账号管理 · 共 {childrenOf(agent.id).length} 位</summary>
-            {childrenOf(agent.id).filter(m=>matches(agent) || matches(m)).map(m=><LoginDetails key={m.id} account={m} member api={api}/>)}
+            {childrenOf(agent.id).filter(m=>matches(agent) || matches(m)).map(m=><LoginDetails reload={load} key={m.id} account={m} member api={api}/>)}
           </details>}
           <AgentRate data={data} agent={agent} busy={busy} save={saveRate}/><AgentOrders agent={agent} api={api}/></article>;
       })}</div>}

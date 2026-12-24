@@ -15,7 +15,7 @@ import { catalogEarnings, memberShare, stockLabels, type StockStatus, type Agent
 import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
 
-type Agent = { support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
+type Agent = { phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
 type AgentOrder = { memberId?:string;amountCents?:number; memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 type Withdrawal = { id: string; amountCents: number; status: string; requestedAt: number; dueAt: number | null };
@@ -44,7 +44,7 @@ async function agentRequest(path: string, body?: object): Promise<unknown> {
 
 function readAgent(value: unknown): Agent {
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !("name" in value) || typeof value.name !== "string" || !("referralCode" in value) || typeof value.referralCode !== "string" || !/^[a-f0-9]{32}$/.test(value.referralCode)) throw new Error("代理资料读取失败，请稍后重试");
-  return { support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
+  return { phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
 }
 function readOrders(value: unknown, agentId: string): AgentOrder[] {
   if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("orders" in value) || !Array.isArray(value.orders)) throw new Error("代理账号状态已变化，请重新登录");
@@ -488,12 +488,12 @@ function TeamManager({agentId}:{agentId:string}) {
             <Copy size={16}/>{password?"复制后台、账号和密码":"复制后台和账号"}
           </button>
           <button className="agent-secondary" disabled={busy} onClick={()=>{
-            if (!confirm("确定为「"+member.name+"」生成新密码？旧密码将失效，该代理需要重新登录。")) return;
+            if (!confirm("确定为「"+member.name+"」生成新密码？旧密码和手机号绑定将失效，该代理需要重新登录并绑定。")) return;
             const next=crypto.randomUUID().replaceAll("-","").slice(0,18);
             void save({action:"resetPassword",memberId:member.id,password:next},undefined,next);
           }}><KeyRound size={16}/>重置密码</button>
         </div>
-        <p>登录账号　<code>{member.referralCode}</code></p>
+        <p>登录账号　<code>{member.referralCode}</code> · {member.phoneBound ? "手机号已绑定" : "手机号未绑定"}</p>
         {password ? <div className="team-issued">
           <strong>新密码　<code>{password}</code></strong>
           <p>请私下交给本人。5 分钟后、切换代理或刷新后不再显示。</p>
@@ -790,7 +790,7 @@ function BalanceOverview({ balance }: { balance: Balance }) {
     <p className="agent-hint">订单确认收款并交付后，次日结算。店主批准提现后，次日安排人工打款。均按北京时间计算。</p>
   </section>;
 }
-function AgentPhoneForm({account, onLogin}: {account?: Agent; onLogin?: () => Promise<void>}) {
+function AgentPhoneForm({account, onLogin, onBound}: {account?: Agent; onBound?:()=>void; onLogin?: () => Promise<void>}) {
   const [phone,setPhone] = useState("");
   const [code,setCode] = useState("");
   const [password,setPassword] = useState("");
@@ -805,6 +805,7 @@ function AgentPhoneForm({account, onLogin}: {account?: Agent; onLogin?: () => Pr
   },[wait]);
   async function submit(send: boolean) {
     if (busy || !phone.trim() || (send && wait)) return;
+    if (!/^(?:\+86)?1[3-9]\d{9}$/.test(phone.replace(/[ -]/g,""))) { setError("请输入有效的中国大陆手机号"); return; }
     setBusy(true); setError(""); setMessage("");
     try {
       const expectedAgentId = account?.id;
@@ -813,7 +814,7 @@ function AgentPhoneForm({account, onLogin}: {account?: Agent; onLogin?: () => Pr
         setWait(60); setMessage(account ? "请在 5 分钟内填写短信验证码。" : "如已绑定该号码，请查收验证码。");
       } else if (account) {
         await agentRequest("/api/agent/bind-phone",{phone,code,password,expectedAgentId});
-        setPhone(""); setCode(""); setPassword(""); setMessage("绑定成功，下次可以用手机号和验证码登录。");
+        onBound?.(); setPhone(""); setCode(""); setPassword(""); setMessage("绑定成功，下次可以用手机号和验证码登录。");
       } else {
         await agentRequest("/api/agent/phone-login",{phone,code});
         await onLogin?.();
@@ -822,7 +823,7 @@ function AgentPhoneForm({account, onLogin}: {account?: Agent; onLogin?: () => Pr
     finally { setBusy(false); }
   }
   return <form onSubmit={e=>{e.preventDefault(); void submit(false);}}>
-    <p className="agent-hint">{account ? "每个手机号只能绑定一个账号。更换号码后，原号码不能再登录，其他设备将退出。" : "首次使用请先通过账号密码登录，再绑定本人手机号。"}</p>
+    <p className="agent-hint">{account ? "请用中国大陆手机号。每个号码只能绑定一个账号，绑定后其他设备会退出。" : "已绑定用户请填写中国大陆手机号。首次使用请切换到账号密码登录并绑定。"}</p>
     <label htmlFor="agent-phone">手机号</label>
     <input id="agent-phone" type="tel" autoComplete="tel" maxLength={24} required value={phone} onChange={e=>setPhone(e.target.value)} />
     <button type="button" className="agent-secondary" disabled={busy || wait>0 || !phone.trim()} onClick={()=>void submit(true)}>{wait ? wait+" 秒后重发" : "获取验证码"}</button>
@@ -841,10 +842,17 @@ export function AgentWorkbench() {
   const [byPhone,setByPhone] = useState(false);
   useEffect(()=>{
     let active = true;
-    void agentRequest("/api/agent/login-mode").then(mode=>{
-      if (active && mode && typeof mode === "object" && "sms" in mode) setSmsEnabled(mode.sms === true);
-    }).catch(()=>{});
-    return ()=>{ active=false; };
+    let timer: number | undefined;
+    async function loadMode() {
+      try {
+        const mode=await agentRequest("/api/agent/login-mode");
+        if (active && mode && typeof mode === "object" && "sms" in mode) setSmsEnabled(mode.sms === true);
+      } catch {
+        if (active) timer=window.setTimeout(loadMode,10000);
+      }
+    }
+    void loadMode();
+    return ()=>{ active=false; window.clearTimeout(timer); };
   },[]);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [orders, setOrders] = useState<AgentOrder[]>([]);
@@ -986,7 +994,7 @@ export function AgentWorkbench() {
       {loading ? <p className="agent-hint" role="status">正在连接工作台…</p> : <>
         {smsEnabled && <button type="button" className="agent-secondary" disabled={busy} onClick={()=>{setByPhone(!byPhone);setError("");setPassword("");}}>{byPhone ? "使用账号密码登录" : "使用手机验证码登录"}</button>}
         {byPhone ? <AgentPhoneForm onLogin={refresh}/> : <>
-        <p className="agent-hint">请输入店主或一级代理提供的账号和密码。</p>
+        <p className="agent-hint">{smsEnabled ? "首次登录请使用代理编号和密码。登录后，点「绑定手机号」即可开通短信登录。" : "请输入店主或一级代理提供的账号和密码。"}</p>
         <form onSubmit={login}>
           <label htmlFor="agent-code">登录账号（代理编号）</label>
           <input id="agent-code" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={code}
@@ -1019,9 +1027,9 @@ export function AgentWorkbench() {
           <button type="button" className="agent-secondary" disabled={busy} onClick={() => void logout()}><LogOut/>退出登录</button>
         </div>
       </header>
-      {smsEnabled && <details className="agent-card agent-login agent-phone-settings" key={agent.id}>
-        <summary>绑定或更换登录手机号</summary>
-        <AgentPhoneForm account={agent}/>
+      {(agent.smsEnabled || smsEnabled) && <details className="agent-card agent-login agent-phone-settings" key={agent.id}>
+        <summary>{agent.phoneBound ? "手机号已绑定 · 更换号码" : "绑定手机号 · 开通短信登录"}</summary>
+        <AgentPhoneForm account={agent} onBound={()=>setAgent(previous=>previous?.id===agent.id ? {...previous,phoneBound:true} : previous)}/>
       </details>}
       <div className="agent-welcome"><strong>你好，{agent.name}</strong>{agent.role!=="member" && <PushGuide/>}</div>
       {pushMessage && <p className={pushMessage.error ? "agent-error" : "agent-notice"} role={pushMessage.error ? "alert" : "status"}>{pushMessage.text}</p>}

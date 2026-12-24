@@ -817,6 +817,8 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
   }));
 }
 
+// The directory only needs binding status. Never return the phone hash.
+const phoneBoundSql = "EXISTS(SELECT 1 FROM agent_phones ph JOIN agent_credentials ac ON ac.agentId=ph.agentId AND ac.salt=ph.salt WHERE ph.agentId=a.id) AS phoneBound";
 async function agentApi(env: Env, request: Request, path: string, ctx: ExecutionContextLike) {
   const smsEnabled = env.AGENT_SMS_ENABLED === "true" && smsReady(env);
   if (path === "/api/agent/login-mode" && request.method === "GET") return json({sms:smsEnabled});
@@ -920,7 +922,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     if (!agent.isPartner || agent.partnerId) throw new HttpError(403,"仅一级合伙人可管理二级代理");
     if (request.method === "GET") {
       const [members,rules,products]=await Promise.all([
-        env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status
+        env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status,${phoneBoundSql}
         FROM agent_team t JOIN agents a ON a.id=t.memberId WHERE t.partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId) ORDER BY a.status,a.createdAt DESC`).bind(agent.id).all(),
         env.DB.prepare(`SELECT r.* FROM agent_team_rules r
         JOIN agent_team t ON r.memberId=t.memberId WHERE t.partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId)`).bind(agent.id).all(),
@@ -943,7 +945,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
         env.DB.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)").bind(id,salt,digest,now),
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('team_create',?,?)").bind(id,now),
       ]);
-      return json({id,member:{id,name,referralCode:code,status:"active"}},201,{"Cache-Control":"no-store"});
+      return json({id,member:{id,name,referralCode:code,status:"active",phoneBound:0}},201,{"Cache-Control":"no-store"});
     }
     const id=str(data.memberId,64);
     if (!await env.DB.prepare("SELECT 1 FROM agent_team t WHERE memberId=? AND partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId)").bind(id,agent.id).first()) throw new HttpError(403,"无权管理该账号");
@@ -1019,7 +1021,10 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     let sub:PushSubscription|null=null;try{sub=pushSubscription(JSON.parse(row.subscription));}catch{} if(!sub)throw new HttpError(409,"推送订阅无效，请重新开启");
     try{const res=await deliverPush(env,sub,"代理工作台测试提醒","手机推送已连接。",`agent-test:${Date.now()}`);if(!res.ok)throw new Error("push_failed");}catch{throw new HttpError(502,"测试推送未送达，请检查网络或通知设置");}return json({ok:true});
   }
-  if (path === "/api/agent/me" && request.method === "GET") return json({support:await env.DB.prepare("SELECT wechat,qq,qrKey FROM agent_support WHERE agentId=?").bind(agent.id).first(),id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"});
+  if (path === "/api/agent/me" && request.method === "GET") {
+    const binding = await env.DB.prepare(`SELECT ${phoneBoundSql} FROM agents a WHERE a.id=?`).bind(agent.id).first<{phoneBound:number}>();
+    return json({phoneBound:!!binding?.phoneBound,smsEnabled,support:await env.DB.prepare("SELECT wechat,qq,qrKey FROM agent_support WHERE agentId=?").bind(agent.id).first(),id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"});
+  }
   if (path === "/api/agent/prices" && request.method === "GET") {
     if (agent.partnerId) {
       const rules=await env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")
@@ -2060,8 +2065,8 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({id,ok:true});
   }
   if (path === "/api/admin/agents" && request.method === "GET") {
-    const agents = await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC").all();
-    const members=await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status,t.partnerId,
+    const agents = await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,${phoneBoundSql},EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC`).all();
+    const members=await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status,t.partnerId,${phoneBoundSql},
       EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin
       FROM agents a JOIN agent_team t ON t.memberId=a.id WHERE NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId) ORDER BY a.createdAt DESC`).all();
     const rules = await env.DB.prepare("SELECT productKey,amountCents,updatedAt FROM agent_commission_rules ORDER BY productKey").all();
@@ -2070,7 +2075,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const products=(await agentProducts(env.DB)).map(p=>({
       ...p, provisionalUnitCents: policies.get(agentSupplyKey(p.productKey,p.name))?.unitCents,
     }));
-    return json({agents:agents.results,members:members.results,rules:rules.results,rates:rates.results,products},200,{"Cache-Control":"private, no-store"});
+    return json({smsEnabled:env.AGENT_SMS_ENABLED==="true" && smsReady(env),agents:agents.results,members:members.results,rules:rules.results,rates:rates.results,products},200,{"Cache-Control":"private, no-store"});
   }
   if (path === "/api/admin/refunded-agent-orders" && request.method === "GET") {
     const params=new URL(request.url).searchParams, page=Number(params.get("page") || 0); if(!Number.isSafeInteger(page)||page<0||page>10000) throw new HttpError(400,"页码无效");

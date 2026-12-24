@@ -2600,6 +2600,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       if(index===2)await database.prepare("INSERT INTO agent_team(memberId,partnerId) VALUES(?,?)").bind(id,ids[1]).run();
       const login=await access("agent/login",{code,password},"",ip);
       assert.equal(login.status,200);
+      assert.equal((await access("agent/me",undefined,login.cookie,ip)).data.phoneBound,false);
       const bind={expectedAgentId:id,phone};
       assert.equal((await access("agent/phone-code",bind,login.cookie,ip)).status,200);
       const otp=smsOutbox.get(phone);
@@ -2614,6 +2615,9 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(mobile.status,200);
       sessions.push(mobile.cookie);
       const me=await access("agent/me",undefined,mobile.cookie,ip);
+      assert.equal(me.data.phoneBound,true);
+      assert.equal(me.data.smsEnabled,true);
+      assert.ok(!JSON.stringify(me.data).includes(phone));
       assert.equal(me.data.role,role);
       assert.equal(me.data.id,id);
       assert.equal((await access("admin/orders",undefined,mobile.cookie,ip)).status,401);
@@ -2624,6 +2628,14 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.equal((await access("agent/bind-phone",{...other,password,code:smsOutbox.get(other.phone)},mobile.cookie,ip)).status,409);
       }
     }
+    const team=await access("agent/team",undefined,sessions[1]);
+    assert.equal(team.data.members.find(m=>m.id===ids[2]).phoneBound,1);
+    const admin=await access("admin/login",{password},"",95);
+    const directory=await access("admin/agents",undefined,admin.cookie,95);
+    assert.equal(directory.data.smsEnabled,true);
+    assert.equal(directory.data.agents.find(m=>m.id===ids[0]).phoneBound,1);
+    assert.equal(directory.data.members.find(m=>m.id===ids[2]).phoneBound,1);
+    assert.ok(!JSON.stringify(directory.data).includes("phoneHash"));
     await database.prepare("UPDATE agents SET status='disabled' WHERE id=?").bind(ids[1]).run();
     assert.equal((await access("agent/me",undefined,sessions[2])).status,401);
     smsOutbox.clear();
