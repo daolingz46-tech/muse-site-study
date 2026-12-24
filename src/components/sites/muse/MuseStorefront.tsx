@@ -1165,7 +1165,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 onChoose={() => { setAccountPlan(museOld.id); setError(""); }}
               />,
                 <ProductOfferCard key={muse310.id} onBuy={openCheckout} saleState={stateFor(muse310.id)}
-                title="Muse 310 亿 Token"
+                title="Muse 310 亿 Token 成品号"
                 badge="绝版号"
                 scarce
                 logo="muse-logo.svg"
@@ -1192,7 +1192,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               <div className={isLimited ? "muse-buy-head is-limited" : "muse-buy-head"}>
                 <button type="button" aria-label="关闭下单窗口" onClick={closeCheckout}><X size={19}/></button>
                 <span>{isLimited ? "确认订单 · 无封号记录超稳老号" : "确认订单"}</span>
-                <h2>{isLimited ? "Muse 310 亿 Token" : productTitle}{isLimited && <span className="muse-offer-badge is-scarce">绝版号</span>}</h2>
+                <h2>{isLimited ? "Muse 310 亿 Token 成品号" : productTitle}{isLimited && <span className="muse-offer-badge is-scarce">绝版号</span>}</h2>
               </div>
               <form className="muse-checkout-viewport" onSubmit={submitDetails} noValidate>
               {product === "muse" && !isLimited && <p className="muse-invite-limit">{isOld ? oldInviteLimit : newInviteLimit}</p>}
