@@ -2,7 +2,7 @@ const BASE = 'https://api.musetoken.store/api/admin/';
 const labels = { pending: '待付款', reported: '待核实到账', processing: '待交付', complete: '已完成', expired: '已超时' };
 let session = '';
 function request(path, data) {
-  return new Promise((resolve, reject) => wx.request({ url: BASE + path, method: data === undefined ? 'GET' : 'POST', data, timeout: ['supplier-preview', 'supplier-deliver', 'contact-buyer'].includes(path) ? 90000 : data === undefined ? 20000 : 45000, header: { 'content-type': 'application/json', ...(session ? { Authorization: 'Bearer ' + session } : {}) }, success: res => { if (res.statusCode >= 200 && res.statusCode < 300) resolve(res.data); else reject(new Error(res.data?.message || `请求失败（${res.statusCode}）`)); }, fail: err => { const detail = String(err.errMsg || ''); const message = path === 'contact-buyer' ? '发送结果未确认，请先检查发件箱，勿重复发送。' : ['update', 'confirm-external-delivery'].includes(path) ? '操作结果未确认，请刷新核实订单，勿重复提交。' : path === 'supplier-deliver' ? '连接中断，发货结果尚未确认。请先检查订单和采购记录，避免重复采购。' : /domain|域名/i.test(detail) ? '接口域名尚未通过微信校验。请检查小程序服务器域名设置或使用真机调试。' : '暂时无法连接工作台。请检查手机网络及小程序的服务器域名设置。'; reject(new Error(message)); } }));
+  return new Promise((resolve, reject) => wx.request({ url: BASE + path, method: data === undefined ? 'GET' : 'POST', data, timeout: ['supplier-preview', 'supplier-deliver', 'contact-buyer', 'send-delivery'].includes(path) ? 90000 : data === undefined ? 20000 : 45000, header: { 'content-type': 'application/json', ...(session ? { Authorization: 'Bearer ' + session } : {}) }, success: res => { if (res.statusCode >= 200 && res.statusCode < 300) resolve(res.data); else reject(new Error(res.data?.message || `请求失败（${res.statusCode}）`)); }, fail: err => { const detail = String(err.errMsg || ''); const message = path === 'contact-buyer' ? '发送结果未确认，请先检查发件箱，勿重复发送。' : ['update', 'confirm-external-delivery', 'send-delivery'].includes(path) ? '操作结果未确认，请刷新核实订单，勿重复提交。' : path === 'supplier-deliver' ? '连接中断，发货结果尚未确认。请先检查订单和采购记录，避免重复采购。' : /domain|域名/i.test(detail) ? '接口域名尚未通过微信校验。请检查小程序服务器域名设置或使用真机调试。' : '暂时无法连接工作台。请检查手机网络及小程序的服务器域名设置。'; reject(new Error(message)); } }));
 }
 function modal(title, content) { return new Promise(resolve => wx.showModal({ title, content, success: res => resolve(res.confirm), fail: () => resolve(false) })); }
 Page({
@@ -83,8 +83,22 @@ Page({
   async action(path, payload, success) { this.setData({ busy: true }); try { await request(path, payload); wx.showToast({ title: success, icon: 'none' }); await this.refresh(); return true; } catch (e) { await modal('操作未确认', e.message); await this.refresh(); return false; } finally { this.setData({ busy: false }); } },
   async history(e) { try { const data = await request('delivery-history?orderId=' + encodeURIComponent(e.currentTarget.dataset.id)); const content = data.history.map(x => (x.state === 'sent' ? '已发送' : '发送结果待核查') + '\n' + x.text).join('\n\n────\n\n') || (data.legacy ? '历史卡密及说明（非完整邮件）：\n' + data.legacy.card + '\n\n' + (data.legacy.instruction || '') : '暂无可查看的发货内容。'); this.setData({ history: content }); } catch (e) { wx.showToast({ title: e.message, icon: 'none' }); } },
   closeHistory() { this.setData({ history: null }); },
-  openContact(e) { this.setData({ contactId: e.currentTarget.dataset.id, contactText: '' }); },
+  openManual(e) {
+    const order = this.data.orders.find(item => item.id === e.currentTarget.dataset.id);
+    if (!order || this.data.busy) return;
+    const recipient = order.product === 'muse-token' ? order.contactEmail : order.target;
+    this.setData({ contactId: order.id, contactText: '', manualRecipient: recipient });
+  },
+  async sendManual() {
+    if (this.data.busy || !this.data.contactText.trim()) return;
+    const {contactId,contactText,manualRecipient} = this.data;
+    if (!await modal('手动发货', '确认发给 ' + manualRecipient + ' 并标记已交付？')) return;
+    if (this.data.busy || this.data.contactId !== contactId) return;
+    const ok = await this.action('send-delivery', {id:contactId,card:contactText,freeText:true,includeTutorial:false}, '已交付');
+    if (ok) this.closeContact();
+  },
+  openContact(e) { this.setData({ manualRecipient: '', contactId: e.currentTarget.dataset.id, contactText: '' }); },
   contactInput(e) { this.setData({ contactText: e.detail.value }); },
-  closeContact() { this.setData({ contactId: '', contactText: '' }); },
+  closeContact() { this.setData({ manualRecipient: '', contactId: '', contactText: '' }); },
   async sendContact() { if (!this.data.contactText.trim() || this.data.busy || !await modal('发送邮件', '确认向该订单客户发送这条消息？')) return; if (await this.action('contact-buyer', { id: this.data.contactId, message: this.data.contactText }, '邮件已提交发送')) this.closeContact(); },
 });

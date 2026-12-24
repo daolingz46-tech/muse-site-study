@@ -1158,16 +1158,21 @@ async function fulfillmentInventoryProducts(env: Env, order: Row): Promise<strin
 async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
   const id = str(input.id, 64), card = str(input.card, 4000);
   const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first<Row>();
-  if (!order || !["muse", "gpt"].includes(order.product)) throw new HttpError(404, "未找到可邮件交付的订单");
+  if (!order) throw new HttpError(404, "未找到可邮件交付的订单");
   if (!order.paidAt || !["processing", "complete"].includes(order.status)) throw new HttpError(409, "请先核实收款");
+  const recipient = order.product === "muse-token" ? order.contactEmail : order.target;
+  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) throw new HttpError(409, "订单没有可用的收件邮箱");
+  const freeText = input.freeText === true && !input.goodsNo;
   const resend = order.status === "complete";
   if (resend && input.confirmResend !== true) throw new HttpError(409,"请确认这是给已交付订单补发邮件");
-  if (!resend && !card) throw new HttpError(400,"请粘贴卡密内容");
+  if (!resend && !card) throw new HttpError(400,"请填写交付内容");
   const basicMuse = order.product === "muse" && order.supplierPlan === "museBasic";
-  const resellerProduct = order.supplierProvider === "leadxus" ? await activeProduct(env, order.supplierPlan) : undefined;
+  const resellerProduct = !freeText && order.supplierProvider === "leadxus" ? await activeProduct(env, order.supplierPlan) : undefined;
   let instructions = basicMuse && input.includeTutorial !== false ? museBasicLoginGuide : "";
   if (order.supplierPlan === muse310.id && !resend) {
     instructions = muse310.guide;
+  } else if (freeText && order.product !== "muse" && !resend) {
+    instructions = str(input.instructions, 2000);
   } else if (resellerProduct && !resend) {
     if (order.product === "gpt" && input.goodsNo !== resellerProduct.id) throw new HttpError(400, "请选择订单对应的货源");
     instructions = resellerProduct.instructions;
@@ -1197,7 +1202,7 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
     : `<figure style="margin:18px 0"><img src="${block.url}" alt="${escapeHtml(block.caption || "教程图片")}" style="max-width:100%;height:auto;border-radius:8px"><figcaption>${escapeHtml(block.caption)}</figcaption></figure>`).join("");
   const tutorialText = blocks.map(block => block.type === "text" ? block.content : `${block.caption || "教程图片"}：${block.url}`).join("\n\n");
   const support=await emailSupport(env,order.id);
-  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: card || "请查看下方教程或附件。", preserveCard: order.supplierPlan === muse310.id || order.quantity > 1, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份。` : "", support ? instructions.replaceAll("联系店主","联系售后") : instructions].filter(Boolean).join("\n"), extraHtml: tutorial && blocks.length ? `<h3>${escapeHtml(tutorial.title)}</h3>${tutorialHtml}` : "", extraText: tutorial && blocks.length ? `${tutorial.title}\n${tutorialText}` : "" });
+  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: card || "请查看下方教程或附件。", preserveCard: freeText || order.supplierPlan === muse310.id || order.quantity > 1, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份。` : "", support ? instructions.replaceAll("联系店主","联系售后") : instructions].filter(Boolean).join("\n"), extraHtml: tutorial && blocks.length ? `<h3>${escapeHtml(tutorial.title)}</h3>${tutorialHtml}` : "", extraText: tutorial && blocks.length ? `${tutorial.title}\n${tutorialText}` : "" });
   const previous = await env.DB.prepare("SELECT status FROM delivery_emails WHERE orderId=?").bind(order.id).first<{ status: string }>();
   const claimed = resend && previous
     ? await env.DB.prepare("UPDATE delivery_emails SET status='sending' WHERE orderId=? AND status IN ('sent','external','unknown')").bind(order.id).run()
@@ -1209,7 +1214,7 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
   if (!claimed.meta.changes) throw new HttpError(409, "已有采购、发货或待核查记录，请先核查订单和发件箱，勿重复发货");
   const historyId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sending',?)").bind(historyId, order.id, text, Date.now()).run();
-  try { await sendEmail(env, `delivery:${order.id}:${crypto.randomUUID()}`, `${order.title} · 订单 ${order.code}`, html, text, order.target, files, "buyer_delivery"); }
+  try { await sendEmail(env, `delivery:${order.id}:${crypto.randomUUID()}`, `${order.title} · 订单 ${order.code}`, html, text, recipient, files, "buyer_delivery"); }
   catch {
     await env.DB.prepare("UPDATE delivery_history SET state='unknown' WHERE id=?").bind(historyId).run();
     await env.DB.prepare("UPDATE delivery_emails SET status='unknown' WHERE orderId=? AND status='sending'").bind(order.id).run();
@@ -1219,10 +1224,10 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
   await env.DB.batch([
     env.DB.prepare("UPDATE delivery_history SET state='sent' WHERE id=?").bind(historyId),
     env.DB.prepare("UPDATE delivery_emails SET status='sent',sentAt=?,sendCount=sendCount+1 WHERE orderId=? AND status='sending'").bind(now, order.id),
-    env.DB.prepare("UPDATE orders SET status='complete',completedAt=COALESCE(completedAt,?),delivery=?,updatedAt=? WHERE id=? AND status IN ('processing','complete')").bind(now, JSON.stringify({ method: "email", sentAt: now }), now, order.id),
+    env.DB.prepare("UPDATE orders SET status='complete',stockIssue=0,completedAt=COALESCE(completedAt,?),delivery=?,updatedAt=? WHERE id=? AND status IN ('processing','complete')").bind(now, JSON.stringify({ method: "email", sentAt: now }), now, order.id),
     env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,?,?)").bind(order.id, resend ? "email_redelivery" : "email_delivery", now),
   ]);
-  return json({ ok: true, sentAt: now, to: order.target, resent: resend || Boolean(previous) });
+  return json({ ok: true, sentAt: now, to: recipient, resent: resend || Boolean(previous) });
 }
 
 async function updateAdminOrder(env: Env, input: Record<string, unknown>, requireStatus?: string) {
@@ -2119,9 +2124,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({ ok: true });
   }
   if (path === "/api/admin/order-cost" && request.method === "POST") {
-    const input = await body(request), id = str(input.id, 64), goodsNo = str(input.goodsNo, 30), supplierName = str(input.supplierName, 100);
+    const input = await body(request), id = str(input.id, 64), goodsNo = str(input.goodsNo, 100), supplierName = str(input.supplierName, 100);
     const cents = input.costCents;
-    if ((goodsNo && !/^[A-Za-z0-9_:-]{1,30}$/.test(goodsNo)) || !supplierName || !Number.isSafeInteger(cents) || Number(cents) < 0 || Number(cents) > 100000000) throw new HttpError(400, "请填写货源商及正确的实际成本，商品编号可留空");
+    if (!Number.isSafeInteger(cents) || Number(cents) < 0 || Number(cents) > 100000000) throw new HttpError(400, "请填写有效的采购总成本");
     const order = await env.DB.prepare("SELECT status,paidAt FROM orders WHERE id=?").bind(id).first<{status:string;paidAt:number|null}>();
     if (!order || !order.paidAt || !["processing", "complete"].includes(order.status)) throw new HttpError(409, "请先核实收款");
     await env.DB.batch([
@@ -2433,7 +2438,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   if (path === "/api/admin/delivery-files" && request.method === "GET") {
     const orderId = str(new URL(request.url).searchParams.get("orderId"), 64);
     const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(orderId).first<Row>();
-    if (!order || !["muse", "gpt"].includes(order.product)) throw new HttpError(404, "订单不存在");
+    if (!order || (order.product === "muse-token" && !order.contactEmail)) throw new HttpError(404, "订单不存在");
     const rows = await env.DB.prepare("SELECT id,name,mime,size,uploadedBytes FROM delivery_files WHERE orderId=? AND uploadedBytes=size ORDER BY createdAt").bind(orderId).all();
     const sourceNote = (await env.DB.prepare("SELECT note FROM owner_supply_notes WHERE productKey=?")
       .bind(order.supplierPlan ?? "museWarranty").first<{note:string}>())?.note ?? "";
@@ -2446,8 +2451,8 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const input = await body(request), orderId = str(input.orderId, 64), name = str(input.name, 120).replace(/[\\/\x00-\x1f]/g, "_");
     const mime = str(input.mime, 50), size = Number(input.size);
     if (!name || !fileTypes.has(mime) || !Number.isInteger(size) || size < 1 || size > maxFileBytes) throw new HttpError(400, "请选择 15 MB 以内的图片或视频");
-    const order = await env.DB.prepare("SELECT product,status,paidAt FROM orders WHERE id=?").bind(orderId).first<{ product: string; status: string; paidAt:number|null }>();
-    if (!order || !["muse", "gpt"].includes(order.product) || !order.paidAt || !["processing", "complete"].includes(order.status)) throw new HttpError(409, "请先核实收款");
+    const order = await env.DB.prepare("SELECT product,status,paidAt,contactEmail FROM orders WHERE id=?").bind(orderId).first<{ product: string; contactEmail:string|null; status: string; paidAt:number|null }>();
+    if (!order || (order.product === "muse-token" && !order.contactEmail) || !order.paidAt || !["processing", "complete"].includes(order.status)) throw new HttpError(409, "请先核实收款");
     const quota = await env.DB.prepare("SELECT COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM delivery_files WHERE orderId=?").bind(orderId).first<{ count: number; bytes: number }>();
     if ((quota?.count || 0) >= 4 || (quota?.bytes || 0) + size > maxMailBytes) throw new HttpError(413, "这笔订单的附件储存已满，请删除不用的附件");
     const id = crypto.randomUUID();
