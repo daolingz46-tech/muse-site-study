@@ -46,3 +46,15 @@ test("formats Muse email password and verification link from the new supplier", 
   assert.match(result.text, /邮箱密码：mail-pass/);
   assert.match(result.text, /邮箱验证码获取地址：https:\/\/example.com\/code\?token=abc/);
 });
+
+test("adds the Muse email rebind guide to both mail formats only when selected", () => {
+  const input = { title: "Muse", code: "1111", card: "test-card", instructions: "登录说明" };
+  const url = "https://musetoken.store/sites/muse/muse-email-rebind.png";
+  const enabled = deliveryEmail({ ...input, includeMuseRebindGuide: true });
+  assert.ok(enabled.html.includes('href="' + url + '"'));
+  assert.ok(enabled.text.includes(url));
+  assert.ok(enabled.text.includes(input.instructions));
+  const disabled = deliveryEmail(input);
+  assert.ok(!disabled.html.includes(url));
+  assert.ok(!disabled.text.includes(url));
+});

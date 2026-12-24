@@ -64,9 +64,14 @@ function credentialFields(card: string, title: string): Array<{ label: string; v
   return [{ label: "交付内容", value: card }];
 }
 
-export function deliveryEmail(input: { title: string; code: string; card: string; preserveCard?: boolean; instructions?: string; extraHtml?: string; extraText?: string; support?: string; supplierOrderNo?: string }) {
+const museRebindGuide = "Muse 账号换绑邮箱图文教程：https://musetoken.store/sites/muse/muse-email-rebind.png";
+
+export function deliveryEmail(input: { title: string; code: string; card: string; preserveCard?: boolean; includeMuseRebindGuide?: boolean; instructions?: string; extraHtml?: string; extraText?: string; support?: string; supplierOrderNo?: string }) {
   const fields = input.preserveCard ? [{ label: "完整卡密", value: input.card }] : credentialFields(input.card, input.title);
-  const instructions = cleanInstructions(input.instructions || "");
+  const instructions = [
+    cleanInstructions(input.instructions || ""),
+    input.includeMuseRebindGuide ? museRebindGuide : "",
+  ].filter(Boolean).join("\n\n");
   const support = input.support || "如有问题，请联系 QQ：3557785836。";
   const supplierSupport = input.supplierOrderNo ? `<div style="margin-top:28px;padding:16px;background:#fff7e8;border:1px solid #f0cf8c;border-radius:8px;color:#51370c"><strong style="font-size:16px">售后服务：请直接联系源头售后</strong><div style="margin-top:8px">售后邮箱：<a href="mailto:692972690@qq.com">692972690@qq.com</a></div><div>源头订单编号：<strong style="overflow-wrap:anywhere">${escapeHtml(input.supplierOrderNo)}</strong></div><div>联系售后时，请提供以上源头订单编号，并保留北京时间和登录过程录屏。</div></div>` : "";
   const rows = fields.map(({ label, value }) => `<div style="margin:10px 0;padding:12px 14px;background:#f5f7fb;border-radius:8px"><div style="font-size:12px;color:#66758e;margin-bottom:4px">${escapeHtml(label)}</div><div style="white-space:pre-wrap;overflow-wrap:anywhere;font-family:monospace;font-size:14px;color:#182238">${linkify(value)}</div></div>`).join("");
