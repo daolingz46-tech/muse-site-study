@@ -1,3 +1,4 @@
+import { aliyunReady, sendAliyunCode, type AliyunSms } from "./aliyun-sms";
 import { isSiteSkin, type SkinSetting } from "../src/lib/site-skin";
 import { hongyun, HongyunError } from "./hongyun";
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
@@ -23,7 +24,7 @@ import { applyCommissionControl, type CommissionControlAction } from "./commissi
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
 
 type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
-type Env = TelegramOrderEnv & { AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type Env = TelegramOrderEnv & AliyunSms & { ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -817,7 +818,7 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
 }
 
 async function agentApi(env: Env, request: Request, path: string, ctx: ExecutionContextLike) {
-  const smsEnabled = env.AGENT_SMS_ENABLED === "true" && !!env.ADMIN_SMS_TOKEN && !!env.ADMIN_SMS_URL?.startsWith("https://");
+  const smsEnabled = env.AGENT_SMS_ENABLED === "true" && smsReady(env);
   if (path === "/api/agent/login-mode" && request.method === "GET") return json({sms:smsEnabled});
   function signedIn(session: string) {
     const secure=new URL(request.url).protocol === "https:";
@@ -1811,12 +1812,21 @@ function adminPhone(value: unknown) {
   return /^1[3-9]\d{9}$/.test(phone) ? "+86" + phone : /^\+[1-9]\d{7,14}$/.test(phone) ? phone : "";
 }
 
+function smsReady(env: Env) {
+  return aliyunReady(env) || (!!env.ADMIN_SMS_TOKEN && !!env.ADMIN_SMS_URL?.startsWith("https://"));
+}
+
 async function loginSms(env: Env, request: Request, input: Record<string, unknown>, send: boolean, scope = "admin", eligible = true) {
   const phone = adminPhone(input.phone);
   const phones = env.ADMIN_PHONES?.split(",").map(adminPhone).filter(Boolean);
-  const token = env.ADMIN_SMS_TOKEN;
-  if ((scope === "admin" && !phones?.length) || !token || !env.ADMIN_SMS_URL?.startsWith("https://")) throw new HttpError(503, "短信服务未配置完成");
-  const allowed = !!phone && (scope === "admin" ? phones!.some(value => same(value, phone)) : eligible);
+  const ownerHashes = env.ADMIN_PHONE_HASHES?.split(",").filter(v=>/^[a-f0-9]{64}$/.test(v));
+  const token = aliyunReady(env) ? env.ALIYUN_SMS_KEY_SECRET : env.ADMIN_SMS_TOKEN;
+  if ((scope === "admin" && !phones?.length && !ownerHashes?.length) || !token || !smsReady(env))
+    throw new HttpError(503, "短信服务未配置完成");
+  if (aliyunReady(env) && !/^\+861[3-9]\d{9}$/.test(phone)) throw new HttpError(400,"请输入中国大陆手机号");
+  const ownerKey = await hash("owner-sms:" + phone);
+  const allowed = !!phone && (scope === "admin" ? phones?.some(value => same(value, phone)) ||
+    ownerHashes?.some(value=>same(value,ownerKey)) : eligible);
   const id = await hash(scope + ":" + phone);
   const now = Date.now();
   const digest = (code: string) => hash(token + ":sms:" + id + ":" + code);
@@ -1836,12 +1846,16 @@ async function loginSms(env: Env, request: Request, input: Record<string, unknow
       WHERE issued<=?`).bind(id, proof, now, now - 60000).run();
     if (!issued.meta.changes) throw new HttpError(429, "请在 60 秒后重新获取验证码");
     try {
-      const response = await fetch(env.ADMIN_SMS_URL, {
-        method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
-        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, code, expiresIn: 300 }),
-      });
-      if (!response.ok || (await response.json() as {ok?:boolean}).ok !== true) throw new Error();
+      if (aliyunReady(env)) {
+        await sendAliyunCode(env,phone,code);
+      } else {
+        const response = await fetch(env.ADMIN_SMS_URL!, {
+          method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ phone, code, expiresIn: 300 }),
+        });
+        if (!response.ok || (await response.json() as {ok?:boolean}).ok !== true) throw new Error();
+      }
     } catch {
       await env.DB.prepare("UPDATE admin_sms SET proof=NULL WHERE proof=?").bind(proof).run();
       throw new HttpError(502, "短信发送失败，请稍后重新获取");

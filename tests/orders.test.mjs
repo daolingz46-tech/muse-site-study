@@ -38,6 +38,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
   const smsOutbox = new Map();
   const options = (redeemUrl = "", smsBindings = {}) => convertV4MiniflareOptions({ workers: [{ name: "test-store", ratelimits: { EMAIL_LIMIT: {namespace_id:"10292",simple:{limit:120,period:60}}, ACCESS_LIMIT: {namespace_id:"10291",simple:{limit:30,period:60}} }, modules: true, scriptPath: "temp/worker/index.js", compatibilityDate: "2026-10-01", d1Databases: { DB: "test-orders" }, bindings: { ...smsBindings, ADMIN_PASSWORD_HASH: createHash("sha256").update(password).digest("hex"), GMAIL_SCRIPT_URL: "https://mail.test/exec", GMAIL_SCRIPT_TOKEN: "test-token", SUPPLIER_APP_ID: "test-app", SUPPLIER_SECRET: "test-secret", LEADXUS_RESELLER_API_KEY: fixtureKey, MUSE310_REDEEM_URL: redeemUrl }, outboundService: async request => {
     const url = new URL(request.url);
+    if (url.hostname === "dypnsapi.aliyuncs.com") {
+      const phone = "+86"+url.searchParams.get("PhoneNumber");
+      smsOutbox.set(phone,JSON.parse(url.searchParams.get("TemplateParam")).code);
+      return Response.json({Code:"OK",Success:true});
+    }
     if (url.hostname === "sms.test") {
       const {phone,code} = await request.json();
       smsOutbox.set(phone,code);
@@ -2624,5 +2629,26 @@ test("订单、收款核实和交付的数据库流程", async t => {
     smsOutbox.clear();
     await access("agent/login-code",{phone:"+12025550112"});
     assert.equal(smsOutbox.size,0);
+  });
+  await t.test("阿里云短信只给两位已配置店主发码，另一个手机号无法登录",async()=>{
+    const owners=["+861"+"3".repeat(10),"+861"+"5".repeat(10)];
+    const hashes=owners.map(phone=>createHash("sha256").update("owner-sms:"+phone).digest("hex"));
+    await mf.setOptions(options("",{ADMIN_LOGIN_MODE:"sms",ADMIN_PHONE_HASHES:hashes.join(","),
+      ALIYUN_SMS_KEY_ID:randomUUID(),ALIYUN_SMS_KEY_SECRET:randomUUID(),ALIYUN_SMS_TEMPLATE:"test",ALIYUN_SMS_SIGN:"测试",
+      AGENT_SMS_ENABLED:"true"}));
+    const database=await mf.getD1Database("DB");
+    await database.prepare("DELETE FROM rate_limits").run();
+    smsOutbox.clear();
+    const post=(path,data)=>mf.dispatchFetch("https://shop.example/api/admin/"+path,{
+      method:"POST",headers:{"CF-Connecting-IP":"192.0.2.99",Origin:"https://shop.example","Content-Type":"application/json"},
+      body:JSON.stringify(data)});
+    assert.equal((await call("/api/agent/login-mode")).data.sms,true);
+    await post("login-code",{phone:"1"+"8".repeat(10)});
+    assert.equal(smsOutbox.size,0);
+    for(const phone of owners){
+      assert.equal((await post("login-code",{phone:phone.slice(3)})).status,200);
+      assert.equal((await post("login",{phone,code:smsOutbox.get(phone)})).status,200);
+    }
+    assert.equal(smsOutbox.size,2);
   });
 });
