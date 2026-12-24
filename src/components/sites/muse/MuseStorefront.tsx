@@ -406,22 +406,25 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     ? "余量充足" : "可下单 · 核款后邮件交付";
   const [tokenPlanId, setTokenPlanId] = useState<string>(tokenPlans[0].id);
   const [salesCounts,setSalesCounts] = useState<Record<string,number> | null>(null);
-  useEffect(() => {
-    let active = true;
-    async function refresh() {
-      try {
-        const response = await fetch(storeApiUrl("/api/catalog/sales"),{cache:"no-store",signal:AbortSignal.timeout(10000)});
-        const data = response.ok ? await response.json() : null;
-        if (active && data?.counts && typeof data.counts === "object") {
-          setSalesCounts(data.counts);
-          window.clearInterval(timer);
-        }
-      } catch { /* Retry on the next interval. */ }
-    }
-    const timer = window.setInterval(refresh,30000);
-    void refresh();
-    return () => { active=false; window.clearInterval(timer); };
+  const [orderTotal,setOrderTotal] = useState<number | null>(null);
+  const refreshSales = useCallback(async () => {
+    try {
+      const response = await fetch(storeApiUrl("/api/catalog/sales"),{cache:"no-store",signal:AbortSignal.timeout(10000)});
+      const data = response.ok ? await response.json() : null;
+      if (data?.counts && typeof data.counts === "object") setSalesCounts(data.counts);
+      if (Number.isSafeInteger(data?.orderTotal)) {
+        const total:number = data.orderTotal;
+        setOrderTotal(previous => Math.max(previous ?? 0,total));
+      }
+    } catch { /* Keep the last known total and retry on the next interval. */ }
   },[]);
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) void refreshSales(); };
+    const timer = window.setInterval(refresh,30000);
+    document.addEventListener("visibilitychange",refresh);
+    refresh();
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange",refresh); };
+  },[refreshSales]);
   const [gptPlanId, setGptPlanId] = useState<string>(gptPlans[0].id);
   const [phoneSelected, setPhoneSelected] = useState(false);
   const isPhone = product === "gpt" && phoneSelected;
@@ -501,16 +504,12 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   ];
   // Use each visible card's existing sales baseline and 100+ display rule once.
   const sales = new Map<string,string>();
-  let displayedTotal = 0;
-  let hasLowerBound = false;
   function includeSales(key:string,baseline:number) {
     if (sales.has(key)) return;
     const count = baseline + Math.max(0,Number(salesCounts?.[key]) || 0);
     if (count < 10) return;
     const capped = baseline === 100 || count > 100;
     const visible = Math.min(100,count);
-    displayedTotal += visible;
-    hasLowerBound ||= capped;
     sales.set(key,"销量 " + visible + (capped ? "+" : ""));
   }
   includeSales("gpt:gmailAccount",89);
@@ -519,7 +518,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   for (const plan of gptPlans) includeSales("gpt:" + plan.id,plan.id === "philippinesTopup" ? 82 : 100);
   for (const plan of tokenPlans) includeSales("token:" + plan.id,plan.id === "300" ? 76 : 100);
   for (const item of [...customProducts.filter(item=>item.category.toUpperCase()==="GPT"),...otherProducts]) includeSales("gpt:custom:" + item.id,0);
-  const totalLabel = salesCounts && holds ? displayedTotal.toLocaleString("zh-CN") + (hasLowerBound ? "+" : "") : "…";
+  const totalLabel = orderTotal?.toLocaleString("zh-CN") ?? "…";
   const customProduct = customProducts.find(item => `custom:${item.id}` === gptPlanId);
   const gptPlan = gptPlans.find(plan => plan.id === gptPlanId) || gptPlans[0];
   const selectedTokenPlan = tokenPlans.find(plan => plan.id === tokenPlanId) || tokenPlans[0];
@@ -788,6 +787,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           expectedUnitPriceCents: isGemini ? geminiQuote : usesPlan && !isPhone ? customProduct?.priceCents : undefined,
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
+        void refreshSales();
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
         setOrderOverride(product);
         setActiveOrder(order);
