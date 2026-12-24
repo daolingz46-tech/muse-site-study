@@ -7,7 +7,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 
 import { leadxusProducts } from "../worker/leadxus.ts";
 import { createTelegramAdminLink } from "../worker/telegram-admin.ts";
-import { dailyRandomGrowth, salesAutoGrowth, SALES_BASE_AT } from "../worker/sales-growth.ts";
+import { dailyRandomGrowth, salesAutoGrowth, SALES_BASE_AT, SALES_BASE_TOTAL } from "../worker/sales-growth.ts";
 import workbenchUrls from "../desktop/workbench/urls.cjs";
 import { buildRollSlots, easeInOutQuad, interpolateSales, SALES_ROLL_DURATION_MS } from "../src/lib/sales-roll.ts";
 
@@ -2043,7 +2043,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   await t.test("商品销量只增加后续已核实收款的对应订单",async()=>{
     await db.prepare("DELETE FROM rate_limits").run();
     const {counts:before,orderTotal}= (await call("/api/catalog/sales")).data;
-    assert.ok(orderTotal>=522);
+    assert.ok(orderTotal>=SALES_BASE_TOTAL);
     const input={product:"muse-token",planId:"300",inviteCode:"TEST-INVITE",method:"wechat",acceptedTerms:true,requestId:randomUUID()};
     const o=(await call("/api/orders",input)).data;
     assert.equal((await call("/api/catalog/sales")).data.orderTotal,orderTotal);
@@ -2060,7 +2060,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(values["token:200"] || 0,before["token:200"] || 0);assert.doesNotMatch(JSON.stringify(response.data),/TEST-INVITE|example.com/);
   });
 
-  await t.test("每日自动随机增长 10~30 且全天单调递增",()=>{
+  await t.test("每日自动随机增长 10~100 且全天单调递增",()=>{
     assert.equal(salesAutoGrowth(SALES_BASE_AT - 1000),0);
     assert.equal(salesAutoGrowth(SALES_BASE_AT),0);
     const seen = new Set();
@@ -2073,7 +2073,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     }
     const day0Growth = salesAutoGrowth(day0End);
     assert.equal(day0Growth, dailyRandomGrowth(0));
-    assert.ok(day0Growth >= 10 && day0Growth <= 30);
+    assert.ok(day0Growth >= 10 && day0Growth <= 100);
     seen.add(day0Growth);
     let cumulative = day0Growth;
     for (let d = 1; d < 60; d++) {
@@ -2087,11 +2087,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.ok(atMid >= atStart && atMid <= atEnd);
       const delta = atEnd - atStart;
       assert.equal(delta, dailyRandomGrowth(d));
-      assert.ok(delta >= 10 && delta <= 30);
+      assert.ok(delta >= 10 && delta <= 100);
       seen.add(delta);
       cumulative = atEnd;
     }
-    assert.ok(seen.size >= 10);
+    assert.ok(seen.size >= 25);
   });
 
   await t.test("桌面工作台仅放行 http/https 外链并锁定后台导航域",()=>{

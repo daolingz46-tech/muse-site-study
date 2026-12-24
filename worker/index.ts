@@ -3110,7 +3110,7 @@ const worker = {
           const fullKey=row.product === "muse-token" && key ? `token:${key}` : key;
           if(fullKey)counts[fullKey]=(counts[fullKey] || 0)+row.n;
         }
-        // Preserve the storefront's previous display total, adding confirmed paid orders and deterministic daily 10-30 growth.
+        // Preserve the storefront's previous display total, adding confirmed paid orders and deterministic daily 10-100 growth.
         const paidOrders = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE paidAt>=? AND status IN ('processing','complete')").bind(SALES_BASE_AT).first<number>("n");
         return withCors(json({counts,orderTotal:SALES_BASE_TOTAL+(paidOrders ?? 0)+salesAutoGrowth(Date.now())},200,{"Cache-Control":"no-store"}));
       }

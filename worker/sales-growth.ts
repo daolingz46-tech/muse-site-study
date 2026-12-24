@@ -1,4 +1,4 @@
-export const SALES_BASE_TOTAL = 522;
+export const SALES_BASE_TOTAL = 2186;
 export const SALES_BASE_AT = Date.parse("2026-12-24T07:34:25Z");
 
 const DAY_MS = 86_400_000;
@@ -15,7 +15,7 @@ function mix32(seed: number): number {
 export function dailyRandomGrowth(dayIndex: number): number {
   if (dayIndex < 0) return 0;
   const h = mix32(0x9e3779b9 ^ Math.imul(dayIndex + 1, 0x85ebca6b));
-  return 10 + (h % 21);
+  return 10 + (h % 91);
 }
 
 export function salesAutoGrowth(now: number): number {
