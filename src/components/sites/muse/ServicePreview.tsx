@@ -32,12 +32,12 @@ export function ServicePreview({total}:{total:string}) {
     <div className="service-milestone">
       <Laurel />
       <div className="service-count">
-        <span>累计下单</span>
+        <span>累计销量</span>
         <strong>{total}</strong>
         <span>笔</span>
       </div>
       <Laurel />
     </div>
-    <small>以 522 为起点，含未付款订单</small>
+    <small>仅统计已付款订单</small>
   </div>;
 }

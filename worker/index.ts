@@ -3087,9 +3087,9 @@ const worker = {
           const fullKey=row.product === "muse-token" && key ? `token:${key}` : key;
           if(fullKey)counts[fullKey]=(counts[fullKey] || 0)+row.n;
         }
-        // Preserve the storefront's previous display total. Count each new order once, regardless of payment or quantity.
-        const newOrders = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE createdAt>=?").bind(Date.parse("2026-12-24T07:34:25Z")).first<number>("n");
-        return withCors(json({counts,orderTotal:522+(newOrders ?? 0)},200,{"Cache-Control":"no-store"}));
+        // Preserve the storefront's previous display total. Count each confirmed paid order once, excluding unpaid orders.
+        const paidOrders = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE paidAt>=? AND status IN ('processing','complete')").bind(Date.parse("2026-12-24T07:34:25Z")).first<number>("n");
+        return withCors(json({counts,orderTotal:522+(paidOrders ?? 0)},200,{"Cache-Control":"no-store"}));
       }
       if (path === "/api/support-qr" && request.method==="GET") {
         const row=await env.DB.prepare("SELECT qrData FROM agent_support JOIN active_agent_links ON id=agentId WHERE qrKey=?")

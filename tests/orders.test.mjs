@@ -2043,13 +2043,17 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.ok(orderTotal>=522);
     const input={product:"muse-token",planId:"300",inviteCode:"TEST-INVITE",method:"wechat",acceptedTerms:true,requestId:randomUUID()};
     const o=(await call("/api/orders",input)).data;
-    assert.equal((await call("/api/catalog/sales")).data.orderTotal,orderTotal+1);
+    assert.equal((await call("/api/catalog/sales")).data.orderTotal,orderTotal);
     assert.equal((await call("/api/orders",input)).data.id,o.id);
-    assert.equal((await call("/api/catalog/sales")).data.orderTotal,orderTotal+1);
+    assert.equal((await call("/api/catalog/sales")).data.orderTotal,orderTotal);
+    await call("/api/orders/report",{id:o.id,token:o.token,remarkConfirmed:true});
+    assert.equal((await call("/api/catalog/sales")).data.orderTotal,orderTotal);
     let values=(await call("/api/catalog/sales")).data.counts;assert.equal(values["token:300"] || 0,before["token:300"] || 0);
     await call("/api/admin/update",{id:o.id,action:"confirm"},session);
     const response=await call("/api/catalog/sales");values=response.data.counts;assert.equal(values["token:300"],(before["token:300"] || 0)+1);
     assert.equal(response.data.orderTotal,orderTotal+1);
+    await call("/api/admin/update",{id:o.id,action:"complete"},session);
+    assert.equal((await call("/api/catalog/sales")).data.orderTotal,orderTotal+1);
     assert.equal(values["token:200"] || 0,before["token:200"] || 0);assert.doesNotMatch(JSON.stringify(response.data),/TEST-INVITE|example.com/);
   });
 

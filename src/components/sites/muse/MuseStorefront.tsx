@@ -412,10 +412,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       const response = await fetch(storeApiUrl("/api/catalog/sales"),{cache:"no-store",signal:AbortSignal.timeout(10000)});
       const data = response.ok ? await response.json() : null;
       if (data?.counts && typeof data.counts === "object") setSalesCounts(data.counts);
-      if (Number.isSafeInteger(data?.orderTotal)) {
-        const total:number = data.orderTotal;
-        setOrderTotal(previous => Math.max(previous ?? 0,total));
-      }
+      if (Number.isSafeInteger(data?.orderTotal)) setOrderTotal(data.orderTotal);
     } catch { /* Keep the last known total and retry on the next interval. */ }
   },[]);
   useEffect(() => {
@@ -787,7 +784,6 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           expectedUnitPriceCents: isGemini ? geminiQuote : usesPlan && !isPhone ? customProduct?.priceCents : undefined,
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
-        void refreshSales();
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
         setOrderOverride(product);
         setActiveOrder(order);
