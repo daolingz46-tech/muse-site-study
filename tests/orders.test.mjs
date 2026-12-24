@@ -2570,4 +2570,59 @@ test("订单、收款核实和交付的数据库流程", async t => {
     await database.prepare("UPDATE admin_sms SET issued=0").run();
     assert.equal((await verify(a,smsOutbox.get(a))).status,401);
   });
+  await t.test("代理、合作伙伴和团队成员独立绑定手机号，短信认证不改变权限",async()=>{
+    assert.equal((await call("/api/agent/login-mode")).data.sms,false);
+    await mf.setOptions(options("",{AGENT_SMS_ENABLED:"true",ADMIN_SMS_URL:"https://sms.test/send",ADMIN_SMS_TOKEN:randomUUID()}));
+    const database=await mf.getD1Database("DB");
+    await database.prepare("DELETE FROM rate_limits").run();
+    const {deriveAgentPassword}=await import("../worker/agent-ledger.ts");
+    const access=async (path,data,cookie="",ip=90)=>{
+      const response=await mf.dispatchFetch("https://shop.example/api/"+path,{
+        method:data?"POST":"GET",headers:{"CF-Connecting-IP":"192.0.2."+ip,Origin:"https://shop.example","Content-Type":"application/json",Cookie:cookie},
+        body:data?JSON.stringify(data):undefined});
+      return {status:response.status,data:await response.json(),cookie:response.headers.get("set-cookie")?.split(";")[0]};
+    };
+    assert.equal((await access("agent/login-mode")).data.sms,true);
+    assert.equal((await access("agent/phone-code",{})).status,401);
+    const ids=[], sessions=[];
+    for (const [index,role] of ["agent","partner","member"].entries()) {
+      const id=randomUUID(), salt=randomUUID().replaceAll("-",""), password=randomUUID(), code=randomUUID().replaceAll("-","");
+      ids.push(id);
+      const phone="+1202555011"+index, ip=91+index;
+      await database.prepare("INSERT INTO agents(id,name,referralCode,status,createdAt) VALUES(?,?,?,'active',?)").bind(id,role,code,Date.now()).run();
+      await database.prepare("INSERT INTO agent_credentials VALUES(?,?,?,100000,?)").bind(id,salt,await deriveAgentPassword(password,salt),Date.now()).run();
+      if(index===1)await database.prepare("INSERT INTO agent_partners VALUES(?,?)").bind(id,Date.now()).run();
+      if(index===2)await database.prepare("INSERT INTO agent_team(memberId,partnerId) VALUES(?,?)").bind(id,ids[1]).run();
+      const login=await access("agent/login",{code,password},"",ip);
+      assert.equal(login.status,200);
+      const bind={expectedAgentId:id,phone};
+      assert.equal((await access("agent/phone-code",bind,login.cookie,ip)).status,200);
+      const otp=smsOutbox.get(phone);
+      assert.ok(otp);
+      const finish={...bind,password,code:otp};
+      assert.equal((await access("agent/bind-phone",{...finish,password:"bad"},login.cookie,ip)).status,400);
+      assert.equal((await access("agent/bind-phone",finish,login.cookie,ip)).status,200);
+      assert.equal((await access("agent/phone-login",{phone,code:otp},"",ip)).status,401);
+      assert.equal((await access("agent/login-code",{phone},"",ip)).status,200);
+      const proof={phone,code:smsOutbox.get(phone)};
+      const mobile=await access("agent/phone-login",proof,"",ip);
+      assert.equal(mobile.status,200);
+      sessions.push(mobile.cookie);
+      const me=await access("agent/me",undefined,mobile.cookie,ip);
+      assert.equal(me.data.role,role);
+      assert.equal(me.data.id,id);
+      assert.equal((await access("admin/orders",undefined,mobile.cookie,ip)).status,401);
+      assert.equal((await access("agent/phone-login",proof,"",ip)).status,401);
+      if(index===1){
+        const other={expectedAgentId:id,phone:"+12025550110"};
+        await access("agent/phone-code",other,mobile.cookie,ip);
+        assert.equal((await access("agent/bind-phone",{...other,password,code:smsOutbox.get(other.phone)},mobile.cookie,ip)).status,409);
+      }
+    }
+    await database.prepare("UPDATE agents SET status='disabled' WHERE id=?").bind(ids[1]).run();
+    assert.equal((await access("agent/me",undefined,sessions[2])).status,401);
+    smsOutbox.clear();
+    await access("agent/login-code",{phone:"+12025550112"});
+    assert.equal(smsOutbox.size,0);
+  });
 });

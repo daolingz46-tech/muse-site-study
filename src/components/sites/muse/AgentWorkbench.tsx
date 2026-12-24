@@ -790,7 +790,62 @@ function BalanceOverview({ balance }: { balance: Balance }) {
     <p className="agent-hint">订单确认收款并交付后，次日结算。店主批准提现后，次日安排人工打款。均按北京时间计算。</p>
   </section>;
 }
+function AgentPhoneForm({account, onLogin}: {account?: Agent; onLogin?: () => Promise<void>}) {
+  const [phone,setPhone] = useState("");
+  const [code,setCode] = useState("");
+  const [password,setPassword] = useState("");
+  const [wait,setWait] = useState(0);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const [message,setMessage] = useState("");
+  useEffect(() => {
+    if (!wait) return;
+    const timer = window.setTimeout(() => setWait(wait-1),1000);
+    return () => window.clearTimeout(timer);
+  },[wait]);
+  async function submit(send: boolean) {
+    if (busy || !phone.trim() || (send && wait)) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const expectedAgentId = account?.id;
+      if (send) {
+        await agentRequest(account ? "/api/agent/phone-code" : "/api/agent/login-code",{phone,expectedAgentId});
+        setWait(60); setMessage(account ? "请在 5 分钟内填写短信验证码。" : "如已绑定该号码，请查收验证码。");
+      } else if (account) {
+        await agentRequest("/api/agent/bind-phone",{phone,code,password,expectedAgentId});
+        setPhone(""); setCode(""); setPassword(""); setMessage("绑定成功，下次可以用手机号和验证码登录。");
+      } else {
+        await agentRequest("/api/agent/phone-login",{phone,code});
+        await onLogin?.();
+      }
+    } catch(cause) { setError(errorMessage(cause)); }
+    finally { setBusy(false); }
+  }
+  return <form onSubmit={e=>{e.preventDefault(); void submit(false);}}>
+    <p className="agent-hint">{account ? "每个手机号只能绑定一个账号。更换号码后，原号码不能再登录，其他设备将退出。" : "首次使用请先通过账号密码登录，再绑定本人手机号。"}</p>
+    <label htmlFor="agent-phone">手机号</label>
+    <input id="agent-phone" type="tel" autoComplete="tel" maxLength={24} required value={phone} onChange={e=>setPhone(e.target.value)} />
+    <button type="button" className="agent-secondary" disabled={busy || wait>0 || !phone.trim()} onClick={()=>void submit(true)}>{wait ? wait+" 秒后重发" : "获取验证码"}</button>
+    <label htmlFor="agent-otp">短信验证码</label>
+    <input id="agent-otp" autoComplete="one-time-code" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={e=>setCode(e.target.value)} />
+    {account && <><label htmlFor="agent-confirm-password">当前账号密码</label>
+      <input id="agent-confirm-password" type="password" autoComplete="current-password" required maxLength={256} value={password} onChange={e=>setPassword(e.target.value)}/></>}
+    {error && <p className="agent-error" role="alert">{error}</p>}
+    {message && <p className="agent-notice" role="status">{message}</p>}
+    <button className="agent-primary" type="submit" disabled={busy}>{busy ? "处理中…" : account ? "确认绑定" : "登录"}</button>
+  </form>;
+}
+
 export function AgentWorkbench() {
+  const [smsEnabled,setSmsEnabled] = useState(false);
+  const [byPhone,setByPhone] = useState(false);
+  useEffect(()=>{
+    let active = true;
+    void agentRequest("/api/agent/login-mode").then(mode=>{
+      if (active && mode && typeof mode === "object" && "sms" in mode) setSmsEnabled(mode.sms === true);
+    }).catch(()=>{});
+    return ()=>{ active=false; };
+  },[]);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [orders, setOrders] = useState<AgentOrder[]>([]);
   const [code, setCode] = useState("");
@@ -929,6 +984,8 @@ export function AgentWorkbench() {
       <span className="agent-brand">卡密大王</span>
       <h1>登录代理工作台</h1>
       {loading ? <p className="agent-hint" role="status">正在连接工作台…</p> : <>
+        {smsEnabled && <button type="button" className="agent-secondary" disabled={busy} onClick={()=>{setByPhone(!byPhone);setError("");setPassword("");}}>{byPhone ? "使用账号密码登录" : "使用手机验证码登录"}</button>}
+        {byPhone ? <AgentPhoneForm onLogin={refresh}/> : <>
         <p className="agent-hint">请输入店主或一级代理提供的账号和密码。</p>
         <form onSubmit={login}>
           <label htmlFor="agent-code">登录账号（代理编号）</label>
@@ -943,7 +1000,7 @@ export function AgentWorkbench() {
           </div>
           {error && <p className="agent-error" role="alert">{error}</p>}
           <button type="submit" className="agent-primary" disabled={busy}>{busy ? "正在登录…" : "登录"}<ArrowRight/></button>
-        </form>
+        </form></>}
         <PushGuide/>
       </>}
     </section>
@@ -962,6 +1019,10 @@ export function AgentWorkbench() {
           <button type="button" className="agent-secondary" disabled={busy} onClick={() => void logout()}><LogOut/>退出登录</button>
         </div>
       </header>
+      {smsEnabled && <details className="agent-card agent-login agent-phone-settings" key={agent.id}>
+        <summary>绑定或更换登录手机号</summary>
+        <AgentPhoneForm account={agent}/>
+      </details>}
       <div className="agent-welcome"><strong>你好，{agent.name}</strong>{agent.role!=="member" && <PushGuide/>}</div>
       {pushMessage && <p className={pushMessage.error ? "agent-error" : "agent-notice"} role={pushMessage.error ? "alert" : "status"}>{pushMessage.text}</p>}
       <nav className="agent-nav" aria-label="代理工作台快捷入口">

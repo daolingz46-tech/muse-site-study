@@ -23,7 +23,7 @@ import { applyCommissionControl, type CommissionControlAction } from "./commissi
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
 
 type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
-type Env = TelegramOrderEnv & { ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type Env = TelegramOrderEnv & { AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -817,6 +817,32 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
 }
 
 async function agentApi(env: Env, request: Request, path: string, ctx: ExecutionContextLike) {
+  const smsEnabled = env.AGENT_SMS_ENABLED === "true" && !!env.ADMIN_SMS_TOKEN && !!env.ADMIN_SMS_URL?.startsWith("https://");
+  if (path === "/api/agent/login-mode" && request.method === "GET") return json({sms:smsEnabled});
+  function signedIn(session: string) {
+    const secure=new URL(request.url).protocol === "https:";
+    return json({ok:true},200,{"Set-Cookie":`agent_session=${session}; HttpOnly; SameSite=${secure?"None":"Lax"}; Path=/api/agent; Max-Age=28800${secure?"; Secure":""}`});
+  }
+  if (smsEnabled && (path === "/api/agent/login-code" || path === "/api/agent/phone-login") && request.method === "POST") {
+    const send = path.endsWith("login-code");
+    if (!send) await limit(env,request,"agent-verify",8,900);
+    const input = await body(request);
+    const key = await hash("agent-phone:" + adminPhone(input.phone));
+    const account = await env.DB.prepare(`SELECT p.agentId,p.revision FROM agent_phones p
+      JOIN active_agent_links a ON a.id=p.agentId JOIN agent_credentials c ON c.agentId=a.id AND c.salt=p.salt
+      WHERE p.phoneHash=?`).bind(key).first<{agentId:string;revision:string}>();
+    await loginSms(env,request,input,send,"agent-login:" + account?.revision,!!account);
+    if (send) return json({ok:true});
+    if (!account) throw new HttpError(401,"手机号或验证码无效");
+    const session = await hash(crypto.randomUUID()+crypto.randomUUID());
+    const created = await env.DB.prepare(`INSERT INTO agent_sessions(hash,agentId,expiresAt)
+      SELECT ?,a.id,? FROM active_agent_links a JOIN agent_phones p ON p.agentId=a.id
+      JOIN agent_credentials c ON c.agentId=a.id AND c.salt=p.salt
+      WHERE p.agentId=? AND p.revision=? AND p.phoneHash=?`)
+      .bind(await hash(session),Date.now()+28800000,account.agentId,account.revision,key).run();
+    if (!created.meta.changes) throw new HttpError(401,"账号状态已变更，请重新登录");
+    return signedIn(session);
+  }
   if (path === "/api/agent/login" && request.method === "POST") {
     await limit(env,request,"agent-login",8,900);
     const input=await body(request), code=str(input.code,32), password=typeof input.password === "string" ? input.password : "";
@@ -827,12 +853,43 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     const session=await hash(crypto.randomUUID()+crypto.randomUUID());
     const inserted=await env.DB.prepare("INSERT INTO agent_sessions(hash,agentId,expiresAt) SELECT ?,id,? FROM agents WHERE id=? AND status='active' AND EXISTS(SELECT 1 FROM agent_credentials WHERE agentId=agents.id AND salt=?)").bind(await hash(session),Date.now()+8*3600000,agent.id,agent.salt).run();
     if (!inserted.meta.changes) throw new HttpError(401,"代理账号或密码不正确");
-    const secure=new URL(request.url).protocol === "https:";
-    return json({ok:true},200,{"Set-Cookie":`agent_session=${session}; HttpOnly; SameSite=${secure?"None":"Lax"}; Path=/api/agent; Max-Age=28800${secure?"; Secure":""}`});
+    return signedIn(session);
   }
   const session=request.headers.get("Cookie")?.match(/(?:^|;\s*)agent_session=([a-f0-9]{64})(?:;|$)/)?.[1] || "";
   const agent=session && await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.partnerId,a.isPartner FROM agent_sessions s JOIN active_agent_links a ON a.id=s.agentId WHERE s.hash=? AND s.expiresAt>?").bind(await hash(session),Date.now()).first<{id:string;name:string;referralCode:string;partnerId:string|null;isPartner:number}>();
   if (!agent) throw new HttpError(401,"请登录代理工作台");
+  if (smsEnabled && (path === "/api/agent/phone-code" || path === "/api/agent/bind-phone") && request.method === "POST") {
+    const input = await body(request);
+    if (input.expectedAgentId !== agent.id) throw new HttpError(409,"账号已变更，请刷新");
+    const phone = adminPhone(input.phone);
+    if (!phone) throw new HttpError(400,"请输入有效手机号");
+    const send = path.endsWith("phone-code");
+    await limit(env,request,"bind-phone-"+agent.id,10,900);
+    const credentials = await env.DB.prepare("SELECT salt,passwordHash,iterations FROM agent_credentials WHERE agentId=?")
+      .bind(agent.id).first<{salt:string;passwordHash:string;iterations:number}>();
+    if (!credentials) throw new HttpError(401,"请重新登录");
+    if (!send) {
+      const password = typeof input.password === "string" ? input.password : "";
+      if (password.length<12 || password.length>256 || !same(await deriveAgentPassword(password,credentials.salt,credentials.iterations),credentials.passwordHash))
+        throw new HttpError(400,"当前账号密码不正确");
+    }
+    const sessionHash = await hash(session);
+    await loginSms(env,request,input,send,"agent-bind:" + sessionHash);
+    if (send) return json({ok:true});
+    const now = Date.now(), revision = crypto.randomUUID();
+    const [bound] = await env.DB.batch([
+      env.DB.prepare(`INSERT OR IGNORE INTO agent_phones(agentId,phoneHash,salt,revision)
+        SELECT a.id,?,c.salt,? FROM active_agent_links a JOIN agent_credentials c ON a.id=c.agentId
+        JOIN agent_sessions s ON s.agentId=a.id WHERE a.id=? AND c.salt=? AND s.hash=? AND s.expiresAt>?
+        AND NOT EXISTS (SELECT 1 FROM agent_phones WHERE phoneHash=? AND agentId<>a.id)
+        ON CONFLICT(agentId) DO UPDATE SET phoneHash=excluded.phoneHash,salt=excluded.salt,revision=excluded.revision`)
+        .bind(await hash("agent-phone:"+phone),revision,agent.id,credentials.salt,sessionHash,now,await hash("agent-phone:"+phone)),
+      env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT 'phone_bound',agentId,? FROM agent_phones WHERE revision=?").bind(now,revision),
+      env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=? AND hash<>? AND EXISTS(SELECT 1 FROM agent_phones WHERE revision=?)").bind(agent.id,sessionHash,revision),
+    ]);
+    if (!bound.meta.changes) throw new HttpError(409,"手机号已绑定其他账号或登录已失效");
+    return json({ok:true});
+  }
   if (path === "/api/agent/support" && request.method==="POST") {
     await limit(env,request,"agent-support-"+agent.id,30,3600);
     const data=await body(request,360000);
@@ -897,6 +954,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT 'team_remove',?,? WHERE changes()=1").bind(id,now),
         env.DB.prepare("UPDATE agents SET status='disabled' WHERE id=?").bind(id),
         env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
+        env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
         env.DB.prepare("DELETE FROM agent_credentials WHERE agentId=?").bind(id),
       ]);
       if (!removed.meta.changes) throw new HttpError(409,"该代理已删除，请刷新");
@@ -910,6 +968,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
       const salt=crypto.randomUUID().replaceAll("-","");
       const digest=await deriveAgentPassword(password,salt);
       await env.DB.batch([
+        env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
         env.DB.prepare("UPDATE agent_credentials SET salt=?,passwordHash=?,iterations=100000 WHERE agentId=?").bind(salt,digest,id),
         env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('team_password_reset',?,?)").bind(id,now),
@@ -1752,19 +1811,19 @@ function adminPhone(value: unknown) {
   return /^1[3-9]\d{9}$/.test(phone) ? "+86" + phone : /^\+[1-9]\d{7,14}$/.test(phone) ? phone : "";
 }
 
-async function adminSms(env: Env, request: Request, input: Record<string, unknown>, send: boolean) {
+async function loginSms(env: Env, request: Request, input: Record<string, unknown>, send: boolean, scope = "admin", eligible = true) {
   const phone = adminPhone(input.phone);
   const phones = env.ADMIN_PHONES?.split(",").map(adminPhone).filter(Boolean);
   const token = env.ADMIN_SMS_TOKEN;
-  if (!phones?.length || !token || !env.ADMIN_SMS_URL?.startsWith("https://")) throw new HttpError(503, "短信服务未配置完成");
-  const allowed = phones.some(value => same(value, phone));
-  const id = await hash("admin:" + phone);
+  if ((scope === "admin" && !phones?.length) || !token || !env.ADMIN_SMS_URL?.startsWith("https://")) throw new HttpError(503, "短信服务未配置完成");
+  const allowed = !!phone && (scope === "admin" ? phones!.some(value => same(value, phone)) : eligible);
+  const id = await hash(scope + ":" + phone);
   const now = Date.now();
-  const digest = (code: string) => hash(token + ":admin-sms:" + phone + ":" + code);
+  const digest = (code: string) => hash(token + ":sms:" + id + ":" + code);
   if (send) {
-    await limit(env, request, "admin-sms", 6, 900);
+    await limit(env, request, scope === "admin" ? "admin-sms" : "agent-sms", 6, 900);
     if (!allowed) return;
-    const bucket = "admin-sms:" + id + ":" + Math.floor(now / 3600000);
+    const bucket = "sms:" + await hash(phone) + ":" + Math.floor(now / 3600000);
     const quota = await env.DB.prepare("INSERT INTO rate_limits(key,hits,expiresAt) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=hits+1 RETURNING hits")
       .bind(bucket, now + 3600000).first<{hits:number}>();
     if (!quota || quota.hits > 10) throw new HttpError(429, "短信请求过多，请稍后再试");
@@ -1798,7 +1857,7 @@ async function adminSms(env: Env, request: Request, input: Record<string, unknow
       .bind(proof, id, now - 300000).first<{proof:string|null}>();
     if (result?.proof === null) return;
   }
-  await noteIncident(env, "login");
+  if (scope === "admin") await noteIncident(env, "login");
   throw new HttpError(401, "手机号或验证码不正确，或验证码已失效");
 }
 
@@ -1806,7 +1865,7 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
   const sms = env.ADMIN_LOGIN_MODE === "sms";
   if (path === "/api/admin/login-mode" && request.method === "GET") return json({ sms });
   if (sms && path === "/api/admin/login-code" && request.method === "POST") {
-    await adminSms(env, request, await body(request), true);
+    await loginSms(env, request, await body(request), true);
     return json({ ok: true });
   }
   if ((path === "/api/admin/login" || path === "/api/admin/mini-login") && request.method === "POST") {
@@ -1814,7 +1873,7 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
     if (miniLogin && request.headers.has("Origin")) throw new HttpError(403, "请求来源无效");
     await limit(env, request, "login", 8, 900);
     const input = await body(request);
-    if (sms) await adminSms(env, request, input, false);
+    if (sms) await loginSms(env, request, input, false);
     else {
       if (!/^[a-f0-9]{64}$/.test(env.ADMIN_PASSWORD_HASH || "")) throw new HttpError(503, "工作台尚未配置登录密码");
       const password = str(input.password, 256);
@@ -2030,6 +2089,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (!await env.DB.prepare("SELECT 1 FROM agents WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id)").bind(id).first()) throw new HttpError(404,"代理不存在");
     const salt=crypto.randomUUID().replaceAll("-",""), digest=await deriveAgentPassword(password,salt),now=Date.now();
     await env.DB.batch([
+      env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
       env.DB.prepare(`INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)
         ON CONFLICT(agentId) DO UPDATE SET salt=excluded.salt,passwordHash=excluded.passwordHash,iterations=excluded.iterations`).bind(id,salt,digest,now),
       env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
@@ -2907,7 +2967,7 @@ const worker = {
     };
     try {
       if (request.method === "POST") {
-        const group = ["/api/admin/login","/api/admin/login-code","/api/admin/mini-login","/api/admin/telegram-login","/api/agent/login"].includes(path)
+        const group = ["/api/admin/login","/api/admin/login-code","/api/admin/mini-login","/api/admin/telegram-login","/api/agent/login","/api/agent/login-code","/api/agent/phone-login","/api/agent/phone-code"].includes(path)
           ? "login" : path === "/api/orders/find" ? "lookup" : path === "/api/orders/email" ? "email" : "";
         const limiter = group === "email" ? env.EMAIL_LIMIT : env.ACCESS_LIMIT;
         const ip = request.headers.get("CF-Connecting-IP");

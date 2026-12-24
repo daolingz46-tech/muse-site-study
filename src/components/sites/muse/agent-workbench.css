@@ -344,3 +344,7 @@
   .team-panel .team-password { flex-basis:100%; }
   .team-panel .team-password input { font-size:16px; }
 }
+
+.agent-phone-settings { margin: 14px 0; }
+.agent-phone-settings summary { cursor: pointer; font-weight: 600; }
+.agent-phone-settings[open] summary { margin-bottom: 12px; }
