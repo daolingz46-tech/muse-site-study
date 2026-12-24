@@ -7,6 +7,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 
 import { leadxusProducts } from "../worker/leadxus.ts";
 import { createTelegramAdminLink } from "../worker/telegram-admin.ts";
+import { dailyRandomGrowth, salesAutoGrowth, SALES_BASE_AT } from "../worker/sales-growth.ts";
 
 test("订单、收款核实和交付的数据库流程", async t => {
   mkdirSync("temp/worker", { recursive: true });
@@ -2055,6 +2056,40 @@ test("订单、收款核实和交付的数据库流程", async t => {
     await call("/api/admin/update",{id:o.id,action:"complete"},session);
     assert.equal((await call("/api/catalog/sales")).data.orderTotal,orderTotal+1);
     assert.equal(values["token:200"] || 0,before["token:200"] || 0);assert.doesNotMatch(JSON.stringify(response.data),/TEST-INVITE|example.com/);
+  });
+
+  await t.test("每日自动随机增长 10~30 且全天单调递增",()=>{
+    assert.equal(salesAutoGrowth(SALES_BASE_AT - 1000),0);
+    assert.equal(salesAutoGrowth(SALES_BASE_AT),0);
+    const seen = new Set();
+    const day0End = Date.parse("2026-12-24T16:00:00Z"); // 2026-12-25 00:00:00 UTC+8
+    let prev = 0;
+    for (let ts = SALES_BASE_AT; ts <= day0End; ts += 300_000) {
+      const cur = salesAutoGrowth(ts);
+      assert.ok(cur >= prev);
+      prev = cur;
+    }
+    const day0Growth = salesAutoGrowth(day0End);
+    assert.equal(day0Growth, dailyRandomGrowth(0));
+    assert.ok(day0Growth >= 10 && day0Growth <= 30);
+    seen.add(day0Growth);
+    let cumulative = day0Growth;
+    for (let d = 1; d < 60; d++) {
+      const start = day0End + (d - 1) * 86_400_000;
+      const mid = start + 12 * 3_600_000;
+      const end = start + 86_400_000;
+      const atStart = salesAutoGrowth(start);
+      const atMid = salesAutoGrowth(mid);
+      const atEnd = salesAutoGrowth(end);
+      assert.equal(atStart, cumulative);
+      assert.ok(atMid >= atStart && atMid <= atEnd);
+      const delta = atEnd - atStart;
+      assert.equal(delta, dailyRandomGrowth(d));
+      assert.ok(delta >= 10 && delta <= 30);
+      seen.add(delta);
+      cumulative = atEnd;
+    }
+    assert.ok(seen.size >= 10);
   });
 
   await t.test("来源会话去重、只存域名、核款成交归因与重试隔离",async()=>{

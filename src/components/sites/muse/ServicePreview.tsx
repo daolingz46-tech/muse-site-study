@@ -38,6 +38,5 @@ export function ServicePreview({total}:{total:string}) {
       </div>
       <Laurel />
     </div>
-    <small>仅统计已付款订单</small>
   </div>;
 }

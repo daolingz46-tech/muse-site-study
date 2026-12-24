@@ -22,6 +22,7 @@ import { consumeTelegramAdminTicket, createTelegramAdminLink, telegramAdminEntry
 import { applyCommissionControl, type CommissionControlAction } from "./commission-controls";
 
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
+import { SALES_BASE_AT, SALES_BASE_TOTAL, salesAutoGrowth } from "./sales-growth";
 
 type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
 type Env = TelegramOrderEnv & AliyunSms & { ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
@@ -3087,9 +3088,9 @@ const worker = {
           const fullKey=row.product === "muse-token" && key ? `token:${key}` : key;
           if(fullKey)counts[fullKey]=(counts[fullKey] || 0)+row.n;
         }
-        // Preserve the storefront's previous display total. Count each confirmed paid order once, excluding unpaid orders.
-        const paidOrders = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE paidAt>=? AND status IN ('processing','complete')").bind(Date.parse("2026-12-24T07:34:25Z")).first<number>("n");
-        return withCors(json({counts,orderTotal:522+(paidOrders ?? 0)},200,{"Cache-Control":"no-store"}));
+        // Preserve the storefront's previous display total, adding confirmed paid orders and deterministic daily 10-30 growth.
+        const paidOrders = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE paidAt>=? AND status IN ('processing','complete')").bind(SALES_BASE_AT).first<number>("n");
+        return withCors(json({counts,orderTotal:SALES_BASE_TOTAL+(paidOrders ?? 0)+salesAutoGrowth(Date.now())},200,{"Cache-Control":"no-store"}));
       }
       if (path === "/api/support-qr" && request.method==="GET") {
         const row=await env.DB.prepare("SELECT qrData FROM agent_support JOIN active_agent_links ON id=agentId WHERE qrKey=?")
