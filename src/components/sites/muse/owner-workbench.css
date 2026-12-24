@@ -70,6 +70,7 @@ button.owner-summary:hover,button.owner-summary[aria-pressed=true] { border-colo
 .owner-desk .owner-contact small { font-size:11px; }
 .owner-amount strong { font-size:15px; }
 .owner-amount span, .owner-date { color:#5c6c84; }
+.owner-amount .wb-edit-price { margin-top:6px; padding:4px 9px; font-size:12px; }
 .owner-desk .owner-stage .wb-status { display:inline-flex; white-space:nowrap; }
 .owner-desk .wb-status:is(.is-pending, .is-expired, .is-cancelled) { color:#536079; }
 .owner-desk .wb-status.is-reported { color:#904d06; }

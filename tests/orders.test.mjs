@@ -2134,6 +2134,32 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.deepEqual(thousand.map(s=>s.kind==="digit" ? s.current : ","),["1",",","2","3","4"]);
   });
 
+  await t.test("店主可修改任意状态订单价格并联动买家查询、营收统计与审计记录", async () => {
+    await db.prepare("DELETE FROM rate_limits").run();
+    const created = await call("/api/orders",{product:"muse",planId:"museOld",email:"price-edit@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()});
+    assert.equal(created.status,201);
+    const {id,token,code,amountCents} = created.data;
+    assert.equal(amountCents,1200);
+    assert.equal((await call("/api/admin/order-price",{id,amountCents:990})).status,401);
+    assert.equal((await call("/api/admin/order-price",{id,amountCents:-1},session)).status,400);
+    assert.equal((await call("/api/admin/order-price",{id,amountCents:12.5},session)).status,400);
+    assert.equal((await call("/api/admin/order-price",{id:"nonexistent-order",amountCents:990},session)).status,404);
+    const editPending = await call("/api/admin/order-price",{id,amountCents:990},session);
+    assert.equal(editPending.status,200);
+    assert.equal(editPending.data.amountCents,990);
+    assert.equal((await call("/api/orders/lookup",{id,token})).data.amountCents,990);
+    assert.equal((await call("/api/orders/find",{identifier:code})).data.amountCents,990);
+    assert.equal((await call("/api/admin/update",{id,action:"confirm"},session)).status,200);
+    const beforeRev = (await call("/api/admin/orders?page=0",undefined,session)).data.summary.revenueCents;
+    const editPaid = await call("/api/admin/order-price",{id,amountCents:1500},session);
+    assert.equal(editPaid.status,200);
+    const afterOrders = (await call("/api/admin/orders?page=0",undefined,session)).data;
+    assert.equal(afterOrders.summary.revenueCents, beforeRev + 510);
+    assert.equal(afterOrders.orders.find(o=>o.id===id).amountCents, 1500);
+    const audits = await db.prepare("SELECT action FROM audit WHERE orderId=? AND action LIKE 'order_price:%' ORDER BY id").bind(id).all();
+    assert.deepEqual(audits.results.map(r=>r.action),["order_price:1200->990","order_price:990->1500"]);
+  });
+
   await t.test("来源会话去重、只存域名、核款成交归因与重试隔离",async()=>{
     await db.prepare("DELETE FROM rate_limits").run();
     const visit=randomUUID(),payload={id:visit,referrer:"https://www.google.com/search?q=PRIVATE-QUERY",page:"/",product:"muse",device:"mobile",wechat:true};

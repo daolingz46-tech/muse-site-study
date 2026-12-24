@@ -1905,7 +1905,7 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
   }
   await requireAdmin(env, request);
   const affectsDelivery = request.method === "POST" && [
-    "/api/admin/update", "/api/admin/supplier-deliver", "/api/admin/send-delivery", "/api/admin/confirm-external-delivery",
+    "/api/admin/update", "/api/admin/order-price", "/api/admin/supplier-deliver", "/api/admin/send-delivery", "/api/admin/confirm-external-delivery",
   ].includes(path);
   try { return await authenticatedAdmin(env, request, path); }
   finally { if (affectsDelivery) syncTelegram(); }
@@ -2199,6 +2199,19 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,'contact_buyer',?)").bind(id,createdAt),
     ]);
     return json({ ok: true });
+  }
+  if (path === "/api/admin/order-price" && request.method === "POST") {
+    const input = await body(request), id = str(input.id, 64);
+    const cents = input.amountCents;
+    if (!Number.isSafeInteger(cents) || Number(cents) < 0 || Number(cents) > 100000000) throw new HttpError(400, "请填写有效的订单金额");
+    const order = await env.DB.prepare("SELECT amountCents FROM orders WHERE id=?").bind(id).first<{amountCents:number}>();
+    if (!order) throw new HttpError(404, "订单不存在");
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE orders SET amountCents=?,updatedAt=? WHERE id=?").bind(Number(cents), now, id),
+      env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,?,?)").bind(id, `order_price:${order.amountCents}->${Number(cents)}`, now),
+    ]);
+    return json({ ok: true, amountCents: Number(cents) });
   }
   if (path === "/api/admin/order-cost" && request.method === "POST") {
     const input = await body(request), id = str(input.id, 64), goodsNo = str(input.goodsNo, 100), supplierName = str(input.supplierName, 100);

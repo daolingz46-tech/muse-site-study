@@ -226,6 +226,10 @@ export function Workbench() {
   const costDialog=useRef<HTMLDialogElement>(null);
   function openCost(order:AdminOrder,goods="") {setCostGoods(goods || order.costGoodsNo || "");setCostSupplier(order.costSupplierName || "");setCostValue(order.costCents == null ? "" : (order.costCents/100).toFixed(2));setCostError("");setCostOrder(order);}
   async function saveCost(event:FormEvent) {event.preventDefault();if(!costOrder||costBusy)return;setCostBusy(true);setCostError("");try {if(!/^\d+(?:\.\d{1,2})?$/.test(costValue.trim())) throw new Error("请输入正确的实际成本，最多两位小数");await api("order-cost",{id:costOrder.id,goodsNo:costGoods.trim(),supplierName:costSupplier.trim(),costCents:Math.round(Number(costValue)*100)});setCostOrder(null);await load();}catch(e){setCostError(e instanceof Error?e.message:"保存失败");}finally{setCostBusy(false);}}
+  const [priceOrder,setPriceOrder]=useState<AdminOrder|null>(null), [priceValue,setPriceValue]=useState(""), [priceError,setPriceError]=useState(""), [priceBusy,setPriceBusy]=useState(false);
+  const priceDialog=useRef<HTMLDialogElement>(null);
+  function openPrice(order:AdminOrder) {setPriceValue((order.amountCents/100).toFixed(2));setPriceError("");setPriceOrder(order);}
+  async function savePrice(event:FormEvent) {event.preventDefault();if(!priceOrder||priceBusy)return;setPriceBusy(true);setPriceError("");try {const raw=priceValue.trim();if(!/^\d+(?:\.\d{1,2})?$/.test(raw)) throw new Error("请输入正确的订单金额，最多两位小数");const amountCents=Math.round(Number(raw)*100);if(!Number.isSafeInteger(amountCents)||amountCents<0||amountCents>100000000) throw new Error("订单金额超出允许范围");await api("order-price",{id:priceOrder.id,amountCents});setPriceOrder(null);await load();}catch(e){setPriceError(e instanceof Error?e.message:"保存失败");}finally{setPriceBusy(false);}}
 
   const [mailFiles, setMailFiles] = useState<DeliveryFile[]>([]), [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
   const [confirmFollowup,setConfirmFollowup]=useState(false);
@@ -473,6 +477,7 @@ export function Workbench() {
   useEffect(() => { if (contactOrder) contactDialog.current?.showModal(); }, [contactOrder]);
   useEffect(() => { if (externalOrder) externalDialog.current?.showModal(); }, [externalOrder]);
   useEffect(() => { if (costOrder) costDialog.current?.showModal(); }, [costOrder]);
+  useEffect(() => { if (priceOrder) priceDialog.current?.showModal(); }, [priceOrder]);
   useEffect(() => {
     if (!signedOut) return;
     let active = true;
@@ -823,6 +828,7 @@ export function Workbench() {
                     <strong>¥{formatMoney(order.amountCents)}</strong>
                     {(order.quantity ?? 1) > 1 && <span>{order.quantity} 份</span>}
                     <span>{order.method === "wechat" ? "微信" : "支付宝"}</span>
+                    <button type="button" className="wb-action wb-edit-price" onClick={() => openPrice(order)}>改价</button>
                   </td>
                   <td className="owner-stage">
                     <span className={`wb-status is-${order.status}`}>{labels[order.status]}</span>
@@ -985,6 +991,7 @@ export function Workbench() {
         </>}
         <div className="owner-cost-price"><b>{item.usd && "$" + item.usd}</b>参考单价：{item.unitPrice == null ? "暂未获取" : `¥${item.unitPrice.toFixed(2)} / 件`}</div><p>询价数量：{item.quoteQuantity} 件</p><p>本次询价：{item.total == null ? "暂未获取" : item.usd ? `$${item.usd}（参考约 ¥${item.total.toFixed(2)}）` : `¥${item.total.toFixed(2)}（含手续费）`}</p><small>库存：{item.stock == null || item.variantId ? item.quoteMessage || "未确认" : item.stock === 0 ? "缺货" : `${item.stock} 件`}</small>{item.balanceEnough === false && <small className="wb-error">运营钱包余额不足</small>}</article>)}</>}</dialog>}
     {costOrder && <dialog ref={costDialog} className="wb-dialog wb-mail-dialog" onCancel={e=>{if(costBusy)e.preventDefault();else setCostOrder(null);}}><button type="button" className="wb-close" aria-label="关闭" disabled={costBusy} onClick={()=>setCostOrder(null)}><X size={18}/></button><form onSubmit={saveCost}><h2>补录采购成本 · 订单 {costOrder.code}</h2>{costOrder.costSource==="provisional" && <p>当前暂定总成本 ¥{formatMoney(costOrder.costCents!)}，保存后按实际成本记账。</p>}<p>只需填写含手续费的总成本。毛利分佣订单缺少成本时暂停结算。佣金入账后，修改成本不会追溯调整已入账佣金。</p><label>实际采购总成本（元）<input required inputMode="decimal" value={costValue} onChange={e=>setCostValue(e.target.value)} placeholder="包含手续费"/></label><label>货源商（选填）<input maxLength={100} value={costSupplier} onChange={e=>setCostSupplier(e.target.value)} placeholder="例如：货源商名称"/></label><label>商品编号（选填）<input maxLength={100} value={costGoods} onChange={e=>setCostGoods(e.target.value)} placeholder="例如 G12345678"/></label>{costError && <p role="alert" className="wb-error">{costError}</p>}<button className="wb-primary" disabled={costBusy}>{costBusy?"保存中…":"保存成本"}</button></form></dialog>}
+    {priceOrder && <dialog ref={priceDialog} className="wb-dialog wb-mail-dialog" onCancel={e=>{if(priceBusy)e.preventDefault();else setPriceOrder(null);}} aria-labelledby="wb-price-title"><button type="button" className="wb-close" aria-label="关闭" disabled={priceBusy} onClick={()=>setPriceOrder(null)}><X size={18}/></button><form onSubmit={savePrice}><h2 id="wb-price-title">修改订单价格 · 订单 {priceOrder.code}</h2><p>{priceOrder.title} · 当前金额 ¥{formatMoney(priceOrder.amountCents)}</p><p>修改后会同步更新订单金额、营收统计与毛利；佣金入账后不会追溯调整已入账佣金。</p><label>新订单金额（元）<input required inputMode="decimal" value={priceValue} onChange={e=>setPriceValue(e.target.value)} placeholder="例如 9.90"/></label>{priceError && <p role="alert" className="wb-error">{priceError}</p>}<button className="wb-primary" disabled={priceBusy}>{priceBusy?"保存中…":"保存价格"}</button></form></dialog>}
     {externalOrder && <dialog ref={externalDialog} className="wb-dialog wb-mail-dialog" onCancel={e => { if (externalBusy) e.preventDefault(); else setExternalOrder(null); }} aria-labelledby="wb-external-title">
       <button type="button" className="wb-close" aria-label="关闭" disabled={externalBusy} onClick={() => setExternalOrder(null)}><X size={18}/></button>
       <form onSubmit={confirmExternal}><h2 id="wb-external-title">确认已交付 · 订单 {externalOrder.code}</h2><p>{externalOrder.title}</p><p>客户邮箱：{externalOrder.product==="muse-token" ? externalOrder.contactEmail : externalOrder.target}</p><p>仅用于已通过“联系客户”或其他邮件交付的订单。请先检查发件箱及客户收件情况；此操作不会再次采购或发送邮件。</p>
