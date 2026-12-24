@@ -8,6 +8,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { leadxusProducts } from "../worker/leadxus.ts";
 import { createTelegramAdminLink } from "../worker/telegram-admin.ts";
 import { dailyRandomGrowth, salesAutoGrowth, SALES_BASE_AT } from "../worker/sales-growth.ts";
+import workbenchUrls from "../desktop/workbench/urls.cjs";
 
 test("订单、收款核实和交付的数据库流程", async t => {
   mkdirSync("temp/worker", { recursive: true });
@@ -2090,6 +2091,19 @@ test("订单、收款核实和交付的数据库流程", async t => {
       cumulative = atEnd;
     }
     assert.ok(seen.size >= 10);
+  });
+
+  await t.test("桌面工作台仅放行 http/https 外链并锁定后台导航域",()=>{
+    assert.equal(workbenchUrls.safeExternalUrl("https://zhanghao66.com/item/442"),"https://zhanghao66.com/item/442");
+    assert.equal(workbenchUrls.safeExternalUrl("http://example.com/path?a=1#x"),"http://example.com/path?a=1#x");
+    assert.equal(workbenchUrls.safeExternalUrl("https://musetoken.store/"),"https://musetoken.store/");
+    assert.equal(workbenchUrls.safeExternalUrl("javascript:alert(1)"),null);
+    assert.equal(workbenchUrls.safeExternalUrl("file:///C:/Windows/win.ini"),null);
+    assert.equal(workbenchUrls.safeExternalUrl("data:text/html,hi"),null);
+    assert.equal(workbenchUrls.safeExternalUrl("not a url"),null);
+    assert.equal(workbenchUrls.isAdminUrl("https://musetoken.store/admin/"),true);
+    assert.equal(workbenchUrls.isAdminUrl("https://musetoken.store/admin/agents/"),true);
+    assert.equal(workbenchUrls.isAdminUrl("https://zhanghao66.com/item/442"),false);
   });
 
   await t.test("来源会话去重、只存域名、核款成交归因与重试隔离",async()=>{

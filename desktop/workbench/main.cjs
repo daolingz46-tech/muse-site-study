@@ -1,9 +1,8 @@
 const { app, BrowserWindow, shell, safeStorage, session } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
+const { ADMIN_URL, isAdminUrl, safeExternalUrl } = require("./urls.cjs");
 
-const ADMIN_URL = "https://musetoken.store/admin/";
-const STORE_URL = "https://musetoken.store/";
 const LOGIN_URL = "https://musetoken.store/api/admin/login";
 const LOGOUT_URL = "https://musetoken.store/api/admin/logout";
 const pending = new Map();
@@ -37,15 +36,6 @@ async function restoreLogin() {
   } catch { /* Offline or missing credentials: show normal login. */ }
 }
 
-function isAdminUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.origin === new URL(ADMIN_URL).origin && ["/admin", "/admin/", "/admin/agents", "/admin/agents/"].includes(url.pathname);
-  } catch {
-    return false;
-  }
-}
-
 function createWindow() {
   const window = new BrowserWindow({
     width: 1280,
@@ -67,7 +57,8 @@ function createWindow() {
   window.setMenuBarVisibility(false);
   window.once("ready-to-show", () => window.show());
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === STORE_URL) void shell.openExternal(url);
+    const external = safeExternalUrl(url);
+    if (external) void shell.openExternal(external);
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (event, url) => {

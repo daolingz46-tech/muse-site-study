@@ -1199,7 +1199,7 @@ function SourceNote({note}:{note:string}) {
   const [copied,setCopied] = useState("");
   return <aside className="supply-note">
     <b>货源备注 · 仅店主可见</b>
-    <div>{note.split(/(https?:\/\/[^\s<>"，。；、]+)/gi).map((text,index)=>
+    <div>{note.split(/(https?:\/\/[^\s<>"'，。；、（）【】]+)/gi).map((text,index)=>
       index%2 ? <a key={index} href={text} target="_blank" rel="noopener noreferrer">{text}</a> : text)}</div>
     <button type="button" onClick={async()=>{
       try { await navigator.clipboard.writeText(note); setCopied("已复制"); }
