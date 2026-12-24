@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import "./goods-panel.css";
+import { ApiError, adminRequest } from "./admin-request";
 import { byDisplayOrder, displaySection, type DisplayOrder } from "@/lib/catalog-order";
 import type { EditableProduct } from "./ProductManager";
 import { ProductStockDialog } from "./ProductStockDialog";
@@ -75,12 +76,8 @@ function pushKeyBytes(key: string) {
   const decoded = atob(key.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - key.length % 4) % 4));
   return Uint8Array.from(decoded, char => char.charCodeAt(0));
 }
-class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
-async function api(path: string, input?: unknown, timeoutMs = ["send-delivery", "supplier-deliver", "supplier-preview"].includes(path) ? 90000 : 15000) {
-  const response = await fetch(storeApiUrl(`/api/admin/${path}`), { method: input === undefined ? "GET" : "POST", headers: input === undefined ? {} : { "Content-Type": "application/json" }, body: input === undefined ? undefined : JSON.stringify(input), credentials: "include", cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
-  const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, data?.message || "工作台连接失败，请稍后重试");
-  return data;
+function api(path: string, input?: unknown, timeoutMs?: number) {
+  return adminRequest(storeApiUrl(`/api/admin/${path}`), path, input, timeoutMs);
 }
 function NavigationEditor() {
   const [tabs,setTabs]=useState<readonly typeof storeTabs[number][] | null>(null);
@@ -133,6 +130,16 @@ export function Workbench() {
   const [syncing,setSyncing]=useState(false);
   const [updated,setUpdated]=useState("");
   const [auth, setAuth] = useState<"loading" | "login" | "ready">("loading");
+  const [sms, setSms] = useState<boolean | null>(null);
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [cooldown, setCooldown] = useState(0);
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    if (!cooldown) return;
+    const timer = window.setTimeout(() => setCooldown(cooldown - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
   const [password, setPassword] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const { view, navigate: showSection, link } = useWorkspaceView([
     "orders", "goods", "stats", "settings", "agent-list", "agent-rules", "commission-review", "payout-review",
@@ -368,7 +375,7 @@ export function Workbench() {
       setResult(data); setAuth("ready"); setError("");
     } catch (e) {
       if (current !== sequence.current) return;
-      if (e instanceof ApiError && e.status === 401) { knownOrders.current = null; setAuth("login"); setResult(null); setSelected(null); }
+      if (e instanceof ApiError && e.status === 401) { knownOrders.current = null; setAuth("login"); setResult(null); setSelected(null); setError(""); }
       else setError(e instanceof Error ? e.message : "连接失败，请稍后重试");
     } finally {if(current===sequence.current)setSyncing(false);}
   }, [orderPath, onFirstPage, notifyOrders, setResult, setAuth, setError, setSelected]);
@@ -403,9 +410,10 @@ export function Workbench() {
     };
     const visible = () => void refresh(true);
     const initial = window.setTimeout(visible, 0);
-    const timer = window.setInterval(() => void refresh(), 5000);
+    window.addEventListener("online", visible);
+    const timer = window.setInterval(() => void refresh(auth === "loading"), 5000);
     document.addEventListener("visibilitychange", visible);
-    return () => { active = false; window.clearTimeout(initial); window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
+    return () => { active = false; window.removeEventListener("online", visible); window.clearTimeout(initial); window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
   }, [auth, load, notifyOrders, onFirstPage, signedOut]);
   useEffect(() => {
     if (auth !== "ready" || section !== "stats") return;
@@ -465,9 +473,34 @@ export function Workbench() {
   useEffect(() => { if (contactOrder) contactDialog.current?.showModal(); }, [contactOrder]);
   useEffect(() => { if (externalOrder) externalDialog.current?.showModal(); }, [externalOrder]);
   useEffect(() => { if (costOrder) costDialog.current?.showModal(); }, [costOrder]);
+  useEffect(() => {
+    if (!signedOut) return;
+    let active = true;
+    let timer: number | undefined;
+    async function resolveMode() {
+      try {
+        const mode = await api("login-mode");
+        if (typeof mode.sms !== "boolean") throw new Error();
+        if (active) { setSms(mode.sms); setError(""); }
+      } catch {
+        if (!active) return;
+        setError("暂时无法读取登录方式，正在重连…");
+        timer = window.setTimeout(resolveMode, 3000);
+      }
+    }
+    void resolveMode();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [signedOut]);
+  async function sendCode() {
+    if (sending || busy || cooldown || !phone) return;
+    setSending(true); setError("");
+    try { await api("login-code", { phone }); setCooldown(60); }
+    catch (e) { setError(e instanceof Error ? e.message : "短信发送失败"); }
+    finally { setSending(false); }
+  }
   async function login(event: FormEvent) {
     event.preventDefault(); if (busy) return; setBusy(true); setError("");
-    try { await api("login", { password }); setPassword(""); setShowPassword(false); await load(); }
+    try { await api("login", sms ? { phone, code } : { password }); setCode(""); setPhone(""); setSms(null); setPassword(""); setShowPassword(false); setAuth("loading"); }
     catch (e) { setError(e instanceof Error ? e.message : "登录失败"); }
     finally { setBusy(false); }
   }
@@ -611,7 +644,7 @@ export function Workbench() {
   async function cancelOrder(order:AdminOrder) { if (!window.confirm(order.status === "reported" ? `订单 ${order.code} 的客户已反馈付款，请先核对微信或支付宝收款记录。确认未到账并取消该订单？` : `取消订单 ${order.code}？请确认客户尚未付款。`)) return; try {await api("update",{id:order.id,action:"cancel"});await load();} catch(e) {setError(e instanceof Error?e.message:"取消失败，请刷新后重试");} }
   async function save(event: FormEvent) {
     event.preventDefault(); if (!selected || busy) return; setBusy(true); setActionError("");
-    try { await api("update", { id: selected.id, action: selected.status === "processing" ? "complete" : "confirm", checked: selected.status === "processing" ? checked : true, reference, delivery }, 15000); const finished=selected; setSelected(null); await load(); if(finished.status === "processing" && finished.product !== "muse-token" && finished.costCents == null) openCost(finished); }
+    try { await api("update", { id: selected.id, action: selected.status === "processing" ? "complete" : "confirm", checked: selected.status === "processing" ? checked : true, reference, delivery }); const finished=selected; setSelected(null); await load(); if(finished.status === "processing" && finished.product !== "muse-token" && finished.costCents == null) openCost(finished); }
     catch (e) { setActionError(e instanceof Error ? e.message : "操作失败"); }
     finally { setBusy(false); }
   }
@@ -628,14 +661,24 @@ export function Workbench() {
         <p className="wb-eyebrow">{storeName}</p>
         <h1>店主工作台</h1>
         <p>登录后可核实收款、处理发货和管理商品。</p>
-        {auth === "loading" ? <p>正在连接工作台…</p> : <>
+        {auth === "loading" ? (error ? <button type="button" className="wb-primary" disabled={syncing} onClick={() => void load()}>{syncing ? "正在重连…" : "重新连接"}</button> : <p>正在连接工作台…</p>) : <>
+          {sms === null ? <p>正在读取登录方式…</p> : sms ? <>
+            <label htmlFor="admin-phone">管理员手机号</label>
+            <input id="admin-phone" type="tel" autoComplete="tel" required maxLength={24} value={phone} onChange={e => setPhone(e.target.value)}/>
+            <label htmlFor="admin-code">短信验证码</label>
+            <input id="admin-code" inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" maxLength={6} value={code} onChange={e => setCode(e.target.value)}/>
+            <button type="button" className="wb-action" disabled={busy || sending || !!cooldown || !phone} onClick={sendCode}>
+              {sending ? "发送中…" : cooldown ? cooldown + " 秒后重新获取" : "获取验证码"}
+            </button>
+          </> : <>
           <label htmlFor="admin-password">管理密码</label>
           <div className="desk-password">
           <input id="admin-password" type={showPassword?"text":"password"} autoComplete="current-password" required
             value={password} onChange={e => setPassword(e.target.value)} />
           <button type="button" aria-label={showPassword?"隐藏密码":"显示密码"} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={18}/>:<Eye size={18}/>}</button>
           </div>
-          <button type="submit" className="wb-primary" disabled={busy}>{busy ? "登录中…" : "登录工作台"}</button>
+          </>}
+          <button type="submit" className="wb-primary" disabled={busy || sending || sms === null}>{busy ? "登录中…" : "登录工作台"}</button>
         </>}
         {error && <p role="alert" className="wb-error">{error}</p>}
         <Link href="/">返回商店 <ArrowUpRight size={14}/></Link>

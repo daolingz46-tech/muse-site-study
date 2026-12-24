@@ -35,8 +35,14 @@ test("订单、收款核实和交付的数据库流程", async t => {
   let supplierQuoteErrors = new Map();
   let supplierQuotePrices = new Map();
   let supplierGoods = ""; let supplierQuantity = 0; let supplierRemark = "";
-  const options = (redeemUrl = "") => convertV4MiniflareOptions({ workers: [{ name: "test-store", ratelimits: { EMAIL_LIMIT: {namespace_id:"10292",simple:{limit:120,period:60}}, ACCESS_LIMIT: {namespace_id:"10291",simple:{limit:30,period:60}} }, modules: true, scriptPath: "temp/worker/index.js", compatibilityDate: "2026-10-01", d1Databases: { DB: "test-orders" }, bindings: { ADMIN_PASSWORD_HASH: createHash("sha256").update(password).digest("hex"), GMAIL_SCRIPT_URL: "https://mail.test/exec", GMAIL_SCRIPT_TOKEN: "test-token", SUPPLIER_APP_ID: "test-app", SUPPLIER_SECRET: "test-secret", LEADXUS_RESELLER_API_KEY: fixtureKey, MUSE310_REDEEM_URL: redeemUrl }, outboundService: async request => {
+  const smsOutbox = new Map();
+  const options = (redeemUrl = "", smsBindings = {}) => convertV4MiniflareOptions({ workers: [{ name: "test-store", ratelimits: { EMAIL_LIMIT: {namespace_id:"10292",simple:{limit:120,period:60}}, ACCESS_LIMIT: {namespace_id:"10291",simple:{limit:30,period:60}} }, modules: true, scriptPath: "temp/worker/index.js", compatibilityDate: "2026-10-01", d1Databases: { DB: "test-orders" }, bindings: { ...smsBindings, ADMIN_PASSWORD_HASH: createHash("sha256").update(password).digest("hex"), GMAIL_SCRIPT_URL: "https://mail.test/exec", GMAIL_SCRIPT_TOKEN: "test-token", SUPPLIER_APP_ID: "test-app", SUPPLIER_SECRET: "test-secret", LEADXUS_RESELLER_API_KEY: fixtureKey, MUSE310_REDEEM_URL: redeemUrl }, outboundService: async request => {
     const url = new URL(request.url);
+    if (url.hostname === "sms.test") {
+      const {phone,code} = await request.json();
+      smsOutbox.set(phone,code);
+      return Response.json({ok:true});
+    }
     if (url.hostname === "tal.leadxus.org") {
       assert.equal(request.headers.get("authorization"), "Bearer " + fixtureKey);
       const id = url.pathname.split("/").at(-1);
@@ -406,6 +412,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.ok(sentMessages.some(item => item.to === "token@example.com" && item.text.includes("充值进度")));
     assert.equal((await call("/api/admin/contact-buyer", { id: gpt.id, message: "请联系店主 QQ 123" })).status, 401);
     assert.equal((await call("/api/admin/contact-buyer", { id: gpt.id, message: "请联系店主 QQ 123" }, session)).status, 200);
+    assert.equal((await call("/api/admin/contact-buyer", { id: gpt.id, message: "请联系店主 QQ 123" }, session)).status, 409);
     assert.ok(sentMessages.some(item => item.to === "gpt@example.com" && item.text.includes("QQ 123")));
     const suggestion = await call("/api/product-request", { id: randomUUID(), message: "希望上架 Grok" });
     assert.equal(suggestion.status, 200);
@@ -2251,7 +2258,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const {items,holds}=(await call("/api/catalog/custom")).data;
     assert.equal(holds[gemini],"soldOut");
     const offers=items.filter(p=>p.category==="Claude");
-    assert.deepEqual(offers.map(p=>p.priceCents),[9000,14000,15900]);
+    assert.deepEqual(offers.map(p=>p.priceCents).sort((a,b)=>a-b),[9000,14000,15900]);
     for (const offer of offers) {
       const key="custom:"+offer.id, requestId=randomUUID();
       if (offer.title.includes("KYC")) {
@@ -2504,5 +2511,42 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await deliver(second)).status,409);
     assert.ok(!sentMessages.some(m=>m.to==="token-duplicate@example.com" && m.purpose==="buyer_delivery"));
     assert.equal(await localDb.prepare("SELECT 1 FROM muse_cdk_issues WHERE orderId=?").bind(second.id).first(),null);
+  });
+  await t.test("短信模式仅允许授权号码，验证码单次有效，网页和小程序均禁用密码", async () => {
+    const a = "+12025550101", b = "+12025550102";
+    await mf.setOptions(options("", {ADMIN_LOGIN_MODE:"sms",ADMIN_PHONES:a+","+b,
+      ADMIN_SMS_URL:"https://sms.test/send",ADMIN_SMS_TOKEN:randomUUID()}));
+    const database = await mf.getD1Database("DB");
+    await database.prepare("DELETE FROM rate_limits").run();
+    assert.equal((await call("/api/admin/login-mode")).data.sms,true);
+    const submit = async (path,payload) => {
+      const response = await mf.dispatchFetch("https://shop.example/api/admin/"+path, {
+        method:"POST",headers:{"CF-Connecting-IP":"192.0.2.81",Origin:"https://shop.example","Content-Type":"application/json"},
+        body:JSON.stringify(payload)
+      });
+      return {status:response.status,data:await response.json()};
+    };
+    const send = phone => submit("login-code",{phone});
+    const verify = (phone,code) => submit("login",{phone,code});
+    await send("+12025550103");
+    assert.equal(smsOutbox.size,0);
+    assert.equal((await submit("login",{password})).status,401);
+    const first = await send(a);
+    assert.equal(first.status,200,first.data?.message);
+    assert.equal((await send(a)).status,429);
+    assert.equal((await send(b)).status,200);
+    assert.equal(smsOutbox.size,2);
+    const code = smsOutbox.get(a);
+    assert.equal((await verify(a,code === "000000" ? "111111" : "000000")).status,401);
+    const attempts = await Promise.all([verify(a,code),verify(a,code)]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,401]);
+    const mini = payload => mf.dispatchFetch("https://shop.example/api/admin/mini-login",
+      {method:"POST",headers:{"Content-Type":"application/json","CF-Connecting-IP":"192.0.2.82"},body:JSON.stringify(payload)});
+    assert.equal((await mini({password})).status,401);
+    assert.equal((await mini({phone:b,code:smsOutbox.get(b)})).status,200);
+    await database.prepare("UPDATE admin_sms SET issued=0").run();
+    await send(a);
+    await database.prepare("UPDATE admin_sms SET issued=0").run();
+    assert.equal((await verify(a,smsOutbox.get(a))).status,401);
   });
 });

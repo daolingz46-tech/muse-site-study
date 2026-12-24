@@ -23,7 +23,7 @@ import { applyCommissionControl, type CommissionControlAction } from "./commissi
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
 
 type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
-type Env = TelegramOrderEnv & { notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type Env = TelegramOrderEnv & { ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -1742,16 +1742,81 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
   return json({ ok: true });
 }
 
+function adminPhone(value: unknown) {
+  const phone = str(value, 24).replace(/[ -]/g, "");
+  return /^1[3-9]\d{9}$/.test(phone) ? "+86" + phone : /^\+[1-9]\d{7,14}$/.test(phone) ? phone : "";
+}
+
+async function adminSms(env: Env, request: Request, input: Record<string, unknown>, send: boolean) {
+  const phone = adminPhone(input.phone);
+  const phones = env.ADMIN_PHONES?.split(",").map(adminPhone).filter(Boolean);
+  const token = env.ADMIN_SMS_TOKEN;
+  if (!phones?.length || !token || !env.ADMIN_SMS_URL?.startsWith("https://")) throw new HttpError(503, "短信服务未配置完成");
+  const allowed = phones.some(value => same(value, phone));
+  const id = await hash("admin:" + phone);
+  const now = Date.now();
+  const digest = (code: string) => hash(token + ":admin-sms:" + phone + ":" + code);
+  if (send) {
+    await limit(env, request, "admin-sms", 6, 900);
+    if (!allowed) return;
+    const bucket = "admin-sms:" + id + ":" + Math.floor(now / 3600000);
+    const quota = await env.DB.prepare("INSERT INTO rate_limits(key,hits,expiresAt) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=hits+1 RETURNING hits")
+      .bind(bucket, now + 3600000).first<{hits:number}>();
+    if (!quota || quota.hits > 10) throw new HttpError(429, "短信请求过多，请稍后再试");
+    const digits = new Uint32Array(1);
+    do { crypto.getRandomValues(digits); } while (digits[0] >= 4294000000);
+    const code = String(digits[0] % 1000000).padStart(6, "0");
+    const proof = await digest(code);
+    const issued = await env.DB.prepare(`INSERT INTO admin_sms(id,proof,issued,attempts) VALUES(?,?,?,0)
+      ON CONFLICT(id) DO UPDATE SET proof=excluded.proof,issued=excluded.issued,attempts=0
+      WHERE issued<=?`).bind(id, proof, now, now - 60000).run();
+    if (!issued.meta.changes) throw new HttpError(429, "请在 60 秒后重新获取验证码");
+    try {
+      const response = await fetch(env.ADMIN_SMS_URL, {
+        method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ phone, code, expiresIn: 300 }),
+      });
+      if (!response.ok || (await response.json() as {ok?:boolean}).ok !== true) throw new Error();
+    } catch {
+      await env.DB.prepare("UPDATE admin_sms SET proof=NULL WHERE proof=?").bind(proof).run();
+      throw new HttpError(502, "短信发送失败，请稍后重新获取");
+    }
+    return;
+  }
+  const code = str(input.code, 6);
+  if (allowed && /^\d{6}$/.test(code)) {
+    const proof = await digest(code);
+    const result = await env.DB.prepare(`UPDATE admin_sms SET attempts=attempts+1,
+      proof=CASE WHEN proof=? THEN NULL ELSE proof END
+      WHERE id=? AND proof IS NOT NULL AND attempts<5 AND issued>? RETURNING proof`)
+      .bind(proof, id, now - 300000).first<{proof:string|null}>();
+    if (result?.proof === null) return;
+  }
+  await noteIncident(env, "login");
+  throw new HttpError(401, "手机号或验证码不正确，或验证码已失效");
+}
+
 async function admin(env: Env, request: Request, path: string, syncTelegram: () => void) {
+  const sms = env.ADMIN_LOGIN_MODE === "sms";
+  if (path === "/api/admin/login-mode" && request.method === "GET") return json({ sms });
+  if (sms && path === "/api/admin/login-code" && request.method === "POST") {
+    await adminSms(env, request, await body(request), true);
+    return json({ ok: true });
+  }
   if ((path === "/api/admin/login" || path === "/api/admin/mini-login") && request.method === "POST") {
     const miniLogin = path.endsWith("/mini-login");
     if (miniLogin && request.headers.has("Origin")) throw new HttpError(403, "请求来源无效");
     await limit(env, request, "login", 8, 900);
-    if (!/^[a-f0-9]{64}$/.test(env.ADMIN_PASSWORD_HASH || "")) throw new HttpError(503, "工作台尚未配置登录密码");
-    const input = await body(request); const password = str(input.password, 256);
-    if (!password || !same(await hash(password), env.ADMIN_PASSWORD_HASH)) {
-      await noteIncident(env, "login");
-      throw new HttpError(401, "密码不正确");
+    const input = await body(request);
+    if (sms) await adminSms(env, request, input, false);
+    else {
+      if (!/^[a-f0-9]{64}$/.test(env.ADMIN_PASSWORD_HASH || "")) throw new HttpError(503, "工作台尚未配置登录密码");
+      const password = str(input.password, 256);
+      if (!password || !same(await hash(password), env.ADMIN_PASSWORD_HASH)) {
+        await noteIncident(env, "login");
+        throw new HttpError(401, "密码不正确");
+      }
     }
     const session = await hash(crypto.randomUUID() + crypto.randomUUID());
     await env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(await hash(session), Date.now() + 8 * 3600000).run();
@@ -2040,8 +2105,11 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const text = `订单 ${order.code} · ${order.title}\n\n${message}\n\nMuse 商店`;
     const html = `<div style="font-family:Arial;line-height:1.8"><h2>Muse 商店订单消息</h2><p>订单 ${escapeHtml(order.code)} · ${escapeHtml(order.title)}</p><p style="white-space:pre-wrap">${escapeHtml(message)}</p></div>`;
     const mailId=crypto.randomUUID(), createdAt=Date.now();
-    await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'contact_pending',?)")
-      .bind(mailId,id,text,createdAt).run();
+    const claimed = await env.DB.prepare(`INSERT INTO delivery_history(id,orderId,text,state,createdAt)
+      SELECT ?,?,?,'contact_pending',? WHERE NOT EXISTS (
+        SELECT 1 FROM delivery_history WHERE orderId=? AND text=? AND state IN ('contact_pending','contact_sent') AND createdAt>?
+      )`).bind(mailId,id,text,createdAt,id,text,createdAt-120000).run();
+    if (!claimed.meta.changes) throw new HttpError(409, "两分钟内已提交相同邮件，请先核对发件箱，勿重复发送");
     try { await sendEmail(env, `contact:${mailId}`, `Muse 商店订单消息 · ${order.code}`, html, text, recipient, [], "buyer_delivery"); }
     catch { throw new HttpError(502, "邮件发送结果不明，请先检查发件箱后再重试"); }
     await env.DB.batch([
@@ -2290,12 +2358,16 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       (status === "delivery" ? " AND id IN (SELECT id FROM telegram_order_status WHERE status='processing' AND stage NOT IN ('purchase_unknown','mail_unknown','stock_issue'))" : "");
     const values = [search, search, search, `%${search.replace(/[\\%_]/g, "\\$&")}%`, specialStage ? "" : status, status];
     if (telegramRef !== null) values.push(/^[0-9a-f]{32}$/.test(telegramRef) ? telegramRef : "");
-    const rows = await env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50).all();
-    const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values).first();
-    const summary = await env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000).first();
-    const policies=await supplyMap(env);
-    const notes = await env.DB.prepare("SELECT productKey,note FROM owner_supply_notes WHERE note<>''").all<{productKey:string;note:string}>();
-    const privateNotes = new Map(notes.results.map(item=>[item.productKey,item.note]));
+    const [rows, counts, summaries, supply, notes] = await env.DB.batch<Record<string, string | number | null>>([
+      env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
+      env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values),
+      env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
+      env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply"),
+      env.DB.prepare("SELECT productKey,note FROM owner_supply_notes WHERE note<>''"),
+    ]);
+    const count = counts.results[0], summary = summaries.results[0];
+    const policies = new Map((supply.results as Supply[]).map(row => [row.productKey, row]));
+    const privateNotes = new Map(notes.results.map(item => [item.productKey, item.note]));
     return json({ orders: rows.results.map(row=>{
       const key=supplyKey(row.supplierPlan as string|null,String(row.title));
       return {...row,sourceNote:privateNotes.get(key),upstreamEnabled:hasUpstream(key)?upstreamOn(key,policies.get(key)):null};
@@ -2830,7 +2902,7 @@ const worker = {
     };
     try {
       if (request.method === "POST") {
-        const group = ["/api/admin/login","/api/admin/mini-login","/api/admin/telegram-login","/api/agent/login"].includes(path)
+        const group = ["/api/admin/login","/api/admin/login-code","/api/admin/mini-login","/api/admin/telegram-login","/api/agent/login"].includes(path)
           ? "login" : path === "/api/orders/find" ? "lookup" : path === "/api/orders/email" ? "email" : "";
         const limiter = group === "email" ? env.EMAIL_LIMIT : env.ACCESS_LIMIT;
         const ip = request.headers.get("CF-Connecting-IP");
@@ -2897,7 +2969,7 @@ const worker = {
         if (!corsOrigin) throw new HttpError(403, "请求来源无效，请刷新页面");
         return withCors(new Response(null, { status: 204 }));
       }
-      const nativeAdmin = !origin && path.startsWith("/api/admin/") && (path === "/api/admin/mini-login" || /^Bearer [a-f0-9]{64}$/.test(request.headers.get("Authorization") || ""));
+      const nativeAdmin = !origin && path.startsWith("/api/admin/") && (path === "/api/admin/mini-login" || path === "/api/admin/login-code" || /^Bearer [a-f0-9]{64}$/.test(request.headers.get("Authorization") || ""));
       const nativeStore = !origin && request.method === "POST" && ["/api/orders", "/api/orders/lookup", "/api/orders/report", "/api/orders/find"].includes(path);
       if (request.method !== "GET" && !corsOrigin && !nativeAdmin && !nativeStore) throw new HttpError(403, "请求来源无效，请刷新页面");
       if (request.method === "GET" && origin && !corsOrigin) throw new HttpError(403, "请求来源无效，请刷新页面");

@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS admin_sms (
+  id TEXT PRIMARY KEY,
+  proof TEXT,
+  issued INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0
+);
