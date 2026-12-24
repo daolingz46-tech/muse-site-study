@@ -90,7 +90,7 @@
 :where(html[data-skin="goat"]) .spring-shop .service-milestone { color: #863629; background: none; }
 :where(html[data-skin="goat"]) .spring-shop .service-laurel { color: #dc8e29; }
 :where(html[data-skin="goat"]) .spring-shop .service-count strong {
-  background-image: linear-gradient(145deg, #f14827, #b5121a 75%);
+  --count-gradient: linear-gradient(145deg, #f14827, #b5121a 75%);
   filter: drop-shadow(0 3px 6px #ad38091b);
 }
 :where(html[data-skin="goat"]) .spring-shop :is(.service-preview small,.muse-trust-line,.muse-trust-line span,.brand-position span,.muse-subtitle) { color: var(--muted); }

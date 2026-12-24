@@ -34,17 +34,40 @@
   white-space: nowrap;
 }
 .service-count strong {
-  display: inline-block;
+  --count-gradient: linear-gradient(150deg, #2188ff, #124bce 72%);
+  display: inline-flex;
+  align-items: flex-end;
   font-size: clamp(38px, 4.15vw, 58px);
   font-weight: 800;
-  line-height: 1.04;
+  line-height: 1.08;
   letter-spacing: -.035em;
   color: #1457da;
-  background: linear-gradient(150deg, #2188ff, #124bce 72%);
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
   filter: drop-shadow(0 3px 6px #2764dd17);
   font-variant-numeric: tabular-nums;
+}
+.service-count-slot {
+  display: inline-block;
+  height: 1.08em;
+  overflow: clip;
+}
+.service-count-reel {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+}
+.service-count-comma {
+  display: inline-block;
+  height: 1.08em;
+  line-height: 1.08;
+}
+.service-count-glyph {
+  display: block;
+  height: 1.08em;
+  line-height: 1.08;
+  background-image: var(--count-gradient);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 .muse-product-stage:has(.service-preview) .muse-logo-composition {
   flex-shrink: 0;

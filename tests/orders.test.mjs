@@ -9,6 +9,7 @@ import { leadxusProducts } from "../worker/leadxus.ts";
 import { createTelegramAdminLink } from "../worker/telegram-admin.ts";
 import { dailyRandomGrowth, salesAutoGrowth, SALES_BASE_AT } from "../worker/sales-growth.ts";
 import workbenchUrls from "../desktop/workbench/urls.cjs";
+import { buildRollSlots, easeInOutQuad, interpolateSales, SALES_ROLL_DURATION_MS } from "../src/lib/sales-roll.ts";
 
 test("订单、收款核实和交付的数据库流程", async t => {
   mkdirSync("temp/worker", { recursive: true });
@@ -2104,6 +2105,33 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(workbenchUrls.isAdminUrl("https://musetoken.store/admin/"),true);
     assert.equal(workbenchUrls.isAdminUrl("https://musetoken.store/admin/agents/"),true);
     assert.equal(workbenchUrls.isAdminUrl("https://zhanghao66.com/item/442"),false);
+  });
+
+  await t.test("销量进页滚动采用 3 秒二次方入出缓动与逐位进位",()=>{
+    assert.equal(SALES_ROLL_DURATION_MS,3000);
+    assert.equal(easeInOutQuad(0),0);
+    assert.equal(easeInOutQuad(0.25),0.125);
+    assert.equal(easeInOutQuad(0.5),0.5);
+    assert.equal(easeInOutQuad(0.75),0.875);
+    assert.equal(easeInOutQuad(1),1);
+    assert.equal(interpolateSales(1,523,0),1);
+    assert.equal(interpolateSales(1,523,0.5),262);
+    assert.equal(interpolateSales(1,523,1),523);
+
+    const start = buildRollSlots(1);
+    assert.deepEqual(start,[{kind:"digit",place:0,current:"1",next:"2",carry:0}]);
+
+    const carryTen = buildRollSlots(9.5);
+    assert.equal(carryTen.length,2);
+    assert.deepEqual(carryTen[0],{kind:"digit",place:1,current:"",next:"1",carry:0.5});
+    assert.deepEqual(carryTen[1],{kind:"digit",place:0,current:"9",next:"0",carry:0.5});
+
+    const settled = buildRollSlots(523);
+    assert.deepEqual(settled.map(s=>s.kind==="digit" ? s.current : ","),["5","2","3"]);
+    assert.ok(settled.every(s=>s.kind==="digit" && s.carry===0));
+
+    const thousand = buildRollSlots(1234);
+    assert.deepEqual(thousand.map(s=>s.kind==="digit" ? s.current : ","),["1",",","2","3","4"]);
   });
 
   await t.test("来源会话去重、只存域名、核款成交归因与重试隔离",async()=>{

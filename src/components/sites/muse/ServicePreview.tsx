@@ -1,3 +1,10 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  buildRollSlots,
+  interpolateSales,
+  SALES_ROLL_DURATION_MS,
+  SALES_UPDATE_DURATION_MS,
+} from "@/lib/sales-roll";
 import "./service-preview.css";
 
 export const servicePreview = process.env.NEXT_PUBLIC_SERVICE_PREVIEW === "true";
@@ -27,13 +34,89 @@ function Laurel() {
   </svg>;
 }
 
-export function ServicePreview({total}:{total:string}) {
+export function ServicePreview({total}:{total:number | null}) {
+  const [displayed, setDisplayed] = useState<number | null>(null);
+  const currentRef = useRef<number | null>(null);
+  const startedIntroRef = useRef(false);
+
+  useEffect(() => {
+    if (total === null) return;
+    const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      startedIntroRef.current = true;
+      currentRef.current = total;
+      const frame = window.requestAnimationFrame(() => setDisplayed(total));
+      return () => window.cancelAnimationFrame(frame);
+    }
+
+    let frame = 0;
+    let startTime: number | null = null;
+    const isIntro = !startedIntroRef.current;
+    const from = isIntro ? Math.min(1, total) : (currentRef.current ?? total);
+    const duration = isIntro ? SALES_ROLL_DURATION_MS : SALES_UPDATE_DURATION_MS;
+
+    if (from === total) {
+      startedIntroRef.current = true;
+      currentRef.current = total;
+      frame = window.requestAnimationFrame(() => setDisplayed(total));
+      return () => window.cancelAnimationFrame(frame);
+    }
+
+    const tick = (now: number) => {
+      if (startTime === null) startTime = now;
+      const progress = Math.min(1, (now - startTime) / duration);
+      const next = progress >= 1 ? total : interpolateSales(from, total, progress);
+      currentRef.current = next;
+      setDisplayed(next);
+      if (progress < 1) {
+        frame = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const launch = () => {
+      if (document.hidden) return;
+      document.removeEventListener("visibilitychange", launch);
+      startedIntroRef.current = true;
+      currentRef.current = from;
+      frame = window.requestAnimationFrame(tick);
+    };
+
+    if (document.hidden) {
+      document.addEventListener("visibilitychange", launch);
+    } else {
+      launch();
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", launch);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [total]);
+
+  const label = total === null ? "…" : total.toLocaleString("zh-CN");
+  const slots = displayed === null ? null : buildRollSlots(displayed);
+
   return <div className="service-preview">
     <div className="service-milestone">
       <Laurel />
       <div className="service-count">
         <span>累计销量</span>
-        <strong>{total}</strong>
+        <strong aria-label={label}>
+          {slots ? slots.map(slot =>
+            slot.kind === "comma" ? (
+              <span className="service-count-comma" aria-hidden="true" key={`c-${slot.place}`} style={{ opacity: slot.opacity }}>
+                <span className="service-count-glyph">,</span>
+              </span>
+            ) : (
+              <span className="service-count-slot" aria-hidden="true" key={`d-${slot.place}`}>
+                <span className="service-count-reel" style={{ transform: `translate3d(0,${-slot.carry * 50}%,0)` }}>
+                  <span className="service-count-glyph">{slot.current || "\u00A0"}</span>
+                  <span className="service-count-glyph">{slot.next}</span>
+                </span>
+              </span>
+            )
+          ) : <span className="service-count-glyph" aria-hidden="true">…</span>}
+        </strong>
         <span>笔</span>
       </div>
       <Laurel />

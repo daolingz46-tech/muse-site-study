@@ -515,7 +515,6 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   for (const plan of gptPlans) includeSales("gpt:" + plan.id,plan.id === "philippinesTopup" ? 82 : 100);
   for (const plan of tokenPlans) includeSales("token:" + plan.id,plan.id === "300" ? 76 : 100);
   for (const item of [...customProducts.filter(item=>item.category.toUpperCase()==="GPT"),...otherProducts]) includeSales("gpt:custom:" + item.id,0);
-  const totalLabel = orderTotal?.toLocaleString("zh-CN") ?? "…";
   const customProduct = customProducts.find(item => `custom:${item.id}` === gptPlanId);
   const gptPlan = gptPlans.find(plan => plan.id === gptPlanId) || gptPlans[0];
   const selectedTokenPlan = tokenPlans.find(plan => plan.id === tokenPlanId) || tokenPlans[0];
@@ -926,7 +925,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       <main className={isMuseGroup || usesPlan || isGemini ? "muse-product-layout has-subtabs" : "muse-product-layout"} id="muse-product-panel" role="tabpanel" aria-labelledby={isToken ? "subtab-muse-token" : `tab-${activeTopTab}`}>
         <section className={`muse-product-stage is-${product} is-group-${activeTopTab}`} aria-label={productTabs[activeTopIndex]?.label} onDragStart={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}>
           <div className="muse-stage-halo" />
-          <ServicePreview total={totalLabel} />
+          <ServicePreview total={orderTotal} />
           <Snowfall />
           <ProductLogo group={activeTopTab} secondary={isToken || isPhone} />
           <BrandPosition brand={isPhone ? "codex" : activeTopTab} />
