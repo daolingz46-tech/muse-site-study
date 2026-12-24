@@ -1394,7 +1394,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
             const profit=cost!=null && p.priceCents!=null ? p.priceCents-cost : null;
             const editable=p.editable;
             const logo=Object.hasOwn(catalogIcons,p.category) ? catalogIcons[p.category] : undefined;
-            const method=p.upstreamEnabled===false?(p.key==="museWarranty"?"仅用本店卡密":"本店库存 / 手动交付"):p.key==="museWarranty"?"本店库存优先":p.key==="museOld"?"老号独立库存 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
+            const method=p.upstreamEnabled===false?(p.key==="museWarranty"?"仅用本店卡密":"本店库存 / 手动交付"):p.key==="museWarranty"?"本店库存优先":p.key==="museOld"?"老号独立库存 / 手动发货 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
             return <article key={p.key} className="goods-line">
               <div className="goods-info"><div className="goods-logo">{logo?<Image src={logo} alt="" width={25} height={25}/>:<Icon size={22}/>}</div>
                 <div><strong>{p.title}</strong>{(!p.saleState || p.saleState==="normal") && unavailable(p) && <span className="desk-short">暂无可用库存</span>}<small>{method}</small>

@@ -1149,7 +1149,6 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 logo="muse-logo.svg"
                 amountCents={museOld.priceCents}
                 details={museOld.details}
-                unavailable={stock.museOld === true ? undefined : stock.museOld === false ? "售罄" : "库存待确认"}
                 onChoose={() => { setAccountPlan(museOld.id); setError(""); }}
               />,
                 <ProductOfferCard key={muse310.id} onBuy={openCheckout} saleState={stateFor(muse310.id)}

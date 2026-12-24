@@ -1225,7 +1225,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.match(old.name,/超稳老号/);
         assert.match(fresh.details.join(" "),/邀请 3 人.*30 亿/);
         assert.match(old.details.join(" "),/邀请 30 人.*300 亿.*封号可补/);
-        assert.equal(old.available,false);
+        assert.equal(old.available,true);
       }
       await teamContext.test("两级同步库存，优先使用本店卡密，关闭上游后不报有货",async()=>{
         const stock=async auth=>{
@@ -1233,7 +1233,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
           assert.equal(r.status,200);
           assert.doesNotMatch(JSON.stringify(r.data),/costCents|supplier|rateBps|quoteCents/);
           const statuses=Object.fromEntries(r.data.items.map(i=>[i.productKey,i.stockStatus]));
-          assert.equal(statuses.museOld,"soldOut");
+          assert.equal(statuses.museOld,"manual");
           return statuses["gpt:codexPhone"];
         };
         const toggle=enabled=>call("/api/admin/product-supply",{key:"codexPhone",action:"upstream",enabled},session);
@@ -2518,27 +2518,40 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.doesNotMatch(mails[0].text,/旧版教程/);
     assert.equal(leadxusOrders.has(id),false);
   });
-  await t.test("老号独立入库、售罄、核款与防重复发货，不采购新号或 CDK", async () => {
+  await t.test("老号零库存按销售状态接单与手动发货，入库后可发老号库存且不采购新号或 CDK", async () => {
     const cookie=(await call("/api/admin/login",{password})).cookie;
     await db.prepare("DELETE FROM rate_limits").run();
     const before=[supplierPurchases,leadxusOrders.size,motherPosts];
     const key="museOld", email="old-buyer@example.com";
     const create=()=>call("/api/orders",{...input,product:"muse",planId:key,email,requestId:randomUUID()});
     const available=async()=> (await call("/api/availability")).data.stock.museOld;
+    assert.equal(await available(),true);
+    const manualOrder=await create();
+    assert.equal(manualOrder.status,201);
+    assert.equal(manualOrder.data.amountCents,1200);
+    assert.match(manualOrder.data.title,/超稳老号/);
+    assert.equal((await call("/api/admin/update",{id:manualOrder.data.id,action:"confirm"},cookie)).status,200);
+    assert.equal((await call("/api/admin/supplier-preview",{id:manualOrder.data.id},cookie)).status,409);
+    assert.equal((await call("/api/admin/send-delivery",{id:manualOrder.data.id,card:"manual-old@example.com\nhttps://example.com/otp/manual"},cookie)).status,200);
+    const manualMail=sentMessages.findLast(m=>m.to===email && m.purpose==="buyer_delivery");
+    assert.match(manualMail.text,/manual-old@example\.com/);
+    assert.match(manualMail.text,/封号可补/);
+    assert.match(manualMail.text,/邀请 30 人/);
+    assert.equal((await call("/api/admin/product-sale-state",{key,state:"soldOut"},cookie)).status,200);
     assert.equal(await available(),false);
     assert.equal((await create()).status,409);
+    assert.equal((await call("/api/admin/product-sale-state",{key,state:"normal"},cookie)).status,200);
     const template=(await call("/api/admin/product-stock",{action:"list",key},cookie)).data.template;
     const stock=await call("/api/admin/product-stock",{action:"import",key,content:template,cards:"older@example.com\nhttps://example.com/otp/older"},cookie);
     assert.equal(stock.data.added,1);
     assert.equal(await available(),true);
     assert.equal((await call("/api/availability?category=muse")).data.stock.museOld,true);
     assert.equal((await call("/api/admin/agents",undefined,cookie)).data.products.find(p=>p.productKey==="museOld").available,true);
-    const orders=await Promise.all([create(),create()]);
-    assert.deepEqual(orders.map(o=>o.status).sort(),[201,409]);
-    const {id,title,amountCents}=orders.find(o=>o.status===201).data;
+    const created=await create();
+    assert.equal(created.status,201);
+    const {id,title,amountCents}=created.data;
     assert.match(title,/超稳老号/);
     assert.equal(amountCents,1200);
-    assert.equal(await available(),false);
     const product="owner:museOld";
     const item=await db.prepare("SELECT id,tradeNo FROM inventory_cards WHERE product=?").bind(product).first();
     assert.equal((await call("/api/admin/inventory-delete",{product,tradeNo:item.tradeNo,ids:[item.id]},cookie)).status,409);

@@ -582,9 +582,6 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const saleOpen = "NOT EXISTS (SELECT 1 FROM product_sale_holds WHERE productKey=?)";
     const orderInsert = gemini
       ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer WHERE (places>=?)=? AND " + saleOpen).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), key)
-      : supplierPlan === museOld.id
-        ? env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + freeMuseAccounts + " >= ? AND " + saleOpen)
-          .bind(...values, oldInventory, supplierPlan, now, quantity, key)
       : env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + saleOpen).bind(...values, key);
     const provisional = supply?.unitCents;
     const [result] = await env.DB.batch([
@@ -605,7 +602,6 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(await publicOrder(env, row, token), result.meta.changes ? 201 : 200); }
     const hold = (await saleHolds(env))[key];
     if (hold) throw new HttpError(409,hold === "soldOut" ? "该商品已售罄" : "该商品暂停销售");
-    if (supplierPlan === museOld.id) throw new HttpError(409, "老号已售罄或剩余库存不足，请减少数量或稍后再试");
 
     if (gemini) {
       const offer = await getGeminiOffer(env.DB, now);
@@ -659,12 +655,6 @@ async function rateTargets(db: Env["DB"], input: Record<string, unknown>, allowB
   return products;
 }
 
-async function oldAccountAvailable(db: Env["DB"]) {
-  const remaining = await db.prepare("SELECT " + freeMuseAccounts + " AS remaining")
-    .bind(oldInventory, museOld.id, Date.now()).first<number>("remaining");
-  return (remaining ?? 0) > 0;
-}
-
 // Real inventory and purchase totals can supersede the estimate, never a manual or actual cost.
 const replaceProvisional = ` ON CONFLICT(orderId) DO UPDATE SET
   goodsNo=excluded.goodsNo,supplierName=excluded.supplierName,updatedAt=excluded.updatedAt,
@@ -715,7 +705,7 @@ async function agentProducts(db: Env["DB"]) {
   const offer = await getGeminiOffer(db, Date.now());
   return [
     { productKey: "museAccount", name: museWarrantyTitle, details: newAccountDetails, priceCents: accountPriceCents, category: "Muse" },
-    { productKey: museOld.id, name: museOld.title, details: museOld.details, available: await oldAccountAvailable(db), priceCents: museOld.priceCents, category: "Muse" },
+    { productKey: museOld.id, name: museOld.title, details: museOld.details, available: !(await db.prepare("SELECT 1 FROM product_sale_holds WHERE productKey=?").bind(museOld.id).first()), priceCents: museOld.priceCents, category: "Muse" },
     { productKey: muse310.id, name: muse310.title, priceCents: muse310.priceCents, category: "Muse" },
     ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: plan.amountCents, category: "Muse Token" })),
     ...activeGptProducts().map(([key,plan]) => ({
@@ -729,8 +719,8 @@ async function agentProducts(db: Env["DB"]) {
 }
 // Use one live listing for both availability and earnings. Only the status leaves the worker.
 async function agentSupply(env:Env, key:string, policy:Supply|undefined, hasStock:boolean,
-  oldAvailable:boolean|undefined, checkStock:boolean):Promise<{stockStatus:StockStatus;quoteCents?:number}> {
-  if (key===museOld.id) return {stockStatus:oldAvailable?"available":"soldOut"};
+  _oldAvailable:boolean|undefined, checkStock:boolean):Promise<{stockStatus:StockStatus;quoteCents?:number}> {
+  if (key===museOld.id) return {stockStatus:hasStock?"available":"manual"};
   if (hasStock) return {stockStatus:"available"};
   if (!upstreamOn(key,policy) || key==="mailCom") return {stockStatus:"soldOut"};
   const product=key===token300Key ? motherCard : await activeProduct(env,key);
@@ -1242,6 +1232,8 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
   let instructions = basicMuse && input.includeTutorial !== false ? museBasicLoginGuide : "";
   if (order.supplierPlan === muse310.id && !resend) {
     instructions = muse310.guide;
+  } else if (order.supplierPlan === museOld.id && !resend) {
+    instructions = `${museOld.guide}\n${oldInviteLimit}。`;
   } else if (freeText && order.product !== "muse" && !resend) {
     instructions = str(input.instructions, 2000);
   } else if (resellerProduct && !resend) {
@@ -2732,7 +2724,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       await requireUpstream(env,"museWarranty");
       if (order.supplierProvider!=="leadxus") throw new HttpError(409,"这笔新号订单仅使用本店库存");
     }
-    if (order.supplierPlan === museOld.id) throw new HttpError(409,"老号仅支持核款后从独立库存发货，请检查库存");
+    if (order.supplierPlan === museOld.id) throw new HttpError(409,"老号暂无入库库存，请先入库或使用手动发货");
     if (input.stockOnly===true) throw new HttpError(409,"没有对应的手动入库卡密，未执行采购");
     if (isMuseToken300(order) || (order.supplierProvider === "leadxus" && order.supplierPlan !== geminiPro.id)) {
       if (!order.paidAt) throw new HttpError(409, "请先核实收款。");
@@ -3127,7 +3119,6 @@ const worker = {
           try { for (const goodsNo of [plan.goodsNo,...(SUPPLIER_BACKUPS[key] || [])]) { const result = await supplierRequest({ appId: env.SUPPLIER_APP_ID!, secret: env.SUPPLIER_SECRET! }, "purchase", "quotePrice", { goods_no: goodsNo, quantity: 1 }) as {code:number;msg?:string;message?:string;data?:{available_quantity?:number}}; const n = result.data?.available_quantity; if (result.code !== 1 || !result.data) { if (unavailableSupplierMessages.has(safeSupplierMessage(result.msg || result.message))) continue; return [key,null] as const; } if (typeof n !== "number") return [key,null] as const; if (n >= (goodsNo === "G88230690" ? 3 : 1)) return [key,true] as const; } return [key,false] as const; }
           catch { return [key, null] as const; }
         })) : [];
-        const available = await oldAccountAvailable(env.DB);
         const local=(await env.DB.prepare("SELECT DISTINCT product FROM current_inventory WHERE orderId IS NULL AND batchOrderId IS NULL").all<{product:string}>()).results;
         const stock:Record<string,boolean|null>=Object.fromEntries([...entries,...await resellerEntries]);
         for (const key of ["museWarranty","vietnamPlus30","gmailAccount",codexPhone.id,"philippinesTopup",geminiPro.id]) {
@@ -3135,7 +3126,7 @@ const worker = {
           if (local.some(row=>catalogStockKeys(key).includes(row.product))) stock[field]=true;
           else if (!enabled(key)) stock[field]=false;
         }
-        stock.museOld=available;
+        stock.museOld=true;
         for (const key of Object.keys(await saleHolds(env))) stock[key==="museWarranty"?"museAccount":key]=false;
         return withCors(json({ stock }, 200, {"Cache-Control":"no-store"}));
       }
