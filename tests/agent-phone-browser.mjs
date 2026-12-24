@@ -8,7 +8,7 @@ try {
     for (const alreadyBound of [true,false]) {
       const page=await browser.newPage({viewport: role==="partner" ? {width:1280,height:850} : {width:360,height:740}});
       page.setDefaultTimeout(5000);
-      let logged=false, bound=alreadyBound, sends=0;
+      let logged=false, bound=alreadyBound, sends=0, prematureRequests=0;
       await page.route("**/*", async route=>{
         const path=new URL(route.request().url()).pathname;
         if (path.startsWith("/api/")) {
@@ -16,7 +16,8 @@ try {
           if(path.endsWith("/login-mode"))return reply({sms:true});
           if(path.endsWith("/login"))logged=true;
           if(path.endsWith("/logout"))logged=false;
-          if(path.endsWith("/me"))return logged?reply({id:"sample",role,referralCode:"1".repeat(32),name:"Test",phoneBound:bound,smsEnabled:true}):route.fulfill({status:401,json:{message:"login"}});
+          if(path.endsWith("/me"))return logged?reply({id:"sample",role,referralCode:"1".repeat(32),name:"Test",bindingRequired:!bound,phoneBound:bound,smsEnabled:true}):route.fulfill({status:401,json:{message:"login"}});
+          if(!bound && path.startsWith("/api/agent/") && !/\/(login|logout|phone-code|bind-phone)$/.test(path))prematureRequests++;
           if(path.endsWith("/orders"))return reply({agentId:"sample",orders:[]});
           if(path.endsWith("/balance"))return reply({agentId:"sample",hasHold:false,availableCents:0,pendingCents:0,reservedCents:0,paidCents:0,debtCents:0,reserveShortfallCents:0});
           if(path.endsWith("/withdrawals"))return reply({agentId:"sample",withdrawals:[]});
@@ -33,7 +34,7 @@ try {
         await page.fill("#agent-code","1".repeat(32));
         await page.fill("#agent-password","test-only-credential");
         await page.locator(".agent-login form button[type=submit]").click();
-        await page.locator(".agent-phone-settings").waitFor();
+
       };
       const dialog=page.getByRole("dialog",{name:"绑定手机号"});
       await login();
@@ -41,11 +42,14 @@ try {
         await dialog.waitFor();
         assert.equal(sends,0);
         assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
-        await dialog.getByText("稍后绑定").click();
+        assert.equal(await page.getByText("稍后绑定").count(),0);
+        await page.keyboard.press("Escape");
+        await dialog.waitFor();
+        assert.equal(await page.locator(".agent-shell").count(),0);
         await page.reload();
-        await page.locator(".agent-phone-settings").waitFor();
-        assert.equal(await dialog.count(),0);
-        await page.getByText("退出登录",{exact:true}).click();
+        await dialog.waitFor();
+        assert.equal(await page.locator(".agent-shell").count(),0);
+        await dialog.getByText("退出登录",{exact:true}).click();
         await login();
         await dialog.waitFor();
         await dialog.locator("#agent-phone").fill("1"+"3".repeat(10));
@@ -63,6 +67,7 @@ try {
       await page.getByRole("dialog",{name:"更换登录手机号"}).waitFor();
       await page.keyboard.press("Escape");
       await page.locator(".agent-bind-dialog").waitFor({state:"detached"});
+      assert.equal(prematureRequests,0);
       console.log(role,alreadyBound?"bound":"unbound","OK");
       await page.close();
     }

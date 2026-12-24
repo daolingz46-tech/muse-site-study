@@ -362,5 +362,5 @@
 .agent-sms-number { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; }
 .agent-sms-number input { min-width:0; width:100%; }
 .agent-sms-number .agent-secondary { white-space:nowrap; padding-inline:12px; }
-.agent-bind-dialog .agent-bind-later { margin-top:8px; width:100%; }
+.agent-bind-dialog .agent-bind-exit { margin-top:8px; width:100%; }
 .agent-page:has(.agent-bind-dialog[open]) { overflow:hidden; }

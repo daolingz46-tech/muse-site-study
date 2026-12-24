@@ -859,8 +859,16 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     return signedIn(session);
   }
   const session=request.headers.get("Cookie")?.match(/(?:^|;\s*)agent_session=([a-f0-9]{64})(?:;|$)/)?.[1] || "";
-  const agent=session && await env.DB.prepare("SELECT a.id,a.name,a.referralCode,a.partnerId,a.isPartner FROM agent_sessions s JOIN active_agent_links a ON a.id=s.agentId WHERE s.hash=? AND s.expiresAt>?").bind(await hash(session),Date.now()).first<{id:string;name:string;referralCode:string;partnerId:string|null;isPartner:number}>();
+  const agent=session && await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.partnerId,a.isPartner,${phoneBoundSql} FROM agent_sessions s JOIN active_agent_links a ON a.id=s.agentId WHERE s.hash=? AND s.expiresAt>?`).bind(await hash(session),Date.now()).first<{id:string;name:string;referralCode:string;partnerId:string|null;isPartner:number;phoneBound:number}>();
   if (!agent) throw new HttpError(401,"请登录代理工作台");
+  const bindingRequired = env.AGENT_SMS_ENABLED === "true" && !agent.phoneBound;
+  if (path === "/api/agent/me" && request.method === "GET") {
+    const support = bindingRequired ? null : await env.DB.prepare("SELECT wechat,qq,qrKey FROM agent_support WHERE agentId=?").bind(agent.id).first();
+    return json({bindingRequired,phoneBound:!!agent.phoneBound,smsEnabled,support,id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"},200,{"Cache-Control":"no-store"});
+  }
+  if (bindingRequired && !(request.method === "POST" && ["/api/agent/phone-code","/api/agent/bind-phone","/api/agent/logout"].includes(path))) {
+    throw new HttpError(403,"请先绑定手机号再进入代理工作台");
+  }
   if (smsEnabled && (path === "/api/agent/phone-code" || path === "/api/agent/bind-phone") && request.method === "POST") {
     const input = await body(request);
     if (input.expectedAgentId !== agent.id) throw new HttpError(409,"账号已变更，请刷新");
@@ -1021,10 +1029,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     let sub:PushSubscription|null=null;try{sub=pushSubscription(JSON.parse(row.subscription));}catch{} if(!sub)throw new HttpError(409,"推送订阅无效，请重新开启");
     try{const res=await deliverPush(env,sub,"代理工作台测试提醒","手机推送已连接。",`agent-test:${Date.now()}`);if(!res.ok)throw new Error("push_failed");}catch{throw new HttpError(502,"测试推送未送达，请检查网络或通知设置");}return json({ok:true});
   }
-  if (path === "/api/agent/me" && request.method === "GET") {
-    const binding = await env.DB.prepare(`SELECT ${phoneBoundSql} FROM agents a WHERE a.id=?`).bind(agent.id).first<{phoneBound:number}>();
-    return json({phoneBound:!!binding?.phoneBound,smsEnabled,support:await env.DB.prepare("SELECT wechat,qq,qrKey FROM agent_support WHERE agentId=?").bind(agent.id).first(),id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"});
-  }
+
   if (path === "/api/agent/prices" && request.method === "GET") {
     if (agent.partnerId) {
       const rules=await env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")

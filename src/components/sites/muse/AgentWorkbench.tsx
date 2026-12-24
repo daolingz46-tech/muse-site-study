@@ -15,7 +15,7 @@ import { catalogEarnings, memberShare, stockLabels, type StockStatus, type Agent
 import { storeApiUrl } from "./store-api";
 import "./agent-workbench.css";
 
-type Agent = { phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
+type Agent = { bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
 type AgentOrder = { memberId?:string;amountCents?:number; memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 type Withdrawal = { id: string; amountCents: number; status: string; requestedAt: number; dueAt: number | null };
@@ -44,7 +44,7 @@ async function agentRequest(path: string, body?: object): Promise<unknown> {
 
 function readAgent(value: unknown): Agent {
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !("name" in value) || typeof value.name !== "string" || !("referralCode" in value) || typeof value.referralCode !== "string" || !/^[a-f0-9]{32}$/.test(value.referralCode)) throw new Error("代理资料读取失败，请稍后重试");
-  return { phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
+  return { bindingRequired:(value as Agent).bindingRequired===true, phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
 }
 function readOrders(value: unknown, agentId: string): AgentOrder[] {
   if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("orders" in value) || !Array.isArray(value.orders)) throw new Error("代理账号状态已变化，请重新登录");
@@ -535,6 +535,7 @@ function TeamManager({agentId}:{agentId:string}) {
 
 async function loadAgentDashboard() {
   const current=readAgent(await agentRequest("/api/agent/me"));
+  if (current.bindingRequired) return {current,nextOrders:[],nextBalance:null,nextWithdrawals:[]};
   const member=current.role==="member";
   const [orders, balance, withdrawals]=await Promise.all([
     agentRequest("/api/agent/orders"),
@@ -839,46 +840,40 @@ function AgentPhoneForm({account, onLogin, onBound, onBusy}: {account?: Agent; o
   </form>;
 }
 
-const phonePromptKey = "agent-phone-prompt-dismissed";
-
-function AgentPhonePrompt({account, onBound}: {account:Agent; onBound:()=>void}) {
+function AgentPhonePrompt({account, onBound, onLogout, busy, error}: {
+  account:Agent; onBound:()=>void; onLogout?:()=>void; busy?:boolean; error?:string;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [pending,setPending] = useState(false);
-  const [open,setOpen] = useState(() => {
-    if (account.phoneBound) return false;
-    try { return sessionStorage.getItem(phonePromptKey) !== account.id; }
-    catch { return true; }
-  });
+  const [changing,setChanging] = useState(false);
+  const required = account.bindingRequired;
+  const open = required || changing;
   useEffect(() => {
     const element=dialog.current;
     if (!open || !element) return;
     element.showModal();
     return () => element.close();
   },[open]);
-  function dismiss() {
-    if (!account.phoneBound) {
-      try { sessionStorage.setItem(phonePromptKey,account.id); } catch { /* Storage is optional. */ }
-    }
-    setOpen(false);
-  }
   return <>
-    <button type="button" className="agent-secondary agent-phone-settings" onClick={()=>setOpen(true)}>
-      <Smartphone size={17}/>{account.phoneBound ? "手机号已绑定 · 更换号码" : "绑定手机号 · 开通短信登录"}
-    </button>
+    {!required && <button type="button" className="agent-secondary agent-phone-settings" onClick={()=>setChanging(true)}>
+      <Smartphone size={17}/>手机号已绑定 · 更换号码
+    </button>}
     {open && <dialog ref={dialog} aria-labelledby="agent-bind-title" className="agent-login agent-bind-dialog"
-      onCancel={event=>{event.preventDefault(); if(!pending) dismiss();}}>
+      onCancel={event=>{event.preventDefault(); if(!required && !pending) setChanging(false);}}>
       <div className="agent-bind-heading">
         <span className="agent-auth-icon"><Smartphone size={24}/></span>
         <div><h2 id="agent-bind-title">{account.phoneBound ? "更换登录手机号" : "绑定手机号"}</h2>
-          <p>绑定后，下次可用短信验证码登录。</p>
+          <p>{required ? "绑定手机号后才能进入工作台。下次可用短信验证码登录。" : "更换后，请使用新号码接收登录验证码。"}</p>
         </div>
       </div>
-      <AgentPhoneForm account={account} onBusy={setPending} onBound={()=>{
-        setOpen(false);
+      {error && <p className="agent-error" role="alert">{error}</p>}
+      {account.smsEnabled ? <AgentPhoneForm account={account} onBusy={setPending} onBound={()=>{
+        setChanging(false);
         onBound();
-      }}/>
-      <button type="button" className="agent-secondary agent-bind-later" disabled={pending} onClick={dismiss}>
-        {account.phoneBound ? "取消" : "稍后绑定"}
+      }}/> : <p role="alert">短信服务暂不可用，请稍后重试。</p>}
+      <button type="button" className="agent-secondary agent-bind-exit" disabled={pending || busy}
+        onClick={required ? onLogout : ()=>setChanging(false)}>
+        {required ? "退出登录" : "取消"}
       </button>
     </dialog>}
   </>;
@@ -916,7 +911,7 @@ export function AgentWorkbench() {
   const [pushEndpoint,setPushEndpoint]=useState("");
   const [pushBusy,setPushBusy]=useState(false);
   const [pushMessage,setPushMessage]=useState<{text:string;error:boolean}|null>(null);
-  useEffect(()=>{if(!agent || !("serviceWorker" in navigator))return;let active=true;void navigator.serviceWorker.getRegistration("/agent/").then(r=>r?.pushManager.getSubscription()).then(sub=>{if(active && sub){setPushEndpoint(sub.endpoint);void agentRequest("/api/agent/push-subscribe",{subscription:sub.toJSON()}).catch(()=>{});}});return()=>{active=false;};},[agent]);
+  useEffect(()=>{if(!agent || agent.bindingRequired || !("serviceWorker" in navigator))return;let active=true;void navigator.serviceWorker.getRegistration("/agent/").then(r=>r?.pushManager.getSubscription()).then(sub=>{if(active && sub){setPushEndpoint(sub.endpoint);void agentRequest("/api/agent/push-subscribe",{subscription:sub.toJSON()}).catch(()=>{});}});return()=>{active=false;};},[agent]);
   async function enablePush(){
     if(pushBusy)return;setPushBusy(true);setPushMessage(null);
     try {
@@ -965,7 +960,6 @@ export function AgentWorkbench() {
     setBusy(true); setError("");
     try {
       await agentRequest("/api/agent/login", { code: code.trim(), password });
-      try { sessionStorage.removeItem(phonePromptKey); } catch { /* Storage is optional. */ }
       setPassword("");
       setShowPassword(false);
       await refresh();
@@ -975,7 +969,7 @@ export function AgentWorkbench() {
   async function logout() {
     if (busy) return;
     setBusy(true); setError("");
-    try { if(pushEndpoint){await agentRequest("/api/agent/push-unsubscribe",{endpoint:pushEndpoint});const reg=await navigator.serviceWorker.getRegistration("/agent/");const sub=await reg?.pushManager.getSubscription();await sub?.unsubscribe();setPushEndpoint("");} await agentRequest("/api/agent/logout", {}); setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
+    try { if(pushEndpoint && !agent?.bindingRequired){await agentRequest("/api/agent/push-unsubscribe",{endpoint:pushEndpoint});const reg=await navigator.serviceWorker.getRegistration("/agent/");const sub=await reg?.pushManager.getSubscription();await sub?.unsubscribe();setPushEndpoint("");} await agentRequest("/api/agent/logout", {}); setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
     catch (cause) {
       if (cause instanceof AgentRequestError && cause.status === 401) { setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
       else setError(errorMessage(cause));
@@ -1062,6 +1056,15 @@ export function AgentWorkbench() {
     </section>
   </main>;
 
+  if (agent.bindingRequired) return <main className="agent-page agent-auth">
+    <AgentPhonePrompt key={agent.id} account={agent} busy={busy} error={error} onLogout={logout} onBound={()=>{
+      setBusy(true);
+      setError("");
+      void refresh().then(()=>setNotice("手机号绑定成功，下次可用短信验证码登录。"))
+        .catch(cause=>setError(errorMessage(cause))).finally(()=>setBusy(false));
+    }}/>
+  </main>;
+
   return <main className="agent-page">
     <div className="agent-shell">
       <WorkspaceTools/>
@@ -1075,7 +1078,7 @@ export function AgentWorkbench() {
           <button type="button" className="agent-secondary" disabled={busy} onClick={() => void logout()}><LogOut/>退出登录</button>
         </div>
       </header>
-      {(agent.smsEnabled || smsEnabled) && <AgentPhonePrompt key={agent.id} account={agent} onBound={()=>{
+      {agent.phoneBound && agent.smsEnabled && <AgentPhonePrompt key={agent.id} account={agent} onBound={()=>{
         setAgent(previous=>previous?.id===agent.id ? {...previous,phoneBound:true} : previous);
         setNotice("绑定成功，下次可以用手机号和验证码登录。");
       }}/>}

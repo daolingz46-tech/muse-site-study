@@ -2601,6 +2601,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const login=await access("agent/login",{code,password},"",ip);
       assert.equal(login.status,200);
       assert.equal((await access("agent/me",undefined,login.cookie,ip)).data.phoneBound,false);
+      assert.equal((await access("agent/me",undefined,login.cookie,ip)).data.bindingRequired,true);
+      for (const route of ["orders","prices","balance","team","withdrawals"]) {
+        assert.equal((await access("agent/"+route,undefined,login.cookie,ip)).status,403);
+      }
+      assert.equal((await access("agent/withdrawals",{},login.cookie,ip)).status,403);
       const bind={expectedAgentId:id,phone};
       assert.equal((await access("agent/phone-code",bind,login.cookie,ip)).status,200);
       const otp=smsOutbox.get(phone);
@@ -2615,7 +2620,9 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(mobile.status,200);
       sessions.push(mobile.cookie);
       const me=await access("agent/me",undefined,mobile.cookie,ip);
+      assert.equal(me.data.bindingRequired,false);
       assert.equal(me.data.phoneBound,true);
+      assert.equal((await access("agent/orders",undefined,login.cookie,ip)).status,200);
       assert.equal(me.data.smsEnabled,true);
       assert.ok(!JSON.stringify(me.data).includes(phone));
       assert.equal(me.data.role,role);
