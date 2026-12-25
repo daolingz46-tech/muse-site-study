@@ -8,7 +8,7 @@ export const publicPages = {
   "/token/": { title: "Muse Token 充值｜额度选择与充值说明 · 卡密大王", description: "为已有 Muse 账号补充 Token。查看充值额度与当前价格，核对账号邀请码，了解付款核实、充值进度查询及售后流程；本商品不包含账号。" },
   "/gpt/": { title: "GPT 账号与 Plus 代充｜方案说明 · 卡密大王", description: "查看 GPT 账号、资格账号与 Plus 代充方案。购买前核对订阅是否包含、账号资格、首次登录时限和各方案的交付及质保要求。" },
   "/claude/": { title: "Claude KYC 门户验证与 Pro 代充 · 卡密大王", description: "Claude KYC 验证入口链接通过邮箱交付，另提供 Claude Pro 1 个月代充服务。请核对服务范围与收件邮箱。" },
-  "/mail/": { title: "Mail.com 邮箱账号｜购买与交付说明 · 卡密大王", description: "Mail.com 邮箱账号交付邮箱与密码，核实收款后通过邮件发送。查看当前售价、使用与交付说明，库存不足时由店主联系安排人工发货或售后。" },
+  "/mail/": { title: "Mail.com 邮箱账号｜购买与交付说明 · 卡密大王", description: "Mail.com 邮箱账号交付邮箱与密码，核实收款后通过邮件发送。查看当前售价、使用与交付说明，库存不足时交付可能延迟，可联系售后查询进度。" },
   "/gmail/": { title: "全新 Gmail 邮箱账号｜手机端登录质保 · 卡密大王", description: "全新 Gmail 邮箱账号，100% 支持移动端 Gmail App 登录，通过邮件交付。电脑端可尝试使用，兼容性不保证，登录质保仅限手机端。" },
   "/gemini/": { title: "Gemini Pro 3 个月兑换码｜无需绑卡 · 卡密大王", description: "Gemini Pro 3 个月兑换码，符合条件的账号可使用反重力（Antigravity）。核实收款后邮件交付。下单前请确认账号条件、兑换排队及 24 小时售后。" },
   "/guides/muse-account/": { title: "Muse AI 账号购买与首次登录教程 · 卡密大王", description: "从选择 Muse AI 账号、填写收件邮箱到查询交付和首次登录检查，逐步了解购买流程、账号信息保管及售后所需资料。" },

@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
-import { OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
+import { customerOrderStatus, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
@@ -185,7 +185,7 @@ type PaymentMethod = "alipay" | "wechat";
 const terms = [
   { title: "7 天封号质保", body: "7 天内封号，可以免费换号；请在 8 小时内首次登录验证。有问题请保留订单号和截图联系支持。" },
   { title: "商品内容", body: `${formatMoney(accountPriceCents)} 元包含 1 个 Muse AI 成品账号及该账号的 10 亿 Token，无需另购此额度。${newInviteLimit}。` },
-  { title: "邮箱交付", body: "店主确认收款后准备成品账号卡密，发送到你填写的邮箱，请核对邮箱地址。" },
+  { title: "邮箱交付", body: "确认收款后，成品账号卡密将发送到你填写的邮箱，请核对邮箱地址。" },
   { title: "首次登录", body: "请按交付邮件登录并检查 Token 额度。如需更改账号安全资料或无法登录，请联系售后。" },
 ];
 const assetBase = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -335,7 +335,7 @@ function EmailOrders() {
       {items.length>0 && <small>点击已完成订单查看发货正文。附件请到原邮箱查收。</small>}
       {items.map(item=><article key={item.code+"-"+item.createdAt}>
         <div><strong>{item.title} × {item.quantity ?? 1}</strong>
-          <b>{{pending:"待付款",reported:"待核款",processing:"处理中",complete:"已完成",expired:"已超时",cancelled:"已取消"}[item.status]}</b></div>
+          <b>{customerOrderStatus[item.status]}</b></div>
         <div><span>订单码 {item.code}</span><strong>¥{formatMoney(item.amountCents)}</strong></div>
         <small>{new Date(item.createdAt).toLocaleString("zh-CN")}</small>
         {verified && item.status==="complete" && <BuyerDelivery email={email.trim()} access={verified.access} orderCode={item.code}/>}
@@ -496,14 +496,14 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const monthlyTerms = [
     { title: "独享月卡", body: "Google AI Pro 个人订阅 1 个月，非家庭组。可用于 Gemini 对话、文档分析和编程辅助。模型、额度和附加权益以 Google 账号实际显示为准。" },
     { title: "兑换条件", body: "仅限没有有效会员的个人 Google 账号，不能叠加。请先确认所在地区及账号可用。曾试用或参加优惠的账号可能有权益限制。" },
-    { title: "手动发货", body: "店主核款后将卡密和兑换教程发至收件邮箱，请自行兑换。无需提供账号密码或验证码。" },
+    { title: "邮件交付", body: "确认收款后将卡密和兑换教程发至收件邮箱，请自行兑换。无需提供账号密码或验证码。" },
     { title: "订阅质保 30 天", body: "质保期内掉订阅，按剩余天数退差价。账号封禁不在质保范围。Antigravity 的地区、网络和登录验证问题不属于订阅售后，请先确认能正常登录。" },
   ];
   const ultraId = "cf572146-b9ed-4143-856a-1130a43db68c";
   const ultraTerms = [
     { title: "Ultra 5X 独享月卡", body: "Google AI Ultra 5X 个人订阅 1 个月，非家庭组。具体功能和使用额度以账号实际显示为准。" },
     { title: "仅限无订阅账号", body: "请确认 Google 账号可正常登录且原订阅已到期。不能叠加充值，原订阅未到期导致的兑换失败不在质保范围内。" },
-    { title: "手动发货", body: "核款后店主通过邮件发送兑换码和使用说明。请尽快前往随卡提供的专属页面自行兑换，不要囤码。无需提供密码或验证码。" },
+    { title: "邮件交付", body: "确认收款后通过邮件发送兑换码和使用说明。请尽快前往随卡提供的专属页面自行兑换，不要囤码。无需提供密码或验证码。" },
     { title: "订阅质保 30 天", body: "账号封禁、个人 Google 账号风控导致的登录问题不在质保范围内。订阅异常请凭订单号联系店主。" },
   ];
   const geminiProducts = customProducts.filter(item => item.category.toLowerCase() === "gemini");
@@ -580,7 +580,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   } else if (product === "mail") {
     purchaseTerms = [
       { title: "商品内容", body: "Mail.com 邮箱账号，交付内容为邮箱与密码；请先确认你会使用 Mail.com 邮箱。" },
-      { title: "交付与售后", body: "核实收款后通过邮件交付；若库存暂时不足，店主将联系你安排人工发货或售后。" },
+      { title: "交付与售后", body: "核实收款后通过邮件交付；若库存暂时不足，交付可能延迟，可联系售后查询进度。" },
     ];
   } else if (usesPlan) {
     purchaseTerms = customProduct ? [
@@ -1075,7 +1075,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   displayOrder.Gemini,
                   item => item ? "custom:" + item.id : geminiPro.id,
                 ).map(item=>item ? (
-                  <ProductOfferCard key={item.id} title={item.title} logo="gemini.svg" badge="手动发货"
+                  <ProductOfferCard key={item.id} title={item.title} logo="gemini.svg" badge="邮件交付"
                       amountCents={item.priceCents} {...offerProps("custom:" + item.id)}
                       details={[item.description, "核款后通过邮箱发送兑换码和使用说明"]}
                       onChoose={() => setSelectedGemini(item)} onBuy={openCheckout}>
@@ -1117,7 +1117,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   logo={product === "gmail" ? "gmail-mark.png" : "mail-com.svg"}
                   amountCents={amountCents}
                   details={product === "gmail" ? gmailAccount.details : ["交付邮箱和密码"]}
-                  status={stock[product === "gmail" ? "gmailAccount" : "mailCom"] === false ? "核款后由店主安排发货" : "核款后邮件交付"}
+                  status={stock[product === "gmail" ? "gmailAccount" : "mailCom"] === false ? "库存不足，交付可能延迟" : "核款后邮件交付"}
                   sales={product === "gmail" ? sales.get("gpt:gmailAccount") : sales.get("gpt:mailCom")}
                 />
               </> : product === "gpt" ? <>
@@ -1137,7 +1137,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     recommended={plan.id === "vietnamPlus30"}
                     priceLabel={plan.type}
                     details={plan.details}
-                    status={stock[plan.id] === false ? "核款后由店主安排发货" : undefined}
+                    status={stock[plan.id] === false ? "库存不足，交付可能延迟" : undefined}
                     sales={sales.get("gpt:" + plan.id)}
                     onChoose={() => setGptPlanId(plan.id)}
                   />)}
@@ -1188,7 +1188,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 logo="muse-logo.svg"
                 amountCents={warrantyPriceCents}
                 details={newAccountDetails}
-                status={stock.museAccount === false ? "库存不足，需等店主补货" : undefined}
+                status={stock.museAccount === false ? "库存不足，等待补货" : undefined}
                 onChoose={() => { setAccountPlan("warranty"); setError(""); }}
               />,
                 <ProductOfferCard key={museOld.id} onBuy={openCheckout} {...offerProps(museOld.id)}
@@ -1204,7 +1204,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 scarce
                 logo="muse-logo.svg"
                 amountCents={limitedPriceCents}
-                details={["无封号记录超稳老号 · 10 亿账号 + 30 次 CDK", "核款后人工发货 · 按邮件链接兑换 300 亿"]}
+                details={["无封号记录超稳老号 · 10 亿账号 + 30 次 CDK", "核款后邮件交付 · 按邮件链接兑换 300 亿"]}
                 limited onChoose={() => { setAccountPlan(muse310.id); setError(""); }}
               />
               ],displayOrder.Muse,card=>String(card.key))}
@@ -1250,7 +1250,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   <input id="muse-email" type="email" placeholder="you@example.com" autoComplete="off" maxLength={254}
                     value={email} onChange={event => { setEmail(event.target.value); setError(""); }} />
                 </div>
-                  <p className="muse-field-hint">{isLimited ? "绝版账号、30 次 CDK 和兑换链接将发到此邮箱" : monthly ? "店主核款后将卡密和兑换说明发至此邮箱" : isGemini ? "兑换码和兑换地址将发送至此邮箱" : "交付资料将发送至此邮箱，请仔细核对"}</p>
+                  <p className="muse-field-hint">{isLimited ? "绝版账号、30 次 CDK 和兑换链接将发到此邮箱" : monthly ? "确认收款后将卡密和兑换说明发至此邮箱" : isGemini ? "兑换码和兑换地址将发送至此邮箱" : "交付资料将发送至此邮箱，请仔细核对"}</p>
               </div>
               <div className="muse-payment-row">
                 <label htmlFor="muse-quantity">购买数量</label>
@@ -1378,7 +1378,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             </form>
             </details>
             {orderError && <p className="muse-error" role="alert">{orderError}</p>}
-            {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {{ pending: "待付款", reported: "等待核实到账", processing: "已收款，处理中", complete: "订单已完成", expired: "订单已超时", cancelled: "订单已取消" }[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>如需查看发货内容，请在上方验证下单邮箱。{!orderSummary.support && "需要协助请联系 QQ："+supportQQ+"。"}</p>{orderSummary.support && <SupportContact contact={orderSummary.support}/>} </div>}
+            {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {customerOrderStatus[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>如需查看发货内容，请在上方验证下单邮箱。{!orderSummary.support && "需要协助请联系 QQ："+supportQQ+"。"}</p>{orderSummary.support && <SupportContact contact={orderSummary.support}/>} </div>}
             {savedOrders.length > 0 ? <div className="muse-saved-orders"><h3>已保存的订单 · 无需复制</h3>{savedOrders.map(saved => <button key={saved.id} type="button" onClick={async () => { try { openOrder(await lookupStoreOrder(saved.id, saved.token)); } catch { setOrderError("订单暂时无法打开，请稍后重试"); } }}><ShoppingBag size={14}/><span>{saved.code} · {saved.title}</span><ArrowRight size={15}/></button>)}</div> : <RecentOrders orders={orders} onOpen={openOrder}/>}
           </>}
       </dialog>}
