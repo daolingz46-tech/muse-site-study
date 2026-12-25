@@ -229,7 +229,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/orders/lookup", order)).data.code, order.code);
   });
   await t.test("买家反馈不会变为已收款或计入收入", async () => {
-    assert.equal((await call("/api/orders/report", order)).status, 400);
+    assert.equal((await call("/api/orders/report", {id:order.id,token:order.token})).data.status, "reported");
     const r = await call("/api/orders/report", { ...order, remarkConfirmed: true }); assert.equal(r.data.status, "reported");
     const login = await call("/api/admin/login", { password }); assert.equal(login.status, 200); session = login.cookie;
     const list = await call("/api/admin/orders", undefined, session); assert.equal(list.data.summary.awaiting, 1); assert.equal(list.data.summary.revenueCents, 0);
@@ -2822,5 +2822,26 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal((await post("login",{phone,code:smsOutbox.get(phone)})).status,200);
     }
     assert.equal(smsOutbox.size,2);
+  });
+  await t.test("扫码尾数并发分配、重试、跨渠道、超时缓冲和待核款占用", async () => {
+    const db = await mf.getD1Database("DB");
+    const make = (method = "alipay") => ({...input, quantity: 8, method, requestId: randomUUID(), paymentMode:"exact-cents", feeCents:99});
+    const requests = Array.from({length:10}, () => make());
+    const responses = await Promise.all(requests.map(r => call("/api/orders",r)));
+    assert.deepEqual(responses.map(r=>r.status), Array(10).fill(201));
+    const orders = responses.map(r=>r.data);
+    assert.deepEqual(orders.map(o=>o.feeCents).sort(),[0,1,2,3,4,5,6,7,8,9]);
+    const retry = (await call("/api/orders",requests[0])).data;
+    assert.equal(retry.id,orders[0].id);
+    assert.equal(retry.feeCents,orders[0].feeCents);
+    assert.equal((await call("/api/orders",make())).status,409);
+    assert.equal((await call("/api/orders",make("wechat"))).data.feeCents,1);
+    const a = orders.find(o=>o.feeCents===1), b = orders.find(o=>o.feeCents===2);
+    assert.equal((await db.prepare("SELECT amountCents FROM orders WHERE id=?").bind(a.id).first()).amountCents,a.amountCents+1);
+    assert.equal((await call("/api/orders/report",{id:a.id,token:a.token})).data.status,"reported");
+    await db.prepare("UPDATE orders SET createdAt=?,expiresAt=? WHERE id IN (?,?)").bind(Date.now()-20*60000,Date.now()-5*60000,a.id,b.id).run();
+    assert.equal((await call("/api/orders",make())).status,409);
+    await db.prepare("UPDATE orders SET createdAt=? WHERE id IN (?,?)").bind(Date.now()-31*60000,a.id,b.id).run();
+    assert.equal((await call("/api/orders",make())).data.feeCents,2);
   });
 });

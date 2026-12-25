@@ -1329,7 +1329,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </div>
               {error && <p className="muse-error" role="alert">{error}</p>}
               <div className="muse-order-total">
-                <div><span>合计</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || usesPlan ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : isLimited ? "绝版号 · 账号 + 30 次充值 CDK" : "含成品账号与 10亿 Token"}</small></div>
+                <div><span>商品合计（另加 0～9 分订单尾数）</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || usesPlan ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : isLimited ? "绝版号 · 账号 + 30 次充值 CDK" : "含成品账号与 10亿 Token"}</small></div>
                 <strong><span>¥</span>{formatMoney(amountCents * quantity + feeCents)}</strong>
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>

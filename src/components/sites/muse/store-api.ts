@@ -71,7 +71,7 @@ async function requestOrder(path: string, payload: unknown): Promise<StoreOrder>
 
 export async function createStoreOrder(input: CreateStoreOrder, requestId: string) {
   const trafficId=await currentTrafficId();
-  return requestOrder("/api/orders", { ...input, requestId, trafficId });
+  return requestOrder("/api/orders", { ...input, requestId, trafficId, paymentMode: "exact-cents" });
 }
 
 export async function lookupStoreOrder(id: string, token: string) {
@@ -81,7 +81,7 @@ export async function lookupStoreOrder(id: string, token: string) {
 }
 
 export function reportStorePayment(id: string, token: string) {
-  return requestOrder("/api/orders/report", { id, token, remarkConfirmed: true });
+  return requestOrder("/api/orders/report", { id, token });
 }
 
 export type OrderSummary = { support?:StoreOrder["support"]; kind: "summary"; code: string; title: string; amountCents: number; status: StoreOrder["status"] };

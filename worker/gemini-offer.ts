@@ -23,7 +23,7 @@ export async function getGeminiSupplierStock(key: string | undefined, now: numbe
 // Early-bird orders hold their places until they expire, are cancelled, or payment is confirmed.
 export const geminiOfferQuery = `
   WITH gemini_orders AS (
-    SELECT quantity, paidAt, amountCents=quantity*${geminiPro.earlyPriceCents} AS early,
+    SELECT quantity, paidAt, amountCents-COALESCE(paymentTailCents,0)=quantity*${geminiPro.earlyPriceCents} AS early,
       (status='pending' AND expiresAt>?1 OR status='reported' AND reportedAt<=expiresAt) AS held
     FROM orders WHERE product='gpt' AND supplierPlan='${geminiPro.id}' AND id<>?2
   ), gemini_usage AS (

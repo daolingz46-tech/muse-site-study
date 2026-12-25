@@ -28,7 +28,7 @@ type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
 type Env = TelegramOrderEnv & AliyunSms & { ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
-  id: string; requestHash: string; inputHash: string; tokenHash: string; code: string;
+  id: string; paymentTailCents: number | null; requestHash: string; inputHash: string; tokenHash: string; code: string;
   product: "muse" | "muse-token" | "gpt"; supplierPlan: string | null; supplierProvider: string | null; title: string; amountCents: number; quantity: number; target: string;
   method: "wechat" | "alipay"; status: string; createdAt: number; expiresAt: number;
   reportedAt: number | null; paidAt: number | null; completedAt: number | null;
@@ -472,7 +472,7 @@ async function publicOrder(env:Env, row: Row, token: string) {
   const status = row.status === "pending" && row.expiresAt <= Date.now() ? "expired" : row.status;
   return { support, id: row.id, token, code: row.code, product: row.product, title: row.title,
     ...(row.supplierPlan === geminiPro.id || row.supplierPlan === codexPhone.id ? { planId: row.supplierPlan } : {}),
-    amountCents: row.amountCents, quantity: row.quantity, feeCents: 0, method: row.method, status,
+    amountCents: row.amountCents - (row.paymentTailCents ?? 0), quantity: row.quantity, feeCents: row.paymentTailCents ?? 0, method: row.method, status,
     createdAt: row.createdAt, expiresAt: row.expiresAt, reportedAt: row.reportedAt, stockIssue: row.stockIssue === 1,
     ...(row.product !== "muse-token" ? { email: row.target } : { inviteCode: row.target }),
     qrImageUrl: `/api/payment-qr/${row.method}`, delivery: row.delivery ? JSON.parse(row.delivery) : undefined };
@@ -508,7 +508,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const gemini = input.product === "gpt" && input.planId === geminiPro.id;
   let title: string, amount: number, target: string;
   let custom: {id:string;title:string;priceCents:number;goodsNo:string;instructions:string;active:number}|null=null;
-  if (input.product === "gpt" && typeof input.planId === "string" && input.planId.startsWith("custom:")) { custom=await env.DB.prepare("SELECT id,title,priceCents,goodsNo,instructions,active FROM custom_products WHERE id=?").bind(input.planId.slice(7)).first(); if (!custom || !custom.active) { const prior=await env.DB.prepare("SELECT * FROM orders WHERE requestHash=? AND supplierPlan=?").bind(await hash(requestId),input.planId).first<Row>(); if (!prior) throw new HttpError(400,"商品已下架或不存在"); custom={id:input.planId.slice(7),title:prior.title,priceCents:prior.amountCents/prior.quantity,goodsNo:prior.customGoodsNo || "",instructions:prior.customInstructions || "",active:0}; } }
+  if (input.product === "gpt" && typeof input.planId === "string" && input.planId.startsWith("custom:")) { custom=await env.DB.prepare("SELECT id,title,priceCents,goodsNo,instructions,active FROM custom_products WHERE id=?").bind(input.planId.slice(7)).first(); if (!custom || !custom.active) { const prior=await env.DB.prepare("SELECT * FROM orders WHERE requestHash=? AND supplierPlan=?").bind(await hash(requestId),input.planId).first<Row>(); if (!prior) throw new HttpError(400,"商品已下架或不存在"); custom={id:input.planId.slice(7),title:prior.title,priceCents:(prior.amountCents - (prior.paymentTailCents ?? 0))/prior.quantity,goodsNo:prior.customGoodsNo || "",instructions:prior.customInstructions || "",active:0}; } }
   if (input.product === "muse" && (input.planId === muse310.id || input.planId === museOld.id)) {
     const plan = input.planId === museOld.id ? museOld : muse310;
     title = plan.title;
@@ -543,14 +543,15 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const legacyInputHash = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", amount, target, input.method])) : "";
   const matchesInput = async (row: Row) => {
     if (row.quantity !== quantity) return false;
+    const originalAmount = row.amountCents - (row.paymentTailCents ?? 0);
     if ((row.supplierPlan === museOld.id) !== (input.product === "muse" && input.planId === museOld.id)) return false;
     if (row.inputHash === inputHash || row.inputHash === legacyInputHash) return true;
-    if (custom && row.supplierPlan === input.planId) { const original=await hash(JSON.stringify([input.product,row.title,row.amountCents,target,input.method])); if (row.inputHash===original) return true; }
+    if (custom && row.supplierPlan === input.planId) { const original=await hash(JSON.stringify([input.product,row.title,originalAmount,target,input.method])); if (row.inputHash===original) return true; }
     const originalTitle = input.product === "muse" && row.supplierPlan === "museWarranty" && (input.planId === "warranty" || input.planId === undefined)
       ? row.title : input.product === "gpt" && (input.planId === "vietnamPlus30" || input.planId === gmailAccount.id) && row.supplierPlan === input.planId ? row.title : title;
-    const original = await hash(JSON.stringify(contactEmail ? [input.product, originalTitle, row.amountCents, target, input.method, contactEmail] : [input.product, originalTitle, row.amountCents, target, input.method]));
-    const legacy = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", row.amountCents, target, input.method])) : "";
-    const oldTopup = input.product === "gpt" && input.planId === "philippinesTopup" ? await hash(JSON.stringify([input.product, "GPT · 菲律宾正价代充", row.amountCents, target, input.method])) : "";
+    const original = await hash(JSON.stringify(contactEmail ? [input.product, originalTitle, originalAmount, target, input.method, contactEmail] : [input.product, originalTitle, originalAmount, target, input.method]));
+    const legacy = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", originalAmount, target, input.method])) : "";
+    const oldTopup = input.product === "gpt" && input.planId === "philippinesTopup" ? await hash(JSON.stringify([input.product, "GPT · 菲律宾正价代充", originalAmount, target, input.method])) : "";
     return row.inputHash === original || row.inputHash === legacy || row.inputHash === oldTopup;
   };
   const existing = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
@@ -567,6 +568,19 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   await limit(env, request, "create", 20, 3600);
   await expire(env);
   const now = Date.now(), id = `M${crypto.randomUUID().replaceAll("-", "")}`;
+  // Legacy clients show a remark prompt and never consented to a price adjustment.
+  const exactPayment = input.paymentMode === "exact-cents";
+  // Select and reserve in a single SQLite statement. Compare final totals across
+  // all products, including recent completed/cancelled orders and overdue reports.
+  const candidates = exactPayment
+    ? "(SELECT column1 AS tail FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)))"
+    : "(SELECT 0 AS tail)";
+  const available = `NOT EXISTS (SELECT 1 FROM orders o
+    WHERE o.method=? AND o.amountCents=?+tail
+    AND (o.createdAt>=? OR o.status IN ('pending','reported'))
+    ${exactPayment ? "" : "AND o.paymentTailCents IS NOT NULL"})
+    ORDER BY (tail=0),tail LIMIT 1`;
+  const matchArgs = [input.method, amount, now - 30 * 60000];
   for (let attempt = 0; attempt < 40; attempt++) {
     let code = (crypto.getRandomValues(new Uint32Array(1))[0] % 10000).toString().padStart(4, "0");
     if (attempt >= 35) {
@@ -577,14 +591,14 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const referralCode = str(input.referralCode,32);
     if (referralCode && !/^[a-f0-9]{32}$/.test(referralCode)) throw new HttpError(400,"推广码格式无效");
     const productKey = input.product === "muse" ? (supplierPlan === museOld.id || supplierPlan === muse310.id ? supplierPlan : "museAccount") : `${input.product}:${input.planId}`;
-    const insert = "INSERT OR IGNORE INTO orders(id,requestHash,inputHash,tokenHash,code,product,title,amountCents,target,method,createdAt,expiresAt,updatedAt,supplierPlan,contactEmail,customGoodsNo,customInstructions,supplierProvider,quantity)";
-    const placeholders = "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?";
+    const insert = "INSERT OR IGNORE INTO orders(id,requestHash,inputHash,tokenHash,code,product,title,amountCents,target,method,createdAt,expiresAt,updatedAt,supplierPlan,contactEmail,customGoodsNo,customInstructions,supplierProvider,quantity,paymentTailCents)";
+    const placeholders = "?,?,?,?,?,?,?,?+tail,?,?,?,?,?,?,?,?,?,?,?," + (exactPayment ? "tail" : "NULL");
     const values = [id, requestHash, inputHash, await hash(token), code, input.product, title, amount, target, input.method, now, now + 15 * 60000, now, supplierPlan, contactEmail || null, custom?.goodsNo || null, custom?.instructions || null, supplierProvider, quantity];
     // Check inside the insert so an already-open checkout cannot bypass a new hold.
     const saleOpen = "NOT EXISTS (SELECT 1 FROM product_sale_holds WHERE productKey=?)";
     const orderInsert = gemini && !priceOverride
-      ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer WHERE (places>=?)=? AND " + saleOpen).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), key)
-      : env.DB.prepare(insert + " SELECT " + placeholders + " WHERE " + saleOpen).bind(...values, key);
+      ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer CROSS JOIN " + candidates + " WHERE (places>=?)=? AND " + saleOpen + " AND " + available).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), key, ...matchArgs)
+      : env.DB.prepare(insert + " SELECT " + placeholders + " FROM " + candidates + " WHERE " + saleOpen + " AND " + available).bind(...values, key, ...matchArgs);
     const provisional = supply?.unitCents;
     const [result] = await env.DB.batch([
       orderInsert,
@@ -610,6 +624,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       const currentUnitPrice = offer.earlyRemaining >= quantity ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents;
       if (currentUnitPrice !== amount / quantity) throw new HttpError(409, "售价已更新，请返回商品页核对后重新下单");
     }
+    if (!await env.DB.prepare("SELECT 1 FROM orders WHERE code=?").bind(code).first())
+      throw new HttpError(409, "当前同金额订单较多，请更换支付方式或稍后重试。");
   }
   throw new HttpError(503, "当前订单较多，请稍后再试或联系支持");
 }
@@ -1327,7 +1343,7 @@ async function updateAdminOrder(env: Env, input: Record<string, unknown>, requir
     const reference = input.reference ? str(input.reference, 100) : null; if (reference && reference.length < 6) throw new HttpError(400, "支付交易单号格式不正确");
     sql = "UPDATE orders SET status='processing',paidAt=?,reference=?,updatedAt=? WHERE id=? AND status=? AND paidAt IS NULL";
     args = [now, reference, now, row.id, row.status];
-    if (row.supplierPlan === geminiPro.id && row.amountCents === geminiPro.earlyPriceCents * row.quantity) {
+    if (row.supplierPlan === geminiPro.id && row.amountCents - (row.paymentTailCents ?? 0) === geminiPro.earlyPriceCents * row.quantity) {
       sql = geminiOfferQuery + sql + " AND EXISTS (SELECT 1 FROM gemini_offer WHERE places>=?)";
       args = [now, row.id, ...args, row.quantity];
     }
@@ -3280,7 +3296,6 @@ const worker = {
         await limit(env, request, "lookup", 180, 60);
         const { row, token } = await getOrder(env, input);
         if (path.endsWith("/report")) {
-          if (input.remarkConfirmed !== true) throw new HttpError(400, "请确认付款备注已填写订单码");
           if (row.status === "pending" || row.status === "expired" || row.status === "cancelled") {
             const now = Date.now();
             const changed = await env.DB.prepare("UPDATE orders SET status='reported',reportedAt=?,updatedAt=? WHERE id=? AND status IN ('pending','expired','cancelled')").bind(now, now, row.id).run();

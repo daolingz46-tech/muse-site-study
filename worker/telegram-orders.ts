@@ -299,7 +299,7 @@ async function handleAdminOrderActions(db: D1Database, bot: Bot, callback: NonNu
   const lines = [stages[order.stage], order.title.replace(/\s+/g, " ").slice(0, 160),
     `订单码 ${order.code} · ¥${(order.amountCents / 100).toFixed(2)} · ${order.method === "alipay" ? "支付宝" : "微信支付"}`];
   if (order.status === "reported") {
-    lines.push("请核对实际到账和付款备注后，再确认收款。");
+    lines.push("请核对实际到账金额（含尾数）、支付方式和付款时间后，再确认收款。");
     rows.push([{ text: "确认已到账", callback_data: `paid:${ref}` }]);
   }
   if (order.status === "processing") {
