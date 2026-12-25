@@ -205,14 +205,26 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
     const timer = window.setTimeout(() => setQrLoad({ src: qrSrc, status: "error" }), 12000);
     return () => window.clearTimeout(timer);
   }, [isVibePay, canPay, qrOpen, qrSrc, qrStatus]);
-  const refresh = useCallback(async (forceVerify = false) => {
-    if (inFlight.current) return; inFlight.current = true; setRefreshing(true);
+  const refresh = useCallback(async (forceVerify = false, silent = false) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (!silent) setRefreshing(true);
     try {
       const updated = await lookupStoreOrder(order.id, order.token, forceVerify);
-      onOrderUpdate(updated);
+      const merged = order.vibePay && updated.vibePay
+        ? {
+            ...updated,
+            vibePay: {
+              ...updated.vibePay,
+              purchaseUrl: order.vibePay.purchaseUrl ?? updated.vibePay.purchaseUrl,
+              purchaseQrCode: order.vibePay.purchaseQrCode ?? updated.vibePay.purchaseQrCode,
+            },
+          }
+        : updated;
+      onOrderUpdate(merged);
       setPaymentError("");
       if (forceVerify && isVibePay) {
-        if (updated.status === "processing" || updated.status === "complete") {
+        if (merged.status === "processing" || merged.status === "complete") {
           setQrOpen(false);
           onNotify("支付宝已确认收款，订单进入处理中");
         } else {
@@ -220,14 +232,14 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
         }
       }
     }
-    catch (e) { setPaymentError(e instanceof Error ? e.message : "查询失败，请稍后重试"); }
-    finally { inFlight.current = false; setRefreshing(false); }
-  }, [order.id, order.token, isVibePay, onOrderUpdate, onNotify]);
+    catch (e) { if (!silent) setPaymentError(e instanceof Error ? e.message : "查询失败，请稍后重试"); }
+    finally { inFlight.current = false; if (!silent) setRefreshing(false); }
+  }, [order.id, order.token, order.vibePay, isVibePay, onOrderUpdate, onNotify]);
   useEffect(() => {
     if (order.status === "complete") return;
     const waiting = order.status === "reported" || order.status === "processing" || (isVibePay && order.status === "pending");
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, waiting ? 3000 : 15000);
-    const visible = () => { if (!document.hidden) void refresh(isVibePay && order.status === "pending"); }; document.addEventListener("visibilitychange", visible);
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(false, true); }, isVibePay && order.status === "pending" ? 4000 : waiting ? 3000 : 15000);
+    const visible = () => { if (!document.hidden) void refresh(isVibePay && order.status === "pending", true); }; document.addEventListener("visibilitychange", visible);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
   }, [refresh, order.status, isVibePay]);
   async function copy(value: string) {
@@ -249,7 +261,7 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
       <AlipayBrandMark size={22}/>
       <span>支付宝扫码付款</span>
     </div>
-    <Image key={vibeQrImageSrc} unoptimized loading="eager" className="muse-collection-image" src={vibeQrImageSrc} width={220} height={220} alt="支付宝付款码"
+    <Image unoptimized loading="eager" className="muse-collection-image" src={vibeQrImageSrc} width={220} height={220} alt="支付宝付款码"
       onError={() => { if (directVibeQrImg) setDirectQrFailed(directVibeQrImg); }}/>
     <p>{isMobile ? "若未自动拉起支付宝，可长按或截图用支付宝扫一扫" : "请使用手机支付宝扫一扫完成付款，付完自动确认"}</p>
   </div> : null;

@@ -136,8 +136,9 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
   ]);
   let tamperNextSignature = false;
   let gatewayCalls = 0;
-  const paidBuyers = new Set();
+  let paidBuyers = new Set();
   const seenConsults = [];
+  let consultSeq = 0;
 
   function makeMf(extraBindings = {}) {
     return new Miniflare(convertV4MiniflareOptions({
@@ -206,8 +207,8 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
               capability_status: "ENABLED",
               charging_options: matchedPrice ? [{ sku_id: "sku_" + biz.out_product_id, display_name: "买断", price: matchedPrice }] : [],
               reason_code: "NO_VALID_ENTITLEMENT",
-              purchase_url: `alipays://platformapi/startapp?appId=2021006180624128&buyer=${encodeURIComponent(biz.external_buyer_id)}`,
-              purchase_qr_code: `https://mobilecodec.alipay.com/show.htm?code=mock_${encodeURIComponent(biz.external_buyer_id)}`,
+              purchase_url: `alipays://platformapi/startapp?appId=2021006180624128&buyer=${encodeURIComponent(biz.external_buyer_id)}&seq=${++consultSeq}`,
+              purchase_qr_code: `https://mobilecodec.alipay.com/show.htm?code=mock_${encodeURIComponent(biz.external_buyer_id)}_${consultSeq}`,
             });
             const validSign = signAlipayNode(node, alipayKeys.privateKey);
             const sign = tamperNextSignature ? "A".repeat(validSign.length) : validSign;
@@ -445,13 +446,16 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     const auditCount = await db.prepare("SELECT COUNT(*) AS n FROM audit WHERE orderId=? AND action='vibe_pay_confirm'").bind(order1.id).first();
     assert.equal(auditCount.n, 1);
 
-    // 同邮箱的第 2 笔订单仍处于未支付，不会被第 1 笔误放行
+    // 同邮箱的第 2 笔订单仍处于未支付，不会被第 1 笔误放行；且轮询时二维码与收银台链接保持固定不跳变
     const order2Lookup = await postJson(mf, "/api/orders/lookup", {
       id: order2.id,
       token: order2.token,
       forceVerify: true,
     });
-    assert.equal((await order2Lookup.json()).status, "pending");
+    const order2Polled = await order2Lookup.json();
+    assert.equal(order2Polled.status, "pending");
+    assert.equal(order2Polled.vibePay.purchaseUrl, order2.vibePay.purchaseUrl);
+    assert.equal(order2Polled.vibePay.purchaseQrCode, order2.vibePay.purchaseQrCode);
 
     // 超时后用户仍完成了支付，店主后台核验可安全补核收款
     await db.prepare("UPDATE orders SET status='expired', expiresAt=? WHERE id=?").bind(Date.now() - 1000, order2.id).run();

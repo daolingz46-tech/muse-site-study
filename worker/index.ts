@@ -609,7 +609,7 @@ async function syncVibePayOrder(
   const vp = await readVibePayOrder(env, row.id);
   if (!vp || vp.confirmedAt !== null) return { row, confirmed: false, checked: false };
   const now = Date.now();
-  if (!force && now - vp.lastCheckedAt < 2000) {
+  if (!force && now - vp.lastCheckedAt < 3500) {
     return { row, confirmed: false, checked: false };
   }
   try {
@@ -641,8 +641,9 @@ async function syncVibePayOrder(
       }
       return { row: updated ?? row, confirmed: false, checked: true };
     }
+    // Keep the initial cashier URL and QR code pinned for this order so polling never causes the QR to jump or rotate.
     await env.DB.prepare(
-      "UPDATE order_vibe_pay SET decision=?,purchaseUrl=COALESCE(?,purchaseUrl),purchaseQrCode=COALESCE(?,purchaseQrCode),lastCheckedAt=?,updatedAt=? WHERE orderId=? AND confirmedAt IS NULL",
+      "UPDATE order_vibe_pay SET decision=?,purchaseUrl=COALESCE(purchaseUrl,?),purchaseQrCode=COALESCE(purchaseQrCode,?),lastCheckedAt=?,updatedAt=? WHERE orderId=? AND confirmedAt IS NULL",
     ).bind(result.decision, result.purchaseUrl, result.purchaseQrCode, checkedAt, checkedAt, row.id).run();
     return { row, confirmed: false, checked: true };
   } catch (error) {
