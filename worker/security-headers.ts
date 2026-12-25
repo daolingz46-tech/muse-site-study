@@ -22,7 +22,7 @@ export function secureResponse(request: Request, response: Response): Response {
     "script-src-attr 'none'",
     // React uses style attributes for measured layouts and payment dialogs.
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://musetoken.store https://api.musetoken.store",
+    "img-src 'self' data: blob: https://musetoken.store https://api.musetoken.store https://mobilecodec.alipay.com",
     "font-src 'self'",
     "connect-src 'self' https://api.musetoken.store https://cloudflareinsights.com",
     "media-src 'self' data: blob:",

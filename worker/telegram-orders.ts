@@ -201,7 +201,8 @@ async function syncOwnerOrders(env: TelegramOrderEnv, bot: Bot, startedAt: numbe
             message_id: order.messageId, ...(pinned ? { disable_notification: true } : {}),
           }, pinned ? "message is already pinned" : "message is not pinned");
         }
-        if (order.snapshot && !order.snapshot.startsWith("partner:") && alertStages.has(order.stage) && !order.snapshot.startsWith(order.stage + ":")) {
+        const directPaid = order.stage === "processing" && /^(?:pending|expired):/.test(order.snapshot);
+        if (order.snapshot && !order.snapshot.startsWith("partner:") && (alertStages.has(order.stage) || directPaid) && !order.snapshot.startsWith(order.stage + ":")) {
           await telegram(bot, "sendMessage", {
             text: `${stages[order.stage]} · 订单码 ${order.code}`,
             reply_parameters: { message_id: order.messageId, allow_sending_without_reply: true },

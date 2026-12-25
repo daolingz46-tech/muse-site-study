@@ -414,7 +414,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [hasAnnouncement, setHasAnnouncement] = useState(false);
   useEffect(() => {
     const onPopState = () => {
-      if (/(?:order|token)=/.test(window.location.hash)) return;
+      if (/(?:^|[#&])(?:order|token|o|tb)=/.test(window.location.hash)) return;
       setCheckoutOpen(false);
       setOrderOverride(null);
       setStep("details");
@@ -646,7 +646,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     activeVibeEntry?.enabled &&
     paymentMethod === "alipay" &&
     quantity === 1 &&
-    (activeVibeEntry.priceCents === null || activeVibeEntry.priceCents === amountCents),
+    (activeVibeEntry.priceCents === amountCents),
   );
   useEffect(() => {
     let active = true;
@@ -667,7 +667,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [queryingOrder, setQueryingOrder] = useState(false);
   useEffect(() => {
     const tag = document.querySelector('meta[name="robots"]');
-    const privateView = Boolean(activeOrder) || step !== "details" || dialog === "orders" || /(?:order|token|receipts)=/.test(window.location.hash);
+    const privateView = Boolean(activeOrder) || step !== "details" || dialog === "orders" || /(?:^|[#&])(?:order|token|o|tb|receipts)=/.test(window.location.hash);
     tag?.setAttribute("content", privateView ? "noindex, nofollow, nosnippet" : "index, follow");
   }, [activeOrder, step, dialog]);
   const orderRequestRef = useRef("");

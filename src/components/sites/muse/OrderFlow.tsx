@@ -115,15 +115,18 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
   const [vibeQr, setVibeQr] = useState<{ source: string; dataUrl: string } | null>(null);
   const inFlight = useRef(false), qrDialog = useRef<HTMLDialogElement>(null);
   const isVibePay = Boolean(order.vibePay && (order.vibePay.purchaseUrl || order.vibePay.purchaseQrCode));
-  const vibeQrSource = order.vibePay?.purchaseQrCode || order.vibePay?.purchaseUrl || "";
-  const vibeQrDataUrl = isVibePay && vibeQr?.source === vibeQrSource ? vibeQr.dataUrl : "";
+  const directVibeQrImg = order.vibePay?.purchaseQrCode && /^https:\/\/mobilecodec\.alipay\.com\//.test(order.vibePay.purchaseQrCode)
+    ? order.vibePay.purchaseQrCode
+    : "";
+  const vibeQrSource = directVibeQrImg ? "" : (order.vibePay?.purchaseQrCode || order.vibePay?.purchaseUrl || "");
+  const vibeQrImageSrc = directVibeQrImg || (isVibePay && vibeQr?.source === vibeQrSource ? vibeQr.dataUrl : "");
   const label = isVibePay ? "支付宝直连" : order.method === "wechat" ? "微信" : "支付宝", total = formatMoney(order.amountCents + order.feeCents);
   const quantity = order.quantity ?? 1;
   const expired = (order.status === "expired" || order.status === "cancelled") || (order.status === "pending" && remaining === 0);
   const canPay = order.status === "pending" && !expired;
-  const qrUrl = isVibePay ? vibeQrDataUrl : order.qrImageUrl;
-  const qrSrc = isVibePay ? vibeQrDataUrl : (qrUrl && qrRetry ? `${qrUrl}${qrUrl.includes("?") ? "&" : "?"}retry=${qrRetry}` : qrUrl);
-  const qrStatus = isVibePay ? (vibeQrDataUrl ? "ready" : undefined) : (qrLoad?.src === qrSrc ? qrLoad?.status : undefined);
+  const qrUrl = isVibePay ? vibeQrImageSrc : order.qrImageUrl;
+  const qrSrc = isVibePay ? vibeQrImageSrc : (qrUrl && qrRetry ? `${qrUrl}${qrUrl.includes("?") ? "&" : "?"}retry=${qrRetry}` : qrUrl);
+  const qrStatus = isVibePay ? (vibeQrImageSrc ? "ready" : undefined) : (qrLoad?.src === qrSrc ? qrLoad?.status : undefined);
   if (!isVibePay && canPay && qrSrc) preload(qrSrc, { as: "image" });
   const countdown = `${Math.floor(remaining / 60).toString().padStart(2, "0")}:${(remaining % 60).toString().padStart(2, "0")}`;
   useEffect(() => {
@@ -205,9 +208,9 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
         >
           直接打开支付宝收银台 <ArrowUpRight size={16}/>
         </a>}
-        {vibeQrDataUrl && <div className="muse-vibepay-qr">
-          <Image key={vibeQrDataUrl} unoptimized loading="eager" className="muse-collection-image" src={vibeQrDataUrl} width={220} height={220} alt="支付宝直连付款码"/>
-          <p>手机端可直接点上方按钮拉起支付宝；电脑端直接用支付宝扫码付款，付完自动确认。</p>
+        {vibeQrImageSrc && <div className="muse-vibepay-qr">
+          <Image key={vibeQrImageSrc} unoptimized loading="eager" className="muse-collection-image" src={vibeQrImageSrc} width={220} height={220} alt="支付宝直连付款码"/>
+          <p>电脑端直接用手机支付宝扫上方二维码；手机端可点上方按钮直接拉起支付宝，付完自动确认。</p>
         </div>}
         <button className="muse-report-button" type="button" disabled={refreshing} onClick={() => void refresh(true)}>{refreshing ? "正在核验…" : "我已完成付款，立即核验"}</button>
         <p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p>
@@ -233,30 +236,21 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
       <p className="muse-order-footnote">保存订单链接，可随时查看进度。{order.support ? "联系售后时请提供订单码。" : "遇到问题联系 QQ："+supportQQ+"。"}</p>
     </div>
     {order.status === "complete" && <DeliveryNotice code={order.code} {...completion(order)}/>}
-    {qrOpen && canPay && <dialog ref={qrDialog} className="muse-dialog muse-payment-dialog" aria-labelledby="qr-title" onCancel={() => setQrOpen(false)}>
+    {qrOpen && canPay && !isVibePay && <dialog ref={qrDialog} className="muse-dialog muse-payment-dialog" aria-labelledby="qr-title" onCancel={() => setQrOpen(false)}>
       <button className="muse-dialog-x" type="button" aria-label="关闭收款码" onClick={() => setQrOpen(false)}><X size={18}/></button>
-      <h2 id="qr-title">{isVibePay ? "支付宝直连付款" : `${label}扫码付款`}</h2><p className="muse-qr-total">请支付 <strong>¥{total}</strong></p>
-      {isVibePay ? <>
-        {vibeQrDataUrl && <Image key={vibeQrDataUrl} unoptimized loading="eager" className="muse-collection-image" src={vibeQrDataUrl} width={280} height={280} alt="支付宝直连付款码"/>}
-        <p>使用支付宝扫码付款，或直接点击下方按钮打开支付宝收银台。</p>
-        {order.vibePay?.purchaseUrl && <a className="muse-primary" href={order.vibePay.purchaseUrl} target="_blank" rel="noopener noreferrer">打开支付宝收银台 <ArrowUpRight size={16}/></a>}
-        <button className="muse-report-button" type="button" disabled={refreshing} onClick={() => void refresh(true)}>{refreshing ? "正在核验…" : "我已完成付款，立即核验"}</button>
-        {paymentError && <p className="muse-error" role="alert">{paymentError}</p>}
-        <small>系统每 3 秒自动同步支付宝收款结果，无需手动填备注。</small>
-      </> : <>
-        {qrSrc && <>
-          {qrStatus !== "ready" && <p role="status">{qrStatus === "error" ? "收款码加载失败，请重试。" : "正在加载收款码…"}</p>}
-          {qrStatus === "error" && <div className="muse-order-tools"><button type="button" onClick={() => setQrRetry(Date.now())}><RefreshCw size={14}/>重新加载收款码</button></div>}
-          {qrStatus !== "error" && <Image key={qrSrc} unoptimized loading="eager" className="muse-collection-image" src={qrSrc} width={280} height={280} alt={`${label}收款码`}
-            onLoad={() => setQrLoad({ src: qrSrc, status: "ready" })} onError={() => setQrLoad({ src: qrSrc, status: "error" })}/>}
-        </>}
-        <p>请在{label}输入 <strong>¥{total}</strong>，不要抹零，无需备注。</p>
-        <p>同一部手机可长按保存收款码，再使用{label}扫一扫从相册识别。</p>
-        {qrUrl && qrStatus === "ready" && <a className="muse-save-qr" href={qrSrc} download={`${label}收款码.png`}>保存收款码</a>}
-        <button className="muse-primary" type="button" disabled={reporting} onClick={() => void report()}>{reporting ? "提交中…" : "我已付款，提交确认"}</button>
-        {paymentError && <p className="muse-error" role="alert">{paymentError}</p>}
-        <small>请在付款成功后点击。到账确认后，订单状态会更新。</small>
+      <h2 id="qr-title">{label}扫码付款</h2><p className="muse-qr-total">请支付 <strong>¥{total}</strong></p>
+      {qrSrc && <>
+        {qrStatus !== "ready" && <p role="status">{qrStatus === "error" ? "收款码加载失败，请重试。" : "正在加载收款码…"}</p>}
+        {qrStatus === "error" && <div className="muse-order-tools"><button type="button" onClick={() => setQrRetry(Date.now())}><RefreshCw size={14}/>重新加载收款码</button></div>}
+        {qrStatus !== "error" && <Image key={qrSrc} unoptimized loading="eager" className="muse-collection-image" src={qrSrc} width={280} height={280} alt={`${label}收款码`}
+          onLoad={() => setQrLoad({ src: qrSrc, status: "ready" })} onError={() => setQrLoad({ src: qrSrc, status: "error" })}/>}
       </>}
+      <p>请在{label}输入 <strong>¥{total}</strong>，不要抹零，无需备注。</p>
+      <p>同一部手机可长按保存收款码，再使用{label}扫一扫从相册识别。</p>
+      {qrUrl && qrStatus === "ready" && <a className="muse-save-qr" href={qrSrc} download={`${label}收款码.png`}>保存收款码</a>}
+      <button className="muse-primary" type="button" disabled={reporting} onClick={() => void report()}>{reporting ? "提交中…" : "我已付款，提交确认"}</button>
+      {paymentError && <p className="muse-error" role="alert">{paymentError}</p>}
+      <small>请在付款成功后点击。到账确认后，订单状态会更新。</small>
     </dialog>}
   </div>;
 }

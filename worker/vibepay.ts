@@ -171,14 +171,19 @@ function safeQrContent(value: unknown): string | null {
 
 function stripPem(raw: string): Uint8Array {
   const cleaned = raw
+    .replace(/\\n/g, "")
     .replace(/-----BEGIN [A-Z0-9 ]+-----/g, "")
     .replace(/-----END [A-Z0-9 ]+-----/g, "")
     .replace(/\s+/g, "");
   if (!cleaned) throw new VibePayError("INVALID_KEY", "支付宝密钥为空");
-  const binary = atob(cleaned);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
+  try {
+    const binary = atob(cleaned);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    throw new VibePayError("INVALID_KEY", "支付宝密钥 Base64 格式无效");
+  }
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -484,7 +489,7 @@ async function callVibePayApi(
     throw new VibePayError("INVALID_SIGNATURE", "支付宝响应验签失败");
   }
 
-  const node = parsed[responseKey];
+  const node: unknown = JSON.parse(responseSource);
   if (!isRecord(node)) {
     throw new VibePayError("MISSING_RESPONSE_NODE", "支付宝业务响应缺失");
   }
@@ -535,10 +540,7 @@ export function isVibePayChargeReadyForAmount(charge: VibePayChargeInfo, expecte
   if (charge.capabilityStatus !== "ENABLED") return false;
   if (charge.billingMode && charge.billingMode !== "ONE_TIME") return false;
   const priced = charge.chargingOptions.filter(option => option.priceCents !== null);
-  if (priced.length > 0 && !priced.some(option => option.priceCents === expectedAmountCents)) {
-    return false;
-  }
-  return true;
+  return priced.length > 0 && priced.every(option => option.priceCents === expectedAmountCents);
 }
 
 export function isVibePayConsultReadyForAmount(consult: VibePayConsultResult, expectedAmountCents: number): boolean {
@@ -546,10 +548,8 @@ export function isVibePayConsultReadyForAmount(consult: VibePayConsultResult, ex
   if (!consult.purchaseUrl && !consult.purchaseQrCode) return false;
   if (consult.capabilityStatus && consult.capabilityStatus !== "ENABLED") return false;
   const priced = consult.chargingOptions.filter(option => option.priceCents !== null);
-  if (priced.length > 0 && !priced.some(option => option.priceCents === expectedAmountCents)) {
-    return false;
-  }
-  return true;
+  if (priced.length === 0) return false;
+  return priced.every(option => option.priceCents === expectedAmountCents);
 }
 
 export async function consultVibePayPurchase(
