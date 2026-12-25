@@ -645,14 +645,18 @@ async function syncVibePayOrder(
     await env.DB.prepare(
       "UPDATE order_vibe_pay SET decision=?,purchaseUrl=COALESCE(purchaseUrl,?),purchaseQrCode=COALESCE(purchaseQrCode,?),lastCheckedAt=?,updatedAt=? WHERE orderId=? AND confirmedAt IS NULL",
     ).bind(result.decision, result.purchaseUrl, result.purchaseQrCode, checkedAt, checkedAt, row.id).run();
-    return { row, confirmed: false, checked: true };
+    // A parallel return from Alipay may have confirmed while this request was in flight.
+    const current = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>();
+    return { row: current ?? row, confirmed: false, checked: true };
   } catch (error) {
     const failedAt = Date.now();
     await env.DB.prepare("UPDATE order_vibe_pay SET lastCheckedAt=?,updatedAt=? WHERE orderId=? AND confirmedAt IS NULL")
       .bind(failedAt, failedAt, row.id).run().catch(() => {});
     const code = error instanceof VibePayError ? error.code : "VIBE_PAY_ERROR";
     console.error("vibe_pay_consult_failed", code);
-    return { row, confirmed: false, checked: false, error: code };
+    const current = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>();
+    if (current?.paidAt) return {row:current, confirmed:true, checked:true};
+    return { row: current ?? row, confirmed: false, checked: false, error: code };
   }
 }
 
@@ -664,16 +668,19 @@ async function syncPendingVibePayOrders(env: Env): Promise<boolean> {
     WHERE vp.confirmedAt IS NULL AND vp.createdAt>=?
       AND o.paidAt IS NULL
       AND o.status IN ('pending','reported','expired')
-    ORDER BY vp.lastCheckedAt ASC LIMIT 10`).bind(cutoff).all<Row>();
+    ORDER BY (o.status IN ('pending','reported')) DESC, vp.lastCheckedAt ASC LIMIT 10`).bind(cutoff).all<Row>();
   let anyConfirmed = false;
-  for (const row of rows.results) {
-    const synced = await syncVibePayOrder(env, row, undefined, true);
-    if (synced.confirmed) anyConfirmed = true;
+  // A slow gateway request for one buyer must not block the other orders.
+  for (let i = 0; i < rows.results.length; i += 3) {
+    const batch = await Promise.allSettled(rows.results.slice(i, i + 3).map(row =>
+      syncVibePayOrder(env, row, undefined, true)
+    ));
+    if (batch.some(result => result.status === "fulfilled" && result.value.confirmed)) anyConfirmed = true;
   }
   return anyConfirmed;
 }
 
-async function publicOrder(env:Env, row: Row, token: string) {
+async function publicOrder(env:Env, row: Row, token: string, checkFailed = false) {
   const status = row.status === "pending" && row.expiresAt <= Date.now() ? "expired" : row.status;
   const [support, vibePay, sent] = await Promise.all([
     orderSupport(env, row.id),
@@ -696,6 +703,7 @@ async function publicOrder(env:Env, row: Row, token: string) {
         ...(vibePay.purchaseUrl ? { purchaseUrl: vibePay.purchaseUrl } : {}),
         ...(vibePay.purchaseQrCode ? { purchaseQrCode: vibePay.purchaseQrCode } : {}),
         checkedAt: vibePay.lastCheckedAt,
+        ...(checkFailed ? {checkFailed:true} : {}),
         confirmedAt: vibePay.confirmedAt,
       },
     } : {}),
@@ -3646,7 +3654,11 @@ const worker = {
       if (path === "/api/orders/lookup" || path === "/api/orders/report") {
         await limit(env, request, "lookup", 180, 60);
         const { row: initialRow, token } = await getOrder(env, input);
-        const synced = await syncVibePayOrder(env, initialRow, syncTelegram, path.endsWith("/report") || input.forceVerify === true, ctx);
+        // Record a buyer request immediately even if Alipay is unavailable. The
+        // next lookup and scheduled checks still verify reported orders.
+        const review = path.endsWith("/report") && input.requestReview === true;
+        const synced = review ? {row:initialRow, confirmed:false, error:undefined}
+          : await syncVibePayOrder(env, initialRow, syncTelegram, path.endsWith("/report") || input.forceVerify === true, ctx);
         const row = synced.row;
         if (path.endsWith("/report")) {
           if (synced.confirmed) {
@@ -3664,7 +3676,7 @@ const worker = {
           await queueOrderEmail(env, updated!, "reported", ctx);
           return withCors(json(await publicOrder(env, updated!, token), 200, historyHeaders));
         }
-        return withCors(json(await publicOrder(env, row, token), 200, historyHeaders));
+        return withCors(json(await publicOrder(env, row, token, Boolean(synced.error)), 200, historyHeaders));
       }
       throw new HttpError(404, "接口不存在");
     } catch (error) {

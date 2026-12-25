@@ -165,8 +165,8 @@ export async function fetchVibePayProductStatus(): Promise<VibePayProductStatus 
   }
 }
 
-export function reportStorePayment(id: string, token: string) {
-  return requestOrder("/api/orders/report", { id, token });
+export function reportStorePayment(id: string, token: string, requestReview = false) {
+  return requestOrder("/api/orders/report", { id, token, requestReview });
 }
 
 export type OrderSummary = { support?:StoreOrder["support"]; kind: "summary"; code: string; title: string; amountCents: number; status: StoreOrder["status"] };

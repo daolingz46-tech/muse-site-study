@@ -841,8 +841,14 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [product]);
   const updateOrder = useCallback((order: StoreOrder) => {
-    setActiveOrder(current => current?.id === order.id ? order : current);
-    setOrders(previous => previous.map(item => item.id === order.id ? order : item));
+    const reconcile = (current: StoreOrder) => {
+      if (current.id !== order.id || current.status === "complete") return current;
+      if (current.status === "processing" && order.status !== current.status && order.status !== "complete") return current;
+      if (current.status === "reported" && ["pending","expired"].includes(order.status)) return current;
+      return order;
+    };
+    setActiveOrder(current => current && reconcile(current));
+    setOrders(previous => previous.map(reconcile));
   }, []);
 
   useEffect(() => {

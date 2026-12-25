@@ -422,7 +422,15 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(tamperedLookup.status, 200);
     const afterTamper = await tamperedLookup.json();
     assert.equal(afterTamper.status, "pending");
+    assert.equal(afterTamper.vibePay.checkFailed, true);
 
+    const checksBeforeReview = seenConsults.length;
+    const review = await postJson(mf, "/api/orders/report", {
+      id:order1.id, token:order1.token, requestReview:true,
+    });
+    assert.equal((await review.json()).status, "reported");
+    assert.equal(seenConsults.length, checksBeforeReview);
+    assert.equal((await db.prepare("SELECT paidAt FROM orders WHERE id=?").bind(order1.id).first()).paidAt,null);
     // 合法签名返回 decision=ALLOW -> 自动确认收款进入 processing
     const confirmedLookup = await postJson(mf, "/api/orders/lookup", {
       id: order1.id,
@@ -435,6 +443,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(confirmed.status, "processing");
     assert.equal(confirmed.deliveryText, undefined);
     assert.equal(confirmed.vibePay.decision, "ALLOW");
+    assert.equal(confirmed.vibePay.checkFailed, undefined);
     assert.ok(typeof confirmed.vibePay.confirmedAt === "number");
 
     const dbOrder1 = await db.prepare("SELECT status, paidAt, reference FROM orders WHERE id=?").bind(order1.id).first();
