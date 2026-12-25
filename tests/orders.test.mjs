@@ -2368,6 +2368,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
         await db.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,?,1)").bind(randomUUID(),row.id,"sample-"+row.code+"-"+state,state).run();
       }
     }
+    const receipt = await call("/api/orders/lookup",{id:first.data.id,token:first.data.token});
+    assert.equal(receipt.data.deliveryText,"sample-"+first.data.code+"-sent");
+    const wrongReceipt = await call("/api/orders/lookup",{id:first.data.id,token:second.data.token});
+    assert.equal(wrongReceipt.status,404);
+    assert.equal(wrongReceipt.data.deliveryText,undefined);
     const updated = (await statuses()).data.orders;
     assert.deepEqual(updated.map(o=>o.code).sort(),orders.map(o=>o.code).sort());
     for (const item of updated) assert.deepEqual(item,{code:item.code,status:"complete"});

@@ -1585,3 +1585,8 @@ html .muse-storefront .muse-showcase[data-gemini] .muse-offer .muse-product-summ
 .muse-dialog.muse-delivery-notice h2 { padding: 0; }
 .muse-delivery-notice small { color: #677185; font-variant-numeric: tabular-nums; }
 .muse-delivery-notice p { color: #455167; font-size: 14px; line-height: 1.7; margin: 18px 0 24px; }
+
+.muse-dialog.muse-delivery-notice:has(.muse-delivery-contents) { width: min(520px, calc(100% - 32px)); }
+.muse-delivery-contents { margin: 12px 0 18px; padding: 14px; background: #f4f7fa; border-radius: 12px; text-align: left; }
+.muse-delivery-contents pre { max-height: 32vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 10px; font-size: 14px; }
+.muse-delivery-contents small { display: block; margin-top: 6px; }

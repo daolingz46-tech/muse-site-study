@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
-import { customerOrderStatus, DeliveryNotice, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
+import { customerOrderStatus, DeliveryContents, DeliveryNotice, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
@@ -229,7 +229,20 @@ async function requestHistory<T>(payload: Record<string,string>): Promise<T> {
   return data;
 }
 
-function BuyerDelivery({ email, access, orderCode }: { email:string; access:string; orderCode:string }) {
+function BuyerDelivery({ email, access, orderCode, showOnDelivery }: {
+  email:string; access:string; orderCode:string; showOnDelivery:boolean;
+}) {
+  const [popup,setPopup] = useState<{text?:string} | null>(null);
+  useEffect(() => {
+    if (!showOnDelivery) return;
+    let active = true;
+    void requestHistory<{messages:string[]}>({action:"delivery",email,access,orderCode}).then(result => {
+      if (active) setPopup({text:result.messages[0]});
+    }).catch(() => {
+      if (active) setPopup({});
+    });
+    return () => { active = false; };
+  }, [email, access, orderCode, showOnDelivery]);
   const [messages,setMessages] = useState<string[] | null>(null);
   const [loading,setLoading] = useState(false);
   const [error,setError] = useState("");
@@ -245,6 +258,10 @@ function BuyerDelivery({ email, access, orderCode }: { email:string; access:stri
     finally { setLoading(false); }
   }
   return <section className="buyer-delivery">
+    {popup && <DeliveryNotice code={orderCode} title="订单已完成"
+      message={popup.text ? "请妥善保存发货内容，邮件也可在下单邮箱查收。" : "请查看订单下方的发货信息，或前往下单邮箱查收邮件。"}>
+      {popup.text && <DeliveryContents text={popup.text}/>}
+    </DeliveryNotice>}
     <button type="button" className="history-action" disabled={loading} aria-expanded={!!messages} onClick={()=>void reveal()}>
       {loading ? "读取中…" : messages ? "收起发货信息" : "查看卡密与发货信息"}
     </button>
@@ -358,9 +375,8 @@ function EmailOrders() {
           <b>{customerOrderStatus[item.status]}</b></div>
         <div><span>订单码 {item.code}</span><strong>¥{formatMoney(item.amountCents)}</strong></div>
         <small>{new Date(item.createdAt).toLocaleString("zh-CN")}</small>
-        {item.status==="complete" && verified?.orders.some(original=>original.code===item.code && original.status!=="complete") &&
-          <DeliveryNotice code={item.code} title="订单已完成" message="请查看订单下方的发货信息，或前往下单邮箱查收邮件。"/>}
-        {verified && item.status==="complete" && <BuyerDelivery email={email.trim()} access={verified.access} orderCode={item.code}/>}
+        {verified && item.status==="complete" && <BuyerDelivery email={email.trim()} access={verified.access} orderCode={item.code}
+          showOnDelivery={verified.orders.some(original=>original.code===item.code && original.status!=="complete")}/>}
         <details><summary>联系售后</summary>{item.support ? <SupportContact contact={item.support}/> : <p>QQ　{supportQQ}</p>}</details>
       </article>)}
     </div>}
@@ -1400,7 +1416,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             </form>
             </details>
             {orderError && <p className="muse-error" role="alert">{orderError}</p>}
-            {orderSummary?.status === "complete" && <DeliveryNotice code={orderSummary.code} title="订单已完成" message="如需查看发货信息，请验证下单邮箱。"/>}
+            {orderSummary?.status === "complete" && <DeliveryNotice summaryOnly code={orderSummary.code} title="订单已完成" message="如需查看发货信息，请验证下单邮箱。"/>}
             {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {customerOrderStatus[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>如需查看发货内容，请在上方验证下单邮箱。{!orderSummary.support && "需要协助请联系 QQ："+supportQQ+"。"}</p>{orderSummary.support && <SupportContact contact={orderSummary.support}/>} </div>}
             {savedOrders.length > 0 ? <div className="muse-saved-orders"><h3>已保存的订单 · 无需复制</h3>{savedOrders.map(saved => <button key={saved.id} type="button" onClick={async () => { try { openOrder(await lookupStoreOrder(saved.id, saved.token)); } catch { setOrderError("订单暂时无法打开，请稍后重试"); } }}><ShoppingBag size={14}/><span>{saved.code} · {saved.title}</span><ArrowRight size={15}/></button>)}</div> : <RecentOrders orders={orders} onOpen={openOrder}/>}
           </>}

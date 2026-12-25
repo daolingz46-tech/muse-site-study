@@ -48,6 +48,9 @@ function readOrder(value: unknown): StoreOrder {
         || typeof value.delivery.codeUrl !== "string"))) {
     throw new Error("交付资料返回异常，请联系支持。");
   }
+  if (value.deliveryText !== undefined && (value.status !== "complete" || typeof value.deliveryText !== "string")) {
+    throw new Error("交付资料返回异常，请联系支持。");
+  }
   const order = value as StoreOrder;
   return order.qrImageUrl && storeApiBase ? { ...order, qrImageUrl: storeApiUrl(order.qrImageUrl) } : order;
 }
