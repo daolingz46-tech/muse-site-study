@@ -197,17 +197,21 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
           <p>请准确支付 ¥{total}，包括小数部分，无需备注。超时后请勿付款。</p>
         </>}
       </div>}
-      {canPay && (isVibePay && order.vibePay?.purchaseUrl ? <>
-        <a
+      {canPay && (isVibePay ? <>
+        {order.vibePay?.purchaseUrl && <a
           className="muse-primary"
           href={order.vibePay.purchaseUrl}
           {...(order.vibePay.purchaseUrl.startsWith("alipays://") ? {} : { target: "_blank", rel: "noopener noreferrer" })}
         >
           直接打开支付宝收银台 <ArrowUpRight size={16}/>
-        </a>
-        <button className="muse-report-button" type="button" onClick={() => setQrOpen(true)}>或使用支付宝扫码付款</button>
+        </a>}
+        {vibeQrDataUrl && <div className="muse-vibepay-qr">
+          <Image key={vibeQrDataUrl} unoptimized loading="eager" className="muse-collection-image" src={vibeQrDataUrl} width={220} height={220} alt="支付宝直连付款码"/>
+          <p>手机端可直接点上方按钮拉起支付宝；电脑端直接用支付宝扫码付款，付完自动确认。</p>
+        </div>}
+        <button className="muse-report-button" type="button" disabled={refreshing} onClick={() => void refresh(true)}>{refreshing ? "正在核验…" : "我已完成付款，立即核验"}</button>
         <p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p>
-      </> : <><button className="muse-primary" type="button" onClick={() => setQrOpen(true)}>{isVibePay ? "前往支付宝付款" : `打开${label}收款码`} <ArrowRight size={16}/></button><p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p></>)}
+      </> : <><button className="muse-primary" type="button" onClick={() => setQrOpen(true)}>打开{label}收款码 <ArrowRight size={16}/></button><p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p></>)}
       {!canPay && <div className="muse-status-message" role="status">
         {order.status === "reported" ? <><Clock3/><p>付款信息已提交，请勿重复付款。{orderHandlingTime}。</p></>
           : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "商品暂时缺货，交付可能延迟。请留意订单进度，或联系售后查询。" : "订单处理中，预计 10 分钟内完成。你可以在此查看进度。"}</p></>

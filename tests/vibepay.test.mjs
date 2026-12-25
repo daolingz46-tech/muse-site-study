@@ -191,6 +191,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
             assert.ok(typeof biz.external_buyer_id === "string" && biz.external_buyer_id.startsWith("M"));
             seenConsults.push(biz);
             const allowed = paidBuyers.has(biz.external_buyer_id);
+            const matchedPrice = chargePrices.get(biz.out_product_id);
             const node = JSON.stringify(allowed ? {
               code: "10000",
               msg: "Success",
@@ -199,9 +200,11 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
               code: "10000",
               msg: "Success",
               decision: "PURCHASE_REQUIRED",
+              capability_status: "ENABLED",
+              charging_options: matchedPrice ? [{ sku_id: "sku_" + biz.out_product_id, display_name: "买断", price: matchedPrice }] : [],
               reason_code: "NO_VALID_ENTITLEMENT",
-              purchase_url: `https://render.alipay.com/p/s/vibe-pay-checkout?buyer=${encodeURIComponent(biz.external_buyer_id)}`,
-              purchase_qr_code: `https://qr.alipay.com/mock_${encodeURIComponent(biz.external_buyer_id)}`,
+              purchase_url: `alipays://platformapi/startapp?appId=2021006180624128&buyer=${encodeURIComponent(biz.external_buyer_id)}`,
+              purchase_qr_code: `https://mobilecodec.alipay.com/show.htm?code=mock_${encodeURIComponent(biz.external_buyer_id)}`,
             });
             const validSign = signAlipayNode(node, alipayKeys.privateKey);
             const sign = tamperNextSignature ? "A".repeat(validSign.length) : validSign;

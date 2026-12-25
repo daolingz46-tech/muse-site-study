@@ -85,7 +85,7 @@ async function requestOrder(path: string, payload: unknown): Promise<StoreOrder>
   try {
     response = await fetch(storeApiUrl(path), {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload), cache: "no-store", signal: AbortSignal.timeout(15000),
+      body: JSON.stringify(payload), cache: "no-store", signal: AbortSignal.timeout(25000),
     });
   } catch {
     throw new Error("暂时无法连接订单服务，请稍后重试或联系支持。");

@@ -26,11 +26,13 @@ import { SALES_BASE_AT, SALES_BASE_TOTAL, salesAutoGrowth } from "./sales-growth
 import {
   consultVibePayPurchase,
   isVibePayChargeReadyForAmount,
+  isVibePayConsultReadyForAmount,
   queryVibePayCharge,
   vibePayConfigured,
   vibePayOutProductIdForKey,
   vibePayProductsMap,
   VibePayError,
+  type VibePayChargeInfo,
   type VibePayEnv,
 } from "./vibepay";
 
@@ -520,7 +522,9 @@ async function effectiveVibePayUnitPriceCents(env: Env, productKey: string): Pro
   return null;
 }
 
-async function queryVibePayProductEntry(env: Env, productKey: string, outProductId: string, timeoutMs = 10000) {
+const vibeChargeCache = new Map<string, { charge: VibePayChargeInfo; expiresAt: number }>();
+
+async function queryVibePayProductEntry(env: Env, productKey: string, outProductId: string, timeoutMs = 12000) {
   const effectiveUnitPriceCents = await effectiveVibePayUnitPriceCents(env, productKey);
   if (!vibePayConfigured(env)) {
     return {
@@ -533,8 +537,15 @@ async function queryVibePayProductEntry(env: Env, productKey: string, outProduct
       effectiveUnitPriceCents,
     };
   }
+  const cacheKey = `${env.VIBE_PAY_APP_ID?.trim() || ""}:${outProductId}`;
+  const cached = vibeChargeCache.get(cacheKey);
   try {
-    const charge = await queryVibePayCharge(env, outProductId, timeoutMs);
+    const charge = cached && cached.expiresAt > Date.now()
+      ? cached.charge
+      : await queryVibePayCharge(env, outProductId, timeoutMs);
+    if (!cached || cached.expiresAt <= Date.now()) {
+      vibeChargeCache.set(cacheKey, { charge, expiresAt: Date.now() + 60_000 });
+    }
     const enabled = effectiveUnitPriceCents !== null && isVibePayChargeReadyForAmount(charge, effectiveUnitPriceCents);
     const matchedOption = charge.chargingOptions.find(opt => opt.priceCents === effectiveUnitPriceCents) ?? charge.chargingOptions[0];
     return {
@@ -760,30 +771,37 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     mappedOutProductId &&
     quantity === 1
   ) {
+    const reqUrl = new URL(request.url);
+    const callbackOrigin = reqUrl.protocol === "https:" ? reqUrl.origin : "https://musetoken.store";
+    const callbackUrl = `${callbackOrigin}/#order=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}&vibepay=return`;
     try {
-      const charge = await queryVibePayCharge(env, mappedOutProductId, 10000);
-      if (isVibePayChargeReadyForAmount(charge, amount)) {
-        const reqUrl = new URL(request.url);
-        const callbackOrigin = reqUrl.protocol === "https:" ? reqUrl.origin : "https://musetoken.store";
-        const callbackUrl = `${callbackOrigin}/#order=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}&vibepay=return`;
-        const consult = await consultVibePayPurchase(env, {
-          outProductId: charge.outProductId,
+      const consult = await consultVibePayPurchase(env, {
+        outProductId: mappedOutProductId,
+        externalBuyerId: id,
+        callbackUrl,
+      }, 10000);
+      let ready = isVibePayConsultReadyForAmount(consult, amount);
+      if (ready && !consult.chargingOptions.some(opt => opt.priceCents !== null)) {
+        const entry = await queryVibePayProductEntry(env, supplierPlan!, mappedOutProductId, 8000);
+        ready = entry.enabled;
+      }
+      if (ready) {
+        vibePaySession = {
+          outProductId: mappedOutProductId,
           externalBuyerId: id,
-          callbackUrl,
-        }, 10000);
-        if (consult.decision === "PURCHASE_REQUIRED" && (consult.purchaseUrl || consult.purchaseQrCode)) {
-          vibePaySession = {
-            outProductId: charge.outProductId,
-            externalBuyerId: id,
-            decision: consult.decision,
-            purchaseUrl: consult.purchaseUrl,
-            purchaseQrCode: consult.purchaseQrCode,
-          };
-        }
+          decision: consult.decision,
+          purchaseUrl: consult.purchaseUrl,
+          purchaseQrCode: consult.purchaseQrCode,
+        };
       }
     } catch (error) {
       // Fall back cleanly to static QR checkout if Vibe Pay is temporarily unavailable.
-      console.error("vibe_pay_init_fallback", error instanceof VibePayError ? error.code : "UNKNOWN");
+      console.error(
+        "vibe_pay_init_fallback",
+        error instanceof VibePayError
+          ? `${error.code}:${error.subCode || ""}`
+          : (error instanceof Error ? error.name : "UNKNOWN"),
+      );
     }
   }
   // Legacy clients show a remark prompt and never consented to a price adjustment.

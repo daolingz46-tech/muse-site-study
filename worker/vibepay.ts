@@ -40,6 +40,8 @@ export type VibePayConsultResult = {
   outProductId: string;
   externalBuyerId: string;
   decision: "ALLOW" | "PURCHASE_REQUIRED" | "DENY" | string;
+  capabilityStatus: string | null;
+  chargingOptions: VibePayChargingOption[];
   purchaseUrl: string | null;
   purchaseQrCode: string | null;
   reasonCode: string | null;
@@ -403,13 +405,22 @@ async function callVibePayApi(
 
   const gateway = new URL(vibePayGatewayUrl(env));
   gateway.searchParams.set("charset", "utf-8");
+  const requestBody = new URLSearchParams(params).toString();
 
-  const response = await fetch(gateway.toString(), {
+  // Cross-border edge -> openapi.alipay.com occasionally stalls on a single TCP connection;
+  // retry once on transient fetch/timeout failure (never on signed gateway responses).
+  const fetchOnce = (ms: number) => fetch(gateway.toString(), {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
-    body: new URLSearchParams(params).toString(),
-    signal: AbortSignal.timeout(timeoutMs),
+    body: requestBody,
+    signal: AbortSignal.timeout(ms),
   });
+  let response: Response;
+  try {
+    response = await fetchOnce(Math.min(timeoutMs, 6000));
+  } catch {
+    response = await fetchOnce(timeoutMs);
+  }
   if (!response.ok) {
     throw new VibePayError("GATEWAY_HTTP_ERROR", `支付宝网关 HTTP ${response.status}`);
   }
@@ -458,34 +469,35 @@ async function callVibePayApi(
   return node;
 }
 
+function parseChargingOptions(raw: unknown): VibePayChargingOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isRecord).map(item => {
+    const price = readString(item.price);
+    return {
+      skuId: readString(item.sku_id),
+      displayName: readString(item.display_name) ?? readString(item.name),
+      price,
+      priceCents: parsePriceCents(item.price),
+    };
+  });
+}
+
 export async function queryVibePayCharge(
   env: VibePayEnv,
   outProductId = vibePayOutProductId(env),
-  timeoutMs = 10000,
+  timeoutMs = 12000,
 ): Promise<VibePayChargeInfo> {
   const productId = outProductId.trim();
   if (!productId || productId.length > 128) {
     throw new VibePayError("INVALID_OUT_PRODUCT_ID", "商品 ID 无效");
   }
   const node = await callVibePayApi(env, "charge.query", { out_product_id: productId }, timeoutMs);
-  const rawOptions = Array.isArray(node.charging_options) ? node.charging_options : [];
-  const chargingOptions: VibePayChargingOption[] = rawOptions
-    .filter(isRecord)
-    .map(item => {
-      const price = readString(item.price);
-      return {
-        skuId: readString(item.sku_id),
-        displayName: readString(item.display_name) ?? readString(item.name),
-        price,
-        priceCents: parsePriceCents(item.price),
-      };
-    });
   return {
     outProductId: productId,
     capabilityStatus: readString(node.capability_status) ?? "UNKNOWN",
     billingMode: readString(node.billing_mode),
     productName: readString(node.product_name),
-    chargingOptions,
+    chargingOptions: parseChargingOptions(node.charging_options),
     managementUrl: safePurchaseUrl(node.management_url),
   };
 }
@@ -500,6 +512,17 @@ export function isVibePayChargeReadyForAmount(charge: VibePayChargeInfo, expecte
   return true;
 }
 
+export function isVibePayConsultReadyForAmount(consult: VibePayConsultResult, expectedAmountCents: number): boolean {
+  if (consult.decision !== "PURCHASE_REQUIRED") return false;
+  if (!consult.purchaseUrl && !consult.purchaseQrCode) return false;
+  if (consult.capabilityStatus && consult.capabilityStatus !== "ENABLED") return false;
+  const priced = consult.chargingOptions.filter(option => option.priceCents !== null);
+  if (priced.length > 0 && !priced.some(option => option.priceCents === expectedAmountCents)) {
+    return false;
+  }
+  return true;
+}
+
 export async function consultVibePayPurchase(
   env: VibePayEnv,
   input: {
@@ -507,7 +530,7 @@ export async function consultVibePayPurchase(
     externalBuyerId: string;
     callbackUrl?: string;
   },
-  timeoutMs = 10000,
+  timeoutMs = 12000,
 ): Promise<VibePayConsultResult> {
   const outProductId = (input.outProductId ?? vibePayOutProductId(env)).trim();
   const externalBuyerId = input.externalBuyerId.trim();
@@ -530,6 +553,8 @@ export async function consultVibePayPurchase(
     outProductId,
     externalBuyerId,
     decision: readString(node.decision) ?? "DENY",
+    capabilityStatus: readString(node.capability_status),
+    chargingOptions: parseChargingOptions(node.charging_options),
     purchaseUrl: safePurchaseUrl(node.purchase_url),
     purchaseQrCode: safeQrContent(node.purchase_qr_code),
     reasonCode: readString(node.reason_code),
