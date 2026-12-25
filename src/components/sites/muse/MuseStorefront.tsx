@@ -65,6 +65,7 @@ type ProductOfferCardProps = {
   scarce?: boolean;
   onBuy: () => void;
   pausedLabel?: string;
+  promotion?: {label:string;endsAt:number};
   saleState?: "soldOut" | "paused" | "checking";
   unavailable?: string;
   limited?: boolean;
@@ -76,7 +77,27 @@ function GridGreeting({ count }: { count: number }) {
   return count === 3 ? <RamGreeting /> : null;
 }
 
-function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, pausedLabel, onChoose, children }: ProductOfferCardProps) {
+function PromotionBadge({label,endsAt}:{label:string;endsAt:number}) {
+  const [now,setNow] = useState(Date.now);
+  useEffect(()=>{
+    const timer = window.setInterval(()=>setNow(Date.now()),1000);
+    return ()=>window.clearInterval(timer);
+  },[]);
+  const seconds = Math.ceil((endsAt-now)/1000);
+  if (seconds <= 0) return null;
+  const end = new Date(endsAt);
+  const remaining = seconds > 86400
+    ? end.toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+" 截止"
+    : "剩余 "+[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,"0")).join(":");
+  return <>
+    <svg className="promo-rim" aria-hidden="true">
+      {[32,24,14,6,2].map(length=><rect key={length} rx="19" pathLength="100" strokeDasharray={length+" "+(100-length)}/>)}
+    </svg>
+    <span className="promo-strip"><b>{label}</b><time dateTime={end.toISOString()}>{remaining}</time></span>
+  </>;
+}
+
+function ProductOfferCard({ promotion, title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, pausedLabel, onChoose, children }: ProductOfferCardProps) {
   if (saleState) {
     unavailable = saleState === "checking" ? "正在确认库存" : saleState === "soldOut" ? "已售罄" : pausedLabel ?? "暂停销售";
     badge = unavailable;
@@ -85,6 +106,7 @@ function ProductOfferCard({ title, logo, amountCents, priceLabel, recommended, d
   }
   const className = "muse-offer" + (limited ? " is-limited" : "");
   return <article className={className} data-sale={saleState} onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}>
+    {promotion && !saleState && !unavailable && <PromotionBadge {...promotion}/>}
     <span className="muse-offer-spotlight" aria-hidden="true" />
     <span className="muse-offer-brand">
       <Image src={assetBase + "/sites/muse/" + logo} width={logo === "mail-com.svg" ? 64 : 36} height={36} alt="" />
@@ -431,7 +453,11 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const priceFor = (key:string,fallback:number) => priceOverrides[key] ?? fallback;
   const [holds,setHolds] = useState<Record<string,"soldOut"|"paused"> | null>(null);
   const [catalogError,setCatalogError] = useState(false);
-  const stateFor = (key:string) => holds ? holds[key] : "checking" as const;
+  const [promotions,setPromotions] = useState<Record<string,{label:string;endsAt:number}>>({});
+  const offerProps = (key:string) => ({
+    saleState: holds ? holds[key] : "checking" as const,
+    promotion: promotions[key],
+  });
   useEffect(() => {
     let active = true, loading = false;
     async function load() {
@@ -445,6 +471,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           setDisplayOrder(data.displayOrder ?? {});
           setCustomProducts(data.items);
           setPriceOverrides(data.prices && typeof data.prices === "object" ? data.prices : {});
+          setPromotions(data.promotions ?? {});
           setHolds(data.holds ?? {});
           setCatalogError(false);
         }
@@ -1031,7 +1058,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             <div id="muse-checkout-form" className="muse-checkout-viewport muse-showcase" data-gemini={isGemini || undefined} data-claude={isClaude || undefined}>
               {isClaude ? <>
                 {claudeOffers.map(item => (
-                  <ProductOfferCard key={item.id} onBuy={openCheckout} saleState={stateFor("custom:" + item.id)}
+                  <ProductOfferCard key={item.id} onBuy={openCheckout} {...offerProps("custom:" + item.id)}
                     title={item.title} logo="claude.svg" amountCents={item.priceCents}
                     badge={claudeIndex ? "人工代充" : "邮件交付"} pausedLabel={claudeIndex ? undefined : "敬请期待"}
                     details={[item.description]} onChoose={() => setGptPlanId("custom:" + item.id)} />
@@ -1045,7 +1072,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   item => item ? "custom:" + item.id : geminiPro.id,
                 ).map(item=>item ? (
                   <ProductOfferCard key={item.id} title={item.title} logo="gemini.svg" badge="手动发货"
-                      amountCents={item.priceCents} saleState={stateFor("custom:" + item.id)}
+                      amountCents={item.priceCents} {...offerProps("custom:" + item.id)}
                       details={[item.description, "核款后通过邮箱发送兑换码和使用说明"]}
                       onChoose={() => setSelectedGemini(item)} onBuy={openCheckout}>
                     <details className="muse-product-summary">
@@ -1056,7 +1083,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     </details>
                   </ProductOfferCard>
                 ) : (
-                  <ProductOfferCard key={geminiPro.id} onBuy={openCheckout} onChoose={() => setSelectedGemini(null)} saleState={stateFor(geminiPro.id)}
+                  <ProductOfferCard key={geminiPro.id} onBuy={openCheckout} onChoose={() => setSelectedGemini(null)} {...offerProps(geminiPro.id)}
                       title={geminiPro.title}
                       logo="gemini.svg"
                       amountCents={geminiThreePrice}
@@ -1081,7 +1108,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 ))}
                 <GridGreeting count={geminiProducts.length + 1} />
               </> : product === "gmail" || product === "mail" ? <>
-                <ProductOfferCard onBuy={openCheckout} saleState={stateFor(product === "gmail" ? "gmailAccount" : "mailCom")}
+                <ProductOfferCard onBuy={openCheckout} {...offerProps(product === "gmail" ? "gmailAccount" : "mailCom")}
                   title={product === "gmail" ? gmailAccount.title : "Mail.com 邮箱账号"}
                   logo={product === "gmail" ? "gmail-mark.png" : "mail-com.svg"}
                   amountCents={amountCents}
@@ -1090,7 +1117,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   sales={product === "gmail" ? sales.get("gpt:gmailAccount") : sales.get("gpt:mailCom")}
                 />
               </> : product === "gpt" ? <>
-                {isPhone ? <ProductOfferCard onBuy={openCheckout} saleState={stateFor(codexPhone.id)} title={codexPhone.title} logo="openai-mark.svg"
+                {isPhone ? <ProductOfferCard onBuy={openCheckout} {...offerProps(codexPhone.id)} title={codexPhone.title} logo="openai-mark.svg"
                   amountCents={phonePriceCents} priceLabel="接码" badge={stock[codexPhone.id] === true ? "有货" : stock[codexPhone.id] === false ? "缺货" : "库存待确认"}
                   details={["仅含接码商品，不含 GPT 账号或会员", "下单只需填写收件邮箱"]}
                   status={stock[codexPhone.id] === false ? "暂时缺货" : undefined}
@@ -1098,7 +1125,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 /> : <>
                 <fieldset className="muse-token-plans gpt-plan-grid">
                   <legend className="sr-only">选择 GPT 商品</legend>
-                  {byDisplayOrder(byTierOrder(displayedGptPlans, plan => plan.label), displayOrder.GPT, plan=>plan.id).map(plan => <ProductOfferCard onBuy={openCheckout} saleState={stateFor(plan.id)}
+                  {byDisplayOrder(byTierOrder(displayedGptPlans, plan => plan.label), displayOrder.GPT, plan=>plan.id).map(plan => <ProductOfferCard onBuy={openCheckout} {...offerProps(plan.id)}
                     key={plan.id}
                     title={plan.label}
                     logo="openai-mark.svg"
@@ -1121,7 +1148,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     <legend className="sr-only">{category}</legend>
                     {byDisplayOrder(byTierOrder(items, item => item.title),displayOrder[category.trim()],item=>"custom:"+item.id).map(item => {
                       const id = "custom:" + item.id;
-                      return <ProductOfferCard onBuy={openCheckout} saleState={stateFor(id)}
+                      return <ProductOfferCard onBuy={openCheckout} {...offerProps(id)}
                         key={id}
                         title={item.title}
                         logo={categoryLogo(category)}
@@ -1138,7 +1165,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </> : isToken ? <>
                 <fieldset className="muse-token-plans">
                   <legend className="sr-only">充值档次</legend>
-                  {byDisplayOrder([...tokenPlans],displayOrder["Muse Token"],plan=>"token:"+plan.label).map(plan => <ProductOfferCard onBuy={openCheckout} saleState={stateFor("token:" + plan.label)}
+                  {byDisplayOrder([...tokenPlans],displayOrder["Muse Token"],plan=>"token:"+plan.label).map(plan => <ProductOfferCard onBuy={openCheckout} {...offerProps("token:" + plan.label)}
                     key={plan.id}
                     title={"Muse Token · " + plan.label}
                     logo="muse-logo.svg"
@@ -1152,7 +1179,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 </fieldset>
               </> : <>
               {byDisplayOrder([
-                <ProductOfferCard key={"museWarranty"} onBuy={openCheckout} saleState={stateFor("museWarranty")}
+                <ProductOfferCard key={"museWarranty"} onBuy={openCheckout} {...offerProps("museWarranty")}
                 title="Muse AI · 新号" badge="10 亿 Token"
                 logo="muse-logo.svg"
                 amountCents={warrantyPriceCents}
@@ -1160,14 +1187,14 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 status={stock.museAccount === false ? "库存不足，需等店主补货" : undefined}
                 onChoose={() => { setAccountPlan("warranty"); setError(""); }}
               />,
-                <ProductOfferCard key={museOld.id} onBuy={openCheckout} saleState={stateFor(museOld.id)}
+                <ProductOfferCard key={museOld.id} onBuy={openCheckout} {...offerProps(museOld.id)}
                 title="Muse AI · 超稳老号" badge="10 亿 Token"
                 logo="muse-logo.svg"
                 amountCents={oldPriceCents}
                 details={museOld.details}
                 onChoose={() => { setAccountPlan(museOld.id); setError(""); }}
               />,
-                <ProductOfferCard key={muse310.id} onBuy={openCheckout} saleState={stateFor(muse310.id)}
+                <ProductOfferCard key={muse310.id} onBuy={openCheckout} {...offerProps(muse310.id)}
                 title="Muse 310 亿 Token 成品号"
                 badge="绝版号"
                 scarce

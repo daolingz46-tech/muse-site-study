@@ -49,7 +49,7 @@ type Tutorial = { title: string; blocks: TutorialBlock[]; updatedAt: number | nu
 type DeliveryFile = { id: string; name: string; mime: string; size: number; uploadedBytes: number };
 const saleLabels = {normal:"正常销售",soldOut:"已售罄",paused:"暂停销售"};
 type SaleState = keyof typeof saleLabels;
-type CatalogProduct = { sourceNote?:string; saleState?: SaleState; editable?: EditableProduct; key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
+type CatalogProduct = { promotion?: {label:string;endsAt:number}; sourceNote?:string; saleState?: SaleState; editable?: EditableProduct; key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
   fulfillment: "leadxus" | "manual" | "recharge" | "inventory";
   batches: StockBatch[];
   inventory: { available: number; priced: number; total:number; low: number | null; high: number | null } | null;
@@ -1135,6 +1135,42 @@ function HongyunPanel({ products }: { products: CatalogProduct[] }) {
   </section>;
 }
 
+function PromotionEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>void;onSaved:()=>void}) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const end = item.promotion && new Date(item.promotion.endsAt);
+  useEffect(() => {
+    const dialog = modal.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  },[]);
+  async function save(enabled:boolean) {
+    const form = new FormData(modal.current!.querySelector("form")!);
+    setBusy(true);
+    try {
+      await api("product-promotion",{key:item.key,enabled,label:form.get("label"),endsAt:new Date(String(form.get("end"))).getTime()});
+      onSaved();
+    } catch(err) {
+      setError(err instanceof Error ? err.message : "保存失败");
+      setBusy(false);
+    }
+  }
+  return <dialog className="goods-entry" ref={modal} onCancel={e=>{e.preventDefault();if(!busy)close();}}>
+    <header><div><h2>限时优惠</h2><p>{item.title}</p></div><button type="button" disabled={busy} onClick={close} aria-label="关闭">×</button></header>
+    <form onSubmit={e=>{e.preventDefault();void save(true);}}><fieldset disabled={busy}>
+      <label>促销文案<input name="label" required maxLength={10} defaultValue={item.promotion?.label ?? "限时优惠"}/></label>
+      <label>截止时间（本机时间）<input name="end" type="datetime-local" required defaultValue={end ? new Date(end.getTime()-end.getTimezoneOffset()*60000).toISOString().slice(0,16) : ""}/></label>
+      <small>保存后展示香槟金流光与促销文案，到期自动隐藏。开启和结束均不改变售价，请单独修改售价。</small>
+      {error && <p role="alert">{error}</p>}
+    </fieldset><footer>
+      {item.promotion && <button type="button" disabled={busy} onClick={()=>void save(false)}>结束优惠</button>}
+      <button type="button" disabled={busy} onClick={close}>取消</button>
+      <button className="wb-primary" disabled={busy}>保存优惠</button>
+    </footer></form>
+  </dialog>;
+}
+
 function PriceEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>void;onSaved:(notice:string)=>void}) {
   const modal=useRef<HTMLDialogElement>(null);
   const [value,setValue]=useState(item.priceCents==null?"":formatMoney(item.priceCents));
@@ -1461,6 +1497,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
   const [query, setQuery] = useState("");
   const [catalogEdit,setCatalogEdit]=useState<CatalogEdit|null>(null);
   const [editingCost,setEditingCost]=useState<CatalogProduct|null>(null);
+  const [promoItem,setPromoItem]=useState<CatalogProduct|null>(null);
   const [editingPrice,setEditingPrice]=useState<CatalogProduct|null>(null);
   const [switching,setSwitching]=useState("");
   const [savingSale,setSavingSale] = useState("");
@@ -1607,7 +1644,8 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
                     {switching===p.key?"切换中…":p.upstreamEnabled?"上游已开 · 关闭":"上游已关 · 开启"}
                   </button>}</div>
               </div>
-              <div className="goods-money"><span>{p.priceCents!=null ? "¥"+formatMoney(p.priceCents):"—"}</span><button className="edit-unit-price" type="button" onClick={()=>setEditingPrice(p)}>修改售价</button></div>
+              <div className="goods-money"><span>{p.priceCents!=null ? "¥"+formatMoney(p.priceCents):"—"}</span><button className="edit-unit-price" type="button" onClick={()=>setEditingPrice(p)}>修改售价</button>
+                <button className="edit-unit-price" type="button" onClick={()=>setPromoItem(p)}>{p.promotion ? "优惠中 · 编辑" : "限时优惠"}</button></div>
               <div className="goods-sales">{p.sales}</div>
               <div className="goods-stock">
                 <button type="button" disabled={!p.batches.length} onClick={()=>open(p.title,p.batches)}>
@@ -1644,6 +1682,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
     {tab==="manage" && <NavigationEditor/>}
     {tab==="rank" && <ProductOrderPanel products={products} groups={groups} refresh={refresh}/>}
     {editor && <ProductEditor item={editor.item} categories={groups} api={api} close={()=>setEditor(null)} onSaved={saved}/>}
+    {promoItem && <PromotionEditor item={promoItem} close={()=>setPromoItem(null)} onSaved={()=>{setNotice("促销展示已更新");setPromoItem(null);refresh();}}/>}
     {editingPrice && <PriceEditor item={editingPrice} onSaved={message=>{setNotice(message);setEditingPrice(null);refresh();}} close={()=>setEditingPrice(null)}/>}
     {editingCost && <CostEditor item={editingCost} onSaved={message=>{setNotice(message);setEditingCost(null);refresh();}} close={()=>setEditingCost(null)}/>}
     {entry && <ProductStockDialog item={entry.item} editing={entry.editing} api={api} refresh={refresh} close={()=>setEntry(null)}/>}

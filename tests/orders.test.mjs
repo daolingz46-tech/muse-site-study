@@ -2134,6 +2134,27 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.deepEqual(thousand.map(s=>s.kind==="digit" ? s.current : ","),["1",",","2","3","4"]);
   });
 
+  await t.test("限时优惠按商品生效，过期和手动关闭后隐藏，售价保持不变", async () => {
+    const path = "/api/admin/product-promotion";
+    const key = "museOld";
+    const offer = {key,enabled:true,label:"限时优惠",endsAt:Date.now()+60000};
+    const catalog = async () => (await call("/api/catalog/custom")).data;
+    const before = await catalog();
+    assert.equal((await call(path,offer)).status,401);
+    assert.equal((await call(path,{...offer,endsAt:1},session)).status,400);
+    assert.equal((await call(path,{...offer,key:"unknownProduct"},session)).status,400);
+    assert.equal((await call(path,offer,session)).status,200);
+    const active = await catalog();
+    assert.deepEqual(active.promotions,{[key]:{label:offer.label,endsAt:offer.endsAt}});
+    assert.deepEqual(active.prices,before.prices);
+    assert.deepEqual((await call("/api/admin/catalog",undefined,session)).data.products.find(p=>p.key===key).promotion,active.promotions[key]);
+    await db.prepare("UPDATE product_promotions SET endsAt=1 WHERE productKey=?").bind(key).run();
+    assert.deepEqual((await catalog()).promotions,{});
+    assert.equal((await call(path,offer,session)).status,200);
+    assert.equal((await call(path,{key,enabled:false},session)).status,200);
+    assert.deepEqual((await catalog()).promotions,{});
+  });
+
   await t.test("店主可在商品目录修改内置与自定义商品售价并同步前端、下单与代理端", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     assert.equal((await call("/api/admin/product-price",{key:"museOld",priceCents:1680})).status,401);

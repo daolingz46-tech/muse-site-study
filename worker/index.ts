@@ -701,6 +701,12 @@ function unitCost(value:unknown) {
   return value;
 }
 
+async function activePromotions(db: Env["DB"]) {
+  const rows = await db.prepare("SELECT productKey,label,endsAt FROM product_promotions WHERE endsAt>?")
+    .bind(Date.now()).all<{productKey:string;label:string;endsAt:number}>();
+  return Object.fromEntries(rows.results.map(({productKey,label,endsAt}) => [productKey,{label,endsAt}]));
+}
+
 async function displayOrder(db: Env["DB"]) {
   const rows = await db.prepare("SELECT section,orderedKeys FROM catalog_display_order").all<{section:string;orderedKeys:string}>();
   return Object.fromEntries(rows.results.map(row => [row.section, JSON.parse(row.orderedKeys) as string[]]));
@@ -2048,6 +2054,27 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       .bind(section,JSON.stringify(keys)).run();
     return json({ok:true});
   }
+  if (path === "/api/admin/product-promotion" && request.method === "POST") {
+    const input = await body(request);
+    const key = str(input.key,150);
+    if (!key) throw new HttpError(400,"商品标识无效");
+    if (input.enabled === false) {
+      await env.DB.prepare("DELETE FROM product_promotions WHERE productKey=?").bind(key).run();
+      return json({ok:true});
+    }
+    const label = typeof input.label === "string" ? input.label.trim() : "";
+    const endsAt = input.endsAt;
+    if (input.enabled !== true || !label || label.length > 10 || typeof endsAt !== "number" ||
+        !Number.isSafeInteger(endsAt) || endsAt <= Date.now() || endsAt > 8640000000000000) {
+      throw new HttpError(400,"请填写 1–10 字的促销文案及未来的截止时间");
+    }
+    if (!(await agentProducts(env.DB)).some(p => agentSupplyKey(p.productKey,p.name) === key)) {
+      throw new HttpError(400,"商品不存在或未上架");
+    }
+    await env.DB.prepare("INSERT INTO product_promotions(productKey,label,endsAt) VALUES(?,?,?) ON CONFLICT(productKey) DO UPDATE SET label=excluded.label,endsAt=excluded.endsAt")
+      .bind(key,label,endsAt).run();
+    return json({ok:true});
+  }
   if (path === "/api/admin/product-price" && request.method === "POST") {
     const input = await body(request), key = str(input.key, 150), cents = input.priceCents;
     if (!key) throw new HttpError(400, "商品标识无效");
@@ -2326,7 +2353,8 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     });
     const notes = await env.DB.prepare("SELECT productKey,note FROM owner_supply_notes").all<{productKey:string;note:string}>();
     const noteByKey = new Map(notes.results.map(row => [row.productKey,row.note]));
-    return json({ displayOrder:await displayOrder(env.DB), products: catalog.map(p=>({...p,sourceNote:noteByKey.get(p.key) ?? ""})), inactive: custom.filter(p=>!p.active).map(p=>({...p,sourceNote:noteByKey.get("custom:"+p.id) ?? ""})), otherBatches: [...remaining] }, 200, { "Cache-Control": "private, no-store" });
+    const promotions = await activePromotions(env.DB);
+    return json({ displayOrder:await displayOrder(env.DB), products: catalog.map(p=>({...p,promotion:promotions[p.key],sourceNote:noteByKey.get(p.key) ?? ""})), inactive: custom.filter(p=>!p.active).map(p=>({...p,sourceNote:noteByKey.get("custom:"+p.id) ?? ""})), otherBatches: [...remaining] }, 200, { "Cache-Control": "private, no-store" });
   }
   if (path === "/api/admin/hongyun" && request.method === "POST") {
     await limit(env, request, "hongyun", 60, 60);
@@ -3164,7 +3192,7 @@ const worker = {
         ...env,
         notifySecurity: () => ctx.waitUntil(sendSecurityPushes(env).catch(() => console.error("security_queue_failed"))),
       }, request, path, syncTelegram));
-      if (path === "/api/catalog/custom" && request.method === "GET") { const [rows, holds, order, overrides] = await Promise.all([env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(), saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB)]); return withCors(json({items:rows.results,holds,displayOrder:order,prices:Object.fromEntries(overrides)},200,{"Cache-Control":"no-store"})); }
+      if (path === "/api/catalog/custom" && request.method === "GET") { const [rows, holds, order, overrides, promotions] = await Promise.all([env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(), saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB), activePromotions(env.DB)]); return withCors(json({items:rows.results,holds,promotions,displayOrder:order,prices:Object.fromEntries(overrides)},200,{"Cache-Control":"no-store"})); }
       if (path.startsWith("/api/agent/")) return withCors(await agentApi(env, request, path, ctx));
       if (path === "/api/traffic" && request.method === "POST") {
         await limit(env,request,"traffic",60,60);
