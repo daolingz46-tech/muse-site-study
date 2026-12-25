@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { preload } from "react-dom";
 import Image from "next/image";
 import QRCode from "qrcode";
@@ -39,6 +39,56 @@ export type OrderStatus = "pending" | "reported" | "processing" | "complete" | "
 export function orderLink(order: Pick<StoreOrder, "id" | "token">) {
   return `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ""}/#order=${encodeURIComponent(order.id)}&token=${encodeURIComponent(order.token)}`;
 }
+const subscribeNoop = () => () => {};
+function getIsMobileDevice() {
+  if (typeof navigator === "undefined") return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+}
+function isWeChatBrowser() {
+  if (typeof navigator === "undefined") return false;
+  return /MicroMessenger/i.test(navigator.userAgent);
+}
+function AlipayBrandMark({ size = 20 }: { size?: number }) {
+  return <svg className="muse-alipay-svg" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+    <rect width="32" height="32" rx="7" fill="#1677ff"/>
+    <text x="16" y="22.5" textAnchor="middle" fill="#fff" fontSize="19" fontWeight="700" fontFamily="PingFang SC, Microsoft YaHei, sans-serif">支</text>
+  </svg>;
+}
+async function generateAlipayBrandedQr(content: string): Promise<string> {
+  const size = 280;
+  const raw = await QRCode.toDataURL(content, { width: size, margin: 2, errorCorrectionLevel: "H" });
+  if (typeof document === "undefined") return raw;
+  const img = new window.Image();
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error("qr_img_load_failed"));
+    img.src = raw;
+  });
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return raw;
+  ctx.drawImage(img, 0, 0, size, size);
+  const box = 62;
+  const x = (size - box) / 2;
+  const y = (size - box) / 2;
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.roundRect(x - 5, y - 5, box + 10, box + 10, 14);
+  ctx.fill();
+  ctx.fillStyle = "#1677ff";
+  ctx.beginPath();
+  ctx.roundRect(x, y, box, box, 11);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "700 38px 'PingFang SC', 'Microsoft YaHei', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("支", size / 2, size / 2 + 2);
+  return canvas.toDataURL("image/png");
+}
+
 export function PurchaseNotice({ support, onBack, onContinue, terms, title, paymentQrUrl, vibePayDirect = false, busy = false, error = "" }: {
   onBack: () => void; onContinue: () => void; terms: ReadonlyArray<{ title: string; body: string }>;
   support?:Contact; title: string; paymentQrUrl: string; vibePayDirect?: boolean; busy?: boolean; error?: string;
@@ -53,7 +103,7 @@ export function PurchaseNotice({ support, onBack, onContinue, terms, title, paym
       {seconds > 0 && <div className="muse-notice-progress" aria-hidden="true"><span style={{ width: `${((5 - seconds) / 5) * 100}%` }} /></div>}
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
-      <ul className="muse-terms-list"><li><strong>{vibePayDirect ? "支付宝直连自动核款" : "按实付金额付款"}</strong><p>{vibePayDirect ? "按页面金额直接付款，无需加尾数或备注，支付完成后系统将自动确认收款。" : "为区分订单，每单在商品合计上加 0～9 分。请先核对最终金额再扫码，无需备注。"}</p></li>{terms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
+      <ul className="muse-terms-list"><li><strong>{vibePayDirect ? "支付宝自动核款" : "按实付金额付款"}</strong><p>{vibePayDirect ? "使用支付宝完成付款后，系统将自动确认收款。" : "为区分订单，每单在商品合计上加 0～9 分。请先核对最终金额再扫码，无需备注。"}</p></li>{terms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
       {support && <SupportContact contact={support}/>}
       <div className="muse-notice-agreement muse-agreement"><label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)}/><span className="muse-checkbox-art">{accepted && <Check size={11}/>}</span><span>我已阅读并同意以上购买须知</span></label></div>
       {error && <p className="muse-error" role="alert">{error}</p>}
@@ -61,7 +111,7 @@ export function PurchaseNotice({ support, onBack, onContinue, terms, title, paym
     </div>
   </div>;
 }
-function completion(order: StoreOrder) {
+function completion(order: StoreOrder, useOrderId = false) {
   const method = order.delivery && "method" in order.delivery ? order.delivery.method : null;
   if (order.product === "muse-token" && method !== "email")
     return { title: "充值成功", message: "请登录你的账号查看余额。" };
@@ -69,12 +119,12 @@ function completion(order: StoreOrder) {
     return { title: "发货成功", message: "交付资料已显示在订单详情中，请妥善保存。" };
   return { title: "发货成功", message: method === "email"
     ? "交付邮件已发至下单邮箱，请检查收件箱和垃圾邮件。"
-    : "订单已完成交付。如需帮助，请凭订单码联系售后。" };
+    : `订单已完成交付。如需帮助，请凭${useOrderId ? "订单号" : "订单码"}联系售后。` };
 }
 
 const shownDeliveries = new Set<string>();
 
-export function DeliveryNotice({ code, title, message }: { code: string; title: string; message: string }) {
+export function DeliveryNotice({ code, refLabel, title, message }: { code: string; refLabel?: string; title: string; message: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = ref.current;
@@ -98,29 +148,32 @@ export function DeliveryNotice({ code, title, message }: { code: string; title: 
     onCancel={event => event.stopPropagation()}>
     <CircleCheck size={46} aria-hidden="true"/>
     <h2>{title}</h2>
-    <small>订单码 {code}</small>
+    <small>{refLabel ?? `订单码 ${code}`}</small>
     <p>{message}</p>
     <button type="button" className="muse-primary" onClick={() => ref.current?.close()}>我知道了</button>
   </dialog>;
 }
 
-export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
-  order: StoreOrder; onBack: () => void; onNotify: (message: string) => void; onOrderUpdate: (order: StoreOrder) => void;
+export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotify, onOrderUpdate }: {
+  order: StoreOrder; autoLaunchVibePay?: boolean; onBack: () => void; onNotify: (message: string) => void; onOrderUpdate: (order: StoreOrder) => void;
 }) {
+  const isMobile = useSyncExternalStore(subscribeNoop, getIsMobileDevice, () => false);
   const [remaining, setRemaining] = useState(() => Math.max(0, Math.ceil((order.expiresAt - Date.now()) / 1000)));
   const [refreshing, setRefreshing] = useState(false), [paymentError, setPaymentError] = useState("");
   const [qrOpen, setQrOpen] = useState(false), [reporting, setReporting] = useState(false);
   const [qrLoad, setQrLoad] = useState<{ src: string; status: "ready" | "error" } | null>(null);
   const [qrRetry, setQrRetry] = useState(0);
   const [vibeQr, setVibeQr] = useState<{ source: string; dataUrl: string } | null>(null);
-  const inFlight = useRef(false), qrDialog = useRef<HTMLDialogElement>(null);
+  const [directQrFailed, setDirectQrFailed] = useState<string>("");
+  const inFlight = useRef(false), qrDialog = useRef<HTMLDialogElement>(null), autoLaunchedRef = useRef(false);
   const isVibePay = Boolean(order.vibePay && (order.vibePay.purchaseUrl || order.vibePay.purchaseQrCode));
-  const directVibeQrImg = order.vibePay?.purchaseQrCode && /^https:\/\/mobilecodec\.alipay\.com\//.test(order.vibePay.purchaseQrCode)
+  const rawDirectQr = order.vibePay?.purchaseQrCode && /^https:\/\/mobilecodec\.alipay\.com\//.test(order.vibePay.purchaseQrCode)
     ? order.vibePay.purchaseQrCode
     : "";
-  const vibeQrSource = directVibeQrImg ? "" : (order.vibePay?.purchaseQrCode || order.vibePay?.purchaseUrl || "");
+  const directVibeQrImg = rawDirectQr && directQrFailed !== rawDirectQr ? rawDirectQr : "";
+  const vibeQrSource = directVibeQrImg ? "" : (order.vibePay?.purchaseUrl || order.vibePay?.purchaseQrCode || "");
   const vibeQrImageSrc = directVibeQrImg || (isVibePay && vibeQr?.source === vibeQrSource ? vibeQr.dataUrl : "");
-  const label = isVibePay ? "支付宝直连" : order.method === "wechat" ? "微信" : "支付宝", total = formatMoney(order.amountCents + order.feeCents);
+  const label = order.method === "wechat" ? "微信" : "支付宝", total = formatMoney(order.amountCents + order.feeCents);
   const quantity = order.quantity ?? 1;
   const expired = (order.status === "expired" || order.status === "cancelled") || (order.status === "pending" && remaining === 0);
   const canPay = order.status === "pending" && !expired;
@@ -132,13 +185,19 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
   useEffect(() => {
     if (!isVibePay || !vibeQrSource) return;
     let cancelled = false;
-    void QRCode.toDataURL(vibeQrSource, { width: 280, margin: 2 }).then(dataUrl => {
+    void generateAlipayBrandedQr(vibeQrSource).then(dataUrl => {
       if (!cancelled) setVibeQr({ source: vibeQrSource, dataUrl });
     }).catch(() => {
       if (!cancelled) setVibeQr({ source: vibeQrSource, dataUrl: "" });
     });
     return () => { cancelled = true; };
   }, [isVibePay, vibeQrSource]);
+  useEffect(() => {
+    if (!autoLaunchVibePay || !isVibePay || !canPay || !isMobile || isWeChatBrowser() || !order.vibePay?.purchaseUrl) return;
+    if (autoLaunchedRef.current) return;
+    autoLaunchedRef.current = true;
+    window.location.assign(order.vibePay.purchaseUrl);
+  }, [autoLaunchVibePay, isVibePay, canPay, isMobile, order.vibePay?.purchaseUrl]);
   useEffect(() => { const timer = window.setInterval(() => setRemaining(Math.max(0, Math.ceil((order.expiresAt - Date.now()) / 1000))), 1000); return () => window.clearInterval(timer); }, [order.expiresAt]);
   useEffect(() => { if (qrOpen && canPay) qrDialog.current?.showModal(); else qrDialog.current?.close(); }, [qrOpen, canPay]);
   useEffect(() => {
@@ -182,60 +241,68 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
     finally { setReporting(false); }
   }
   function download() {
-    const text = ["Muse 商店订单凭据", `订单链接：${orderLink(order)}`, `订单码：${order.code}`, `订单号：${order.id}`, `商品：${order.title}`, `数量：${quantity} 份`, `金额：¥${total}`, order.product === "muse-token" ? `邀请码：${order.inviteCode}` : `邮箱：${order.email}`, ...(order.support ? [order.support.wechat && "售后微信 "+order.support.wechat,order.support.qq && "售后 QQ "+order.support.qq,order.support.qrKey && "微信二维码 https://musetoken.store/api/support-qr?key="+order.support.qrKey].filter(Boolean) : [`支持 QQ：${supportQQ}`]), "订单链接包含查询口令，请勿公开。"].join("\n");
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" })); const a = document.createElement("a"); a.href = url; a.download = `订单-${order.code}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const text = ["Muse 商店订单凭据", `订单链接：${orderLink(order)}`, ...(isVibePay ? [] : [`订单码：${order.code}`]), `订单号：${order.id}`, `商品：${order.title}`, `数量：${quantity} 份`, `金额：¥${total}`, order.product === "muse-token" ? `邀请码：${order.inviteCode}` : `邮箱：${order.email}`, ...(order.support ? [order.support.wechat && "售后微信 "+order.support.wechat,order.support.qq && "售后 QQ "+order.support.qq,order.support.qrKey && "微信二维码 https://musetoken.store/api/support-qr?key="+order.support.qrKey].filter(Boolean) : [`支持 QQ：${supportQQ}`]), "订单链接包含查询口令，请勿公开。"].join("\n");
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" })); const a = document.createElement("a"); a.href = url; a.download = isVibePay ? `订单-${order.id}.txt` : `订单-${order.code}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  const vibeQrCard = vibeQrImageSrc ? <div className="muse-vibepay-qr">
+    <div className="muse-vibepay-qr-head">
+      <AlipayBrandMark size={22}/>
+      <span>支付宝扫码付款</span>
+    </div>
+    <Image key={vibeQrImageSrc} unoptimized loading="eager" className="muse-collection-image" src={vibeQrImageSrc} width={220} height={220} alt="支付宝付款码"
+      onError={() => { if (directVibeQrImg) setDirectQrFailed(directVibeQrImg); }}/>
+    <p>{isMobile ? "若未自动拉起支付宝，可长按或截图用支付宝扫一扫" : "请使用手机支付宝扫一扫完成付款，付完自动确认"}</p>
+  </div> : null;
   return <div className="muse-order-stage muse-step">
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" onClick={onBack}><ArrowLeft size={15}/> 返回商品</button>
       <div className="muse-payment-summary"><h1 id="muse-checkout-title">{canPay ? "支付订单" : customerOrderStatus[order.status === "pending" ? "expired" : order.status]}</h1><p>{order.title}{quantity > 1 && ` × ${quantity} 份`}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
-      {canPay && <div className="muse-remark-box">
-        {isVibePay ? <>
-          <strong>支付宝直连收款 · 无需加尾数或备注</strong>
-          <p>请通过下方支付宝入口支付 ¥{total}，付款完成后系统会自动核实到账。</p>
-        </> : <>
-          <strong>商品合计 ¥{formatMoney(order.amountCents)} + 订单尾数 ¥{formatMoney(order.feeCents)}</strong>
-          <p>请准确支付 ¥{total}，包括小数部分，无需备注。超时后请勿付款。</p>
-        </>}
+      {canPay && !isVibePay && <div className="muse-remark-box">
+        <strong>商品合计 ¥{formatMoney(order.amountCents)} + 订单尾数 ¥{formatMoney(order.feeCents)}</strong>
+        <p>请准确支付 ¥{total}，包括小数部分，无需备注。超时后请勿付款。</p>
       </div>}
-      {canPay && (isVibePay ? <>
+      {canPay && (isVibePay ? (isMobile ? <>
         {order.vibePay?.purchaseUrl && <a
-          className="muse-primary"
+          className="muse-primary muse-alipay-cta"
           href={order.vibePay.purchaseUrl}
           {...(order.vibePay.purchaseUrl.startsWith("alipays://") ? {} : { target: "_blank", rel: "noopener noreferrer" })}
         >
-          直接打开支付宝收银台 <ArrowUpRight size={16}/>
+          <AlipayBrandMark size={20}/>
+          <span>打开支付宝付款</span>
+          <ArrowUpRight size={16}/>
         </a>}
-        {vibeQrImageSrc && <div className="muse-vibepay-qr">
-          <Image key={vibeQrImageSrc} unoptimized loading="eager" className="muse-collection-image" src={vibeQrImageSrc} width={220} height={220} alt="支付宝直连付款码"/>
-          <p>电脑端直接用手机支付宝扫上方二维码；手机端可点上方按钮直接拉起支付宝，付完自动确认。</p>
-        </div>}
+        <p className="muse-vibepay-tip">付款完成后，系统将自动确认收款。</p>
         <button className="muse-report-button" type="button" disabled={refreshing} onClick={() => void refresh(true)}>{refreshing ? "正在核验…" : "我已完成付款，立即核验"}</button>
         <p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p>
-      </> : <><button className="muse-primary" type="button" onClick={() => setQrOpen(true)}>打开{label}收款码 <ArrowRight size={16}/></button><p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p></>)}
+        {vibeQrCard && <details className="muse-vibepay-fallback"><summary>无法跳转？展开支付宝付款码</summary>{vibeQrCard}</details>}
+      </> : <>
+        {vibeQrCard ?? (!order.vibePay?.purchaseQrCode && order.vibePay?.purchaseUrl ? <p className="muse-vibepay-tip">正在生成支付宝付款码…</p> : null)}
+        <button className="muse-report-button" type="button" disabled={refreshing} onClick={() => void refresh(true)}>{refreshing ? "正在核验…" : "我已完成付款，立即核验"}</button>
+        <p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p>
+      </>) : <><button className="muse-primary" type="button" onClick={() => setQrOpen(true)}>打开{label}收款码 <ArrowRight size={16}/></button><p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p></>)}
       {!canPay && <div className="muse-status-message" role="status">
         {order.status === "reported" ? <><Clock3/><p>付款信息已提交，请勿重复付款。{orderHandlingTime}。</p></>
           : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "商品暂时缺货，交付可能延迟。请留意订单进度，或联系售后查询。" : "订单处理中，预计 10 分钟内完成。你可以在此查看进度。"}</p></>
-          : order.status === "complete" ? <><CircleCheck/><p>{completion(order).message}</p></>
+          : order.status === "complete" ? <><CircleCheck/><p>{completion(order, isVibePay).message}</p></>
           : <><Clock3/><p>若已付款，请提交付款信息并联系售后核查，请勿重复付款。尚未付款可重新下单。</p></>}
       </div>}
       {order.support ? <SupportContact contact={order.support}/> : (order.status === "reported" || order.status === "processing") && <div className="muse-token-notice">
         <strong>联系售后</strong>
-        <p>QQ <b>{supportQQ}</b>。加好友时请备注订单码 <b>{order.code}</b>，方便查询。</p>
+        <p>QQ <b>{supportQQ}</b>。加好友时请备注{isVibePay ? <>订单号 <b>{order.id}</b></> : <>订单码 <b>{order.code}</b></>}，方便查询。</p>
         <div className="muse-order-tools"><button type="button" onClick={() => void copy(supportQQ)}><Copy size={15}/>复制售后 QQ 号</button></div>
       </div>}
       {order.status === "complete" && order.delivery && "email" in order.delivery && <div className="muse-delivery-fields">{[["账号邮箱", order.delivery.email], ["密码", order.delivery.password], ["接码链接", order.delivery.codeUrl]].map(([name, value]) => <div key={name}><span>{name}</span><div><code>{value}</code><button type="button" aria-label={`复制${name}`} onClick={() => void copy(value)}><Copy size={14}/></button></div></div>)}</div>}
-      <dl className="muse-payment-details"><div><dt>4 位订单码</dt><dd><b>{order.code}</b></dd></div><div><dt>订单号</dt><dd>{order.id}</dd></div><div><dt>{order.product === "muse-token" ? "账号邀请码" : "收件邮箱"}</dt><dd>{order.product === "muse-token" ? order.inviteCode : order.email}</dd></div><div><dt>支付方式</dt><dd>{label}</dd></div>{quantity > 1 && <div><dt>购买数量</dt><dd>{quantity} 份</dd></div>}<div><dt>金额</dt><dd>¥{total}</dd></div></dl>
+      <dl className="muse-payment-details">{!isVibePay && <div><dt>4 位订单码</dt><dd><b>{order.code}</b></dd></div>}<div><dt>订单号</dt><dd>{order.id}</dd></div><div><dt>{order.product === "muse-token" ? "账号邀请码" : "收件邮箱"}</dt><dd>{order.product === "muse-token" ? order.inviteCode : order.email}</dd></div><div><dt>支付方式</dt><dd>{label}</dd></div>{quantity > 1 && <div><dt>购买数量</dt><dd>{quantity} 份</dd></div>}<div><dt>金额</dt><dd>¥{total}</dd></div></dl>
       <div className="muse-order-actions"><button type="button" onClick={() => void copy(orderLink(order))}><Copy size={15}/>复制订单链接</button><button type="button" onClick={download}><Download size={15}/>保存订单凭据</button></div>
       <div className="muse-order-tools"><button type="button" onClick={() => void copy(order.id)}><Copy size={15}/>复制订单编号（单独可查）</button></div>
       <div className="muse-order-tools"><button type="button" disabled={refreshing} onClick={() => void refresh(isVibePay)}><RefreshCw size={14}/>{refreshing ? "查询中…" : isVibePay ? "核验支付宝收款状态" : "刷新订单状态"}</button></div>
       {paymentError && <p className="muse-error" role="alert">{paymentError}</p>}
       {expired && <><button className="muse-primary" type="button" onClick={onBack}>重新下单</button><button className="muse-report-button" type="button" disabled={reporting} onClick={() => void report()}>我已付款，提交核查</button></>}
-      <p className="muse-order-footnote">保存订单链接，可随时查看进度。{order.support ? "联系售后时请提供订单码。" : "遇到问题联系 QQ："+supportQQ+"。"}</p>
+      <p className="muse-order-footnote">保存订单链接，可随时查看进度。{order.support ? `联系售后时请提供${isVibePay ? "订单号" : "订单码"}。` : "遇到问题联系 QQ："+supportQQ+"。"}</p>
     </div>
-    {order.status === "complete" && <DeliveryNotice code={order.code} {...completion(order)}/>}
+    {order.status === "complete" && <DeliveryNotice code={order.code} refLabel={isVibePay ? `订单号 ${order.id}` : undefined} {...completion(order, isVibePay)}/>}
     {qrOpen && canPay && !isVibePay && <dialog ref={qrDialog} className="muse-dialog muse-payment-dialog" aria-labelledby="qr-title" onCancel={() => setQrOpen(false)}>
       <button className="muse-dialog-x" type="button" aria-label="关闭收款码" onClick={() => setQrOpen(false)}><X size={18}/></button>
       <h2 id="qr-title">{label}扫码付款</h2><p className="muse-qr-total">请支付 <strong>¥{total}</strong></p>

@@ -410,6 +410,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [inviteCode, setInviteCode] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
+  const [freshOrderId, setFreshOrderId] = useState("");
   const [error, setError] = useState("");
   const [hasAnnouncement, setHasAnnouncement] = useState(false);
   useEffect(() => {
@@ -881,6 +882,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
         setOrderOverride(product);
         setActiveOrder(order);
+        setFreshOrderId(order.id);
         setSavedOrders(saveOrder(order));
         setStep("payment");
         window.history.replaceState(null, "", orderLink(order));
@@ -894,6 +896,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     const targetProduct: Product = order.planId === geminiPro.id || /^Gemini (Pro|Ultra)/i.test(order.title) ? "gemini" : /^Claude /i.test(order.title) ? "claude" : order.product;
     setSavedOrders(saveOrder(order));
     setActiveOrder(order);
+    setFreshOrderId("");
     setPrevProduct(targetProduct);
     if (targetProduct === "gpt") setPhoneSelected(order.planId === codexPhone.id);
     if (targetProduct === "claude") setClaudeIndex(/kyc|门户验证/i.test(order.title) ? 0 : 1);
@@ -1383,12 +1386,12 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </div>
               {error && <p className="muse-error" role="alert">{error}</p>}
               <div className="muse-order-total">
-                <div><span>{isVibePayCheckout ? "商品合计（支付宝直连 · 免尾数自动核款）" : "商品合计（另加 0～9 分订单尾数）"}</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || usesPlan ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : isLimited ? "绝版号 · 账号 + 30 次充值 CDK" : "含成品账号与 10亿 Token"}</small></div>
+                <div><span>{isVibePayCheckout ? "商品合计" : "商品合计（另加 0～9 分订单尾数）"}</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || usesPlan ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : isLimited ? "绝版号 · 账号 + 30 次充值 CDK" : "含成品账号与 10亿 Token"}</small></div>
                 <strong><span>¥</span>{formatMoney(amountCents * quantity + feeCents)}</strong>
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-          </> : step === "notice" ? <PurchaseNotice support={refContact} vibePayDirect={isVibePayCheckout} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </> : step === "notice" ? <PurchaseNotice support={refContact} vibePayDirect={isVibePayCheckout} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} autoLaunchVibePay={freshOrderId === activeOrder.id} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
           </dialog>
         </section>
       </main>

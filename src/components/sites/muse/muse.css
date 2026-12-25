@@ -356,9 +356,19 @@
 .muse-primary:hover:not(:disabled) { background: #11141b; box-shadow: 0 4px 13px #2429321c; }
 .muse-primary:disabled { background: #e9ecf1; color: #9aa2af; box-shadow: none; cursor: default; }
 a.muse-primary { text-decoration: none; }
-.muse-vibepay-qr { margin: 16px 0 8px; padding: 16px; border: 1px solid #e6ebf5; border-radius: 14px; background: #fff; text-align: center; }
-.muse-vibepay-qr .muse-collection-image { width: 210px; margin: 0 auto 10px; }
-.muse-vibepay-qr p { margin: 0; font-size: 12px; line-height: 1.7; color: #5b677d; }
+.muse-vibepay-qr { margin: 14px 0 10px; padding: 18px 16px 16px; border: 1.5px solid #d6e6ff; border-radius: 16px; background: linear-gradient(180deg, #f3f8ff 0%, #ffffff 68px); text-align: center; box-shadow: 0 6px 20px #1677ff12; }
+.muse-vibepay-qr-head { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 12px; color: #1677ff; font-size: 15px; font-weight: 650; letter-spacing: -.2px; }
+.muse-alipay-svg { display: block; flex-shrink: 0; }
+.muse-vibepay-qr .muse-collection-image { width: 220px; height: 220px; margin: 0 auto 12px; border-radius: 8px; }
+.muse-vibepay-qr p { margin: 0; font-size: 12px; line-height: 1.7; color: #526178; }
+.muse-buy .muse-alipay-cta:not(:disabled) { background: linear-gradient(105deg, #1677ff, #0958d9); font-size: 15px; gap: 8px; box-shadow: 0 6px 16px #1677ff2e; }
+.muse-buy .muse-alipay-cta:hover:not(:disabled) { filter: brightness(.95); }
+.muse-alipay-cta .muse-alipay-svg rect { fill: #ffffff; }
+.muse-alipay-cta .muse-alipay-svg text { fill: #1677ff; }
+.muse-vibepay-tip { margin: 10px 0 6px; text-align: center; font-size: 12px; color: #5b677d; }
+.muse-vibepay-fallback { margin: 10px 0 14px; font-size: 12px; color: #5b677d; }
+.muse-vibepay-fallback summary { cursor: pointer; text-align: center; color: #1677ff; font-weight: 500; list-style: none; padding: 6px 0; }
+.muse-vibepay-fallback summary::-webkit-details-marker { display: none; }
 .muse-token-card dl { margin: 30px 0 28px; }
 .muse-token-card dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 18px 0; border-bottom: 1px solid #edf0f3; font-size: 13px; }
 .muse-token-card dt { color: #747883; }
