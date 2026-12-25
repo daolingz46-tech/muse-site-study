@@ -109,7 +109,7 @@ function usePromotionTime(endsAt?: number) {
 
 function ProductOfferCard({ promotion, title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, pausedLabel, onChoose, children }: ProductOfferCardProps) {
   if (saleState) {
-    unavailable = saleState === "checking" ? "正在确认库存" : saleState === "soldOut" ? "已售罄" : pausedLabel ?? "暂停销售";
+    unavailable = saleState === "checking" ? "加载中…" : saleState === "soldOut" ? "已售罄" : pausedLabel ?? "暂停销售";
     badge = unavailable;
     status = undefined;
     scarce = recommended = false;
@@ -820,7 +820,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     referralCheck.current = verify();
   }, []);
   useEffect(() => {
-    if (product === "muse-token" || product === "gemini" || product === "claude") return;
+    if (product === "muse-token" || product === "gemini" || product === "claude" || (product === "gpt" && !isPhone)) return;
     let active = true;
     let loading = false;
     const refresh = async () => {
@@ -839,7 +839,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     const timer = window.setInterval(refresh, product === "muse" ? 30000 : 60000);
     document.addEventListener("visibilitychange", refresh);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
-  }, [product]);
+  }, [product, isPhone]);
   const updateOrder = useCallback((order: StoreOrder) => {
     const reconcile = (current: StoreOrder) => {
       if (current.id !== order.id || current.status === "complete") return current;
@@ -951,7 +951,11 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       setError("商品已更新，请重新选择套餐。");
       return;
     }
-    if (holds?.[selectedKey]) { setError(holds[selectedKey] === "soldOut" ? "该商品已售罄" : "该商品暂停销售"); return; }
+    if (holds?.[selectedKey]) {
+      const paused = product === "gpt" && !isPhone ? "敬请期待" : "该商品暂停销售";
+      setError(holds[selectedKey] === "soldOut" ? "该商品已售罄" : paused);
+      return;
+    }
     if (isPhone && stock[codexPhone.id] === false) { setError("接码商品暂时缺货，请稍后重试。"); return; }
     if (usesPlan && !isPhone && gptPlanId.startsWith("custom:") && !customProduct) { setError("该商品已下架，请重新选择商品。"); return; }
     if (isToken && !inviteCode.trim()) {
@@ -1319,7 +1323,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     recommended={plan.id === "vietnamPlus30"}
                     priceLabel={plan.type}
                     details={plan.details}
-                    status={stock[plan.id] === false ? "库存不足，交付可能延迟" : undefined}
+                    pausedLabel="敬请期待"
                     sales={sales.get("gpt:" + plan.id)}
                     onChoose={() => setGptPlanId(plan.id)}
                   />)}

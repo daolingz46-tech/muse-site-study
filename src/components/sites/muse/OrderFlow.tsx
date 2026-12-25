@@ -364,7 +364,7 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
       </div>}
       {!canPay && <div className="muse-status-message" role="status">
         {order.status === "reported" ? <><Clock3/><p>付款信息已提交，请勿重复付款。{orderHandlingTime}。</p></>
-          : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "商品暂时缺货，交付可能延迟。请留意订单进度，或联系售后查询。" : "正在处理中，预计 10 分钟内完成交付。发货后卡密将自动弹出并同步发送至邮箱。"}</p></>
+          : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "订单处理中，请留意发货通知，或联系售后查询进度。" : "正在处理中，预计 10 分钟内完成交付。发货后卡密将自动弹出并同步发送至邮箱。"}</p></>
           : order.status === "complete" ? <><CircleCheck/><p>{completion(order, isVibePay).message}</p></>
           : <><Clock3/><p>{isVibePay ? "付款窗口已关闭。已扣款请提交到账核查，切勿重复付款。" : "若已付款，请提交付款信息并联系售后核查，请勿重复付款。尚未付款可重新下单。"}</p></>}
       </div>}
