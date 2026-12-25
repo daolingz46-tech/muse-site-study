@@ -526,9 +526,15 @@ async function readVibePayOrder(env: Env, orderId: string): Promise<VibePayOrder
   ).bind(orderId).first<VibePayOrderRow>() ?? null;
 }
 
+async function checkoutPrice(db: Env["DB"], key: string) {
+  return db.prepare(`SELECT priceCents, priceCents AS promo FROM product_promotions
+      WHERE productKey=? AND endsAt>? AND priceCents IS NOT NULL
+    UNION ALL SELECT priceCents,NULL FROM product_price_overrides WHERE productKey=?
+    LIMIT 1`).bind(key,Date.now(),key).first<{priceCents:number;promo:number|null}>();
+}
+
 async function effectiveVibePayUnitPriceCents(env: Env, productKey: string): Promise<number | null> {
-  const override = await env.DB.prepare("SELECT priceCents FROM product_price_overrides WHERE productKey=?")
-    .bind(productKey).first<{ priceCents: number }>();
+  const override = await checkoutPrice(env.DB,productKey);
   if (override) return override.priceCents;
   if (productKey === "museWarranty") return accountPriceCents;
   if (productKey === museOld.id) return museOld.priceCents;
@@ -765,7 +771,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   else throw new HttpError(400, "商品不存在");
   const supplierPlan = input.product === "gpt" ? String(input.planId) : input.product === "muse" ? (input.planId === museOld.id || input.planId === muse310.id ? input.planId : "museWarranty") : null;
   const key = supplyKey(supplierPlan, title);
-  const priceOverride = !custom ? await env.DB.prepare("SELECT priceCents FROM product_price_overrides WHERE productKey=?").bind(key).first<{priceCents:number}>() : null;
+  const priceOverride = await checkoutPrice(env.DB,key);
   const unitAmount = priceOverride ? priceOverride.priceCents : amount;
   amount = unitAmount * quantity;
   const contactEmail = input.product === "muse-token" && input.email ? str(input.email, 254) : "";
@@ -793,7 +799,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     throw new HttpError(410, "该充值档位已下架，请重新选择。");
   }
   if (input.product === "muse" && input.planId === "basic") throw new HttpError(410, "该规格已下架，请选择封号质保款。");
-  if (input.expectedUnitPriceCents !== undefined && (!gemini || priceOverride) && input.expectedUnitPriceCents !== unitAmount)
+  if (input.expectedUnitPriceCents !== undefined && input.expectedUnitPriceCents !== unitAmount)
     throw new HttpError(409,"商品价格已更新，请重新选择商品。");
   const supply=await env.DB.prepare("SELECT unitCents,upstream FROM product_supply WHERE productKey=?").bind(key).first<Supply>();
   const supplierProvider = ((supplierPlan!=="museWarranty" || upstreamOn(key,supply)) && leadxusProduct(supplierPlan)) || (input.product === "muse-token" && input.planId === "300") ? "leadxus" : null;
@@ -880,10 +886,12 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const placeholders = "?,?,?,?,?,?,?,?+tail,?,?,?,?,?,?,?,?,?,?,?," + (exactPayment ? "tail" : "NULL");
     const values = [id, requestHash, inputHash, await hash(token), code, input.product, title, amount, target, input.method, now, now + 15 * 60000, now, supplierPlan, contactEmail || null, custom?.goodsNo || null, custom?.instructions || null, supplierProvider, quantity];
     // Check inside the insert so an already-open checkout cannot bypass a new hold.
-    const saleOpen = "NOT EXISTS (SELECT 1 FROM product_sale_holds WHERE productKey=?)";
+    const saleOpen = `NOT EXISTS (SELECT 1 FROM product_sale_holds WHERE productKey=?)
+      AND (SELECT priceCents FROM product_promotions WHERE productKey=? AND endsAt>?) IS ?`;
+    const saleArgs = [key,key,Date.now(),priceOverride?.promo ?? null];
     const orderInsert = gemini && !priceOverride
-      ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer CROSS JOIN " + candidates + " WHERE (places>=?)=? AND " + saleOpen + " AND " + available).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), key, ...matchArgs)
-      : env.DB.prepare(insert + " SELECT " + placeholders + " FROM " + candidates + " WHERE " + saleOpen + " AND " + available).bind(...values, key, ...matchArgs);
+      ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer CROSS JOIN " + candidates + " WHERE (places>=?)=? AND " + saleOpen + " AND " + available).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), ...saleArgs, ...matchArgs)
+      : env.DB.prepare(insert + " SELECT " + placeholders + " FROM " + candidates + " WHERE " + saleOpen + " AND " + available).bind(...values, ...saleArgs, ...matchArgs);
     const provisional = supply?.unitCents;
     const [result] = await env.DB.batch([
       orderInsert,
@@ -913,6 +921,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       const currentUnitPrice = offer.earlyRemaining >= quantity ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents;
       if (currentUnitPrice !== amount / quantity) throw new HttpError(409, "售价已更新，请返回商品页核对后重新下单");
     }
+    if (((await checkoutPrice(env.DB,key))?.promo ?? null) !== (priceOverride?.promo ?? null))
+      throw new HttpError(409,"优惠已变更，请返回商品页确认最新价格。");
     if (!await env.DB.prepare("SELECT 1 FROM orders WHERE code=?").bind(code).first())
       throw new HttpError(409, "当前同金额订单较多，请更换支付方式或稍后重试。");
   }
@@ -1007,9 +1017,9 @@ function unitCost(value:unknown) {
 }
 
 async function activePromotions(db: Env["DB"]) {
-  const rows = await db.prepare("SELECT productKey,label,endsAt FROM product_promotions WHERE endsAt>?")
-    .bind(Date.now()).all<{productKey:string;label:string;endsAt:number}>();
-  return Object.fromEntries(rows.results.map(({productKey,label,endsAt}) => [productKey,{label,endsAt}]));
+  const rows = await db.prepare("SELECT productKey,label,endsAt,priceCents FROM product_promotions WHERE endsAt>?")
+    .bind(Date.now()).all<{productKey:string;label:string;endsAt:number;priceCents:number|null}>();
+  return Object.fromEntries(rows.results.map(({productKey,label,endsAt,priceCents}) => [productKey,{label,endsAt,...(priceCents == null ? {} : {priceCents})}]));
 }
 
 async function displayOrder(db: Env["DB"]) {
@@ -1017,11 +1027,16 @@ async function displayOrder(db: Env["DB"]) {
   return Object.fromEntries(rows.results.map(row => [row.section, JSON.parse(row.orderedKeys) as string[]]));
 }
 
-async function agentProducts(db: Env["DB"]) {
+async function agentProducts(db: Env["DB"], includePromotions = true) {
   const custom = await db.prepare("SELECT id,title,priceCents,category FROM custom_products WHERE active=1 ORDER BY createdAt DESC")
     .all<{id:string;title:string;priceCents:number;category:string}>();
   const offer = await getGeminiOffer(db, Date.now());
   const overrides = await priceOverrideMap(db);
+  if (includePromotions) {
+    for (const [key,offer] of Object.entries(await activePromotions(db))) {
+      if (offer.priceCents != null) overrides.set(key,offer.priceCents);
+    }
+  }
   const priceFor = (key: string, fallback: number) => overrides.get(key) ?? fallback;
   return [
     { productKey: "museAccount", name: museWarrantyTitle, details: newAccountDetails, priceCents: priceFor("museWarranty", accountPriceCents), category: "Muse" },
@@ -1034,7 +1049,7 @@ async function agentProducts(db: Env["DB"]) {
     })),
     { productKey: "gpt:" + codexPhone.id, name: codexPhone.title, priceCents: priceFor(codexPhone.id, codexPhone.priceCents), category: "GPT 接码" },
     { productKey: "gpt:" + geminiPro.id, name: geminiPro.title, priceCents: priceFor(geminiPro.id, offer.earlyRemaining > 0 ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents), category: "Gemini" },
-    ...custom.results.map(p => ({ productKey: "gpt:custom:" + p.id, name: p.title, priceCents: p.priceCents, category: p.category || "其他商品" })),
+    ...custom.results.map(p => ({ productKey: "gpt:custom:" + p.id, name: p.title, priceCents: priceFor("custom:"+p.id,p.priceCents), category: p.category || "其他商品" })),
   ];
 }
 // Use one live listing for both availability and earnings. Only the status leaves the worker.
@@ -2373,11 +2388,17 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
         !Number.isSafeInteger(endsAt) || endsAt <= Date.now() || endsAt > 8640000000000000) {
       throw new HttpError(400,"请填写 1–10 字的促销文案及未来的截止时间");
     }
-    if (!(await agentProducts(env.DB)).some(p => agentSupplyKey(p.productKey,p.name) === key)) {
-      throw new HttpError(400,"商品不存在或未上架");
+    const product = (await agentProducts(env.DB,false)).find(p => agentSupplyKey(p.productKey,p.name) === key);
+    if (!product) throw new HttpError(400,"商品不存在或未上架");
+    const price = input.priceCents;
+    if (price !== undefined && (typeof price !== "number" || !Number.isSafeInteger(price) ||
+        price < 1 || price >= product.priceCents)) {
+      throw new HttpError(400,"优惠价须低于日常售价，最低为 0.01 元。");
     }
-    await env.DB.prepare("INSERT INTO product_promotions(productKey,label,endsAt) VALUES(?,?,?) ON CONFLICT(productKey) DO UPDATE SET label=excluded.label,endsAt=excluded.endsAt")
-      .bind(key,label,endsAt).run();
+    await env.DB.prepare(`INSERT INTO product_promotions(productKey,label,endsAt,priceCents) VALUES(?,?,?,?)
+      ON CONFLICT(productKey) DO UPDATE SET label=excluded.label,endsAt=excluded.endsAt,
+      priceCents=COALESCE(excluded.priceCents,CASE WHEN product_promotions.endsAt>? THEN product_promotions.priceCents END)`)
+      .bind(key,label,endsAt,price ?? null,Date.now()).run();
     return json({ok:true});
   }
   if (path === "/api/admin/product-price" && request.method === "POST") {
@@ -2385,6 +2406,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (!key) throw new HttpError(400, "商品标识无效");
     if (!Number.isSafeInteger(cents) || Number(cents) < 1 || Number(cents) > 100000000) throw new HttpError(400, "请填写有效的商品售价（0.01 至 1,000,000 元）");
     const now = Date.now();
+    const promotion = (await activePromotions(env.DB))[key];
+    if (promotion?.priceCents && Number(cents) <= promotion.priceCents)
+      throw new HttpError(400,"日常售价须高于当前优惠价，请先调整或结束优惠。");
     if (key.startsWith("custom:")) {
       const updated = await env.DB.prepare("UPDATE custom_products SET priceCents=?,updatedAt=? WHERE id=?").bind(Number(cents), now, key.slice(7)).run();
       if (!updated.meta.changes) throw new HttpError(404, "商品不存在");
@@ -3501,7 +3525,7 @@ const worker = {
         const [offer, supplierStock, override] = await Promise.all([
           getGeminiOffer(env.DB, now),
           saleHolds(env).then(holds => holds[geminiPro.id] ? "out_of_stock" : getGeminiSupplierStock(env.LEADXUS_RESELLER_API_KEY, now)),
-          env.DB.prepare("SELECT priceCents FROM product_price_overrides WHERE productKey=?").bind(geminiPro.id).first<{priceCents:number}>(),
+          checkoutPrice(env.DB,geminiPro.id),
         ]);
         return withCors(json({ ...offer, ...(override ? { unitPriceCents: override.priceCents, priceOverrideCents: override.priceCents } : {}), supplierStock }));
       }

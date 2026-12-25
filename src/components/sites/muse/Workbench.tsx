@@ -49,7 +49,7 @@ type Tutorial = { title: string; blocks: TutorialBlock[]; updatedAt: number | nu
 type DeliveryFile = { id: string; name: string; mime: string; size: number; uploadedBytes: number };
 const saleLabels = {normal:"正常销售",soldOut:"已售罄",paused:"暂停销售"};
 type SaleState = keyof typeof saleLabels;
-type CatalogProduct = { promotion?: {label:string;endsAt:number}; sourceNote?:string; saleState?: SaleState; editable?: EditableProduct; key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
+type CatalogProduct = { promotion?: {label:string;endsAt:number;priceCents?:number}; sourceNote?:string; saleState?: SaleState; editable?: EditableProduct; key: string; category: string; title: string; priceCents?: number; supplier?: string | null; sales: number;
   fulfillment: "leadxus" | "manual" | "recharge" | "inventory";
   batches: StockBatch[];
   inventory: { available: number; priced: number; total:number; low: number | null; high: number | null } | null;
@@ -1147,9 +1147,15 @@ function PromotionEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>voi
   },[]);
   async function save(enabled:boolean) {
     const form = new FormData(modal.current!.querySelector("form")!);
+    const price = String(form.get("price") ?? "").trim();
+    const priceCents = Math.round(Number(price)*100);
+    if (enabled && (!/^\d+(?:\.\d{1,2})?$/.test(price) || priceCents < 1 || priceCents >= (item.priceCents ?? 0))) {
+      setError("请输入低于日常售价的优惠价，最低 0.01 元，最多两位小数。");
+      return;
+    }
     setBusy(true);
     try {
-      await api("product-promotion",{key:item.key,enabled,label:form.get("label"),endsAt:new Date(String(form.get("end"))).getTime()});
+      await api("product-promotion",{key:item.key,enabled,priceCents,label:form.get("label"),endsAt:new Date(String(form.get("end"))).getTime()});
       onSaved();
     } catch(err) {
       setError(err instanceof Error ? err.message : "保存失败");
@@ -1159,9 +1165,14 @@ function PromotionEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>voi
   return <dialog className="goods-entry" ref={modal} onCancel={e=>{e.preventDefault();if(!busy)close();}}>
     <header><div><h2>限时优惠</h2><p>{item.title}</p></div><button type="button" disabled={busy} onClick={close} aria-label="关闭">×</button></header>
     <form onSubmit={e=>{e.preventDefault();void save(true);}}><fieldset disabled={busy}>
+      <label>优惠价（元） · 日常售价 ¥{formatMoney(item.priceCents ?? 0)}
+        <input name="price" required inputMode="decimal" placeholder="输入优惠单价"
+          defaultValue={item.promotion?.priceCents ? formatMoney(item.promotion.priceCents) : ""}/>
+      </label>
       <label>促销文案<input name="label" required maxLength={10} defaultValue={item.promotion?.label ?? "限时优惠"}/></label>
       <label>截止时间（本机时间）<input name="end" type="datetime-local" required defaultValue={end ? new Date(end.getTime()-end.getTimezoneOffset()*60000).toISOString().slice(0,16) : ""}/></label>
-      <small>保存后展示金色渐变背景与促销文案，到期自动隐藏。开启和结束均不改变售价，请单独修改售价。</small>
+      <small>保存后立即按优惠价销售。到期或提前结束后恢复日常售价，已下单金额不变。</small>
+      {["museWarranty","vietnamPlus30"].includes(item.key) && <small>优惠价与支付宝直连定价不一致时，将使用普通收款码并按尾数核款。</small>}
       {error && <p role="alert">{error}</p>}
     </fieldset><footer>
       {item.promotion && <button type="button" disabled={busy} onClick={()=>void save(false)}>结束优惠</button>}
@@ -1619,7 +1630,8 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
             const quoteCents=online && quote?.unitPrice!=null && state==="available" ? Math.round(quote.unitPrice*100):null;
             const cost=average ?? fallback ?? (local?.available ? null : quoteCents ?? (p.upstreamEnabled===false?null:p.lastCost?.cents));
             const source=average!=null ? (missing?(local?.priced?"含暂定":"暂定成本"):"库存均价") : fallback!=null?"暂定成本":quoteCents!=null?"上游报价":"最近实付";
-            const profit=cost!=null && p.priceCents!=null ? p.priceCents-cost : null;
+            const sellingPrice=p.promotion?.priceCents ?? p.priceCents;
+            const profit=cost!=null && sellingPrice!=null ? sellingPrice-cost : null;
             const editable=p.editable;
             const logo=Object.hasOwn(catalogIcons,p.category) ? catalogIcons[p.category] : undefined;
             const method=p.upstreamEnabled===false?(p.key==="museWarranty"?"仅用本店卡密":"本店库存 / 手动交付"):p.key==="museWarranty"?"本店库存优先":p.key==="museOld"?"老号独立库存 / 手动发货 · 封号可补":p.batches.some(b=>b.product.startsWith("owner:"))?"本店卡密优先":p.key==="muse310"?"手动采购 · 手动发货":p.key==="token:300亿 Token"?"30 次 CDK · 核款后询价":p.key==="geminiPro3m"?"库存优先 · 缺货采购":online?"自动采购":p.fulfillment==="inventory"?"库存发货":p.fulfillment==="recharge"?"手工充值":"手动交付";
@@ -1644,7 +1656,8 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
                     {switching===p.key?"切换中…":p.upstreamEnabled?"上游已开 · 关闭":"上游已关 · 开启"}
                   </button>}</div>
               </div>
-              <div className="goods-money"><span>{p.priceCents!=null ? "¥"+formatMoney(p.priceCents):"—"}</span><button className="edit-unit-price" type="button" onClick={()=>setEditingPrice(p)}>修改售价</button>
+              <div className="goods-money"><span>{sellingPrice!=null ? "¥"+formatMoney(sellingPrice):"—"}</span>
+                {p.promotion?.priceCents && p.priceCents && <small>日常 ¥{formatMoney(p.priceCents)}</small>}<button className="edit-unit-price" type="button" onClick={()=>setEditingPrice(p)}>修改售价</button>
                 <button className="edit-unit-price" type="button" onClick={()=>setPromoItem(p)}>{p.promotion ? "优惠中 · 编辑" : "限时优惠"}</button></div>
               <div className="goods-sales">{p.sales}</div>
               <div className="goods-stock">
@@ -1659,7 +1672,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
               </div>
               <div className="goods-price">
                 <b>{cost==null?"成本待补录":source+" ¥"+formatMoney(cost)}</b>
-                <small className="goods-margin" data-loss={profit!=null && profit<0}>毛利 {profit==null?"待核实":"¥"+formatMoney(profit)}{profit!=null && !!p.priceCents && " · "+(100*profit/p.priceCents).toFixed(1)+"%"}</small>
+                <small className="goods-margin" data-loss={profit!=null && profit<0}>毛利 {profit==null?"待核实":"¥"+formatMoney(profit)}{profit!=null && !!sellingPrice && " · "+(100*profit/sellingPrice).toFixed(1)+"%"}</small>
                 <button className="edit-unit-cost" type="button" onClick={()=>setEditingCost(p)}>修改成本</button>
                 {online && <button type="button" title="查看货源" onClick={()=>inspect(p.key)}>
                   <b>{quote?.usd?"$"+quote.usd:busy?"询价中":"查看货源"}</b>
@@ -1682,7 +1695,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
     {tab==="manage" && <NavigationEditor/>}
     {tab==="rank" && <ProductOrderPanel products={products} groups={groups} refresh={refresh}/>}
     {editor && <ProductEditor item={editor.item} categories={groups} api={api} close={()=>setEditor(null)} onSaved={saved}/>}
-    {promoItem && <PromotionEditor item={promoItem} close={()=>setPromoItem(null)} onSaved={()=>{setNotice("促销展示已更新");setPromoItem(null);refresh();}}/>}
+    {promoItem && <PromotionEditor item={promoItem} close={()=>setPromoItem(null)} onSaved={()=>{setNotice("限时优惠已更新");setPromoItem(null);refresh();}}/>}
     {editingPrice && <PriceEditor item={editingPrice} onSaved={message=>{setNotice(message);setEditingPrice(null);refresh();}} close={()=>setEditingPrice(null)}/>}
     {editingCost && <CostEditor item={editingCost} onSaved={message=>{setNotice(message);setEditingCost(null);refresh();}} close={()=>setEditingCost(null)}/>}
     {entry && <ProductStockDialog item={entry.item} editing={entry.editing} api={api} refresh={refresh} close={()=>setEntry(null)}/>}

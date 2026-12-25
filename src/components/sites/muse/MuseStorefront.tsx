@@ -546,7 +546,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const isGemini = product === "gemini";
   const [geminiOffer, setGeminiOffer] = useState<GeminiCatalogOffer | null>(null);
   const [geminiOfferError, setGeminiOfferError] = useState(false);
-  const [geminiQuote, setGeminiQuote] = useState<number>(geminiPro.earlyPriceCents);
+  const [quotedPrice, setQuotedPrice] = useState(0);
   useEffect(() => {
     if (!isGemini) return;
     const signal = new AbortController();
@@ -591,12 +591,24 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [phoneSelected, setPhoneSelected] = useState(false);
   const isPhone = product === "gpt" && phoneSelected;
   const [displayOrder,setDisplayOrder] = useState<DisplayOrder>({});
-  const [customProducts,setCustomProducts]=useState<{id:string;title:string;category:string;description:string;priceCents:number}[]>([]);
+  const [baseCustomProducts,setCustomProducts]=useState<{id:string;title:string;category:string;description:string;priceCents:number}[]>([]);
   const [priceOverrides,setPriceOverrides] = useState<Record<string,number>>({});
-  const priceFor = (key:string,fallback:number) => priceOverrides[key] ?? fallback;
   const [holds,setHolds] = useState<Record<string,"soldOut"|"paused"> | null>(null);
   const [catalogError,setCatalogError] = useState(false);
-  const [promotions,setPromotions] = useState<Record<string,{label:string;endsAt:number}>>({});
+  const [promotions,setPromotions] = useState<Record<string,{label:string;endsAt:number;priceCents?:number}>>({});
+  useEffect(() => {
+    const deadlines = Object.values(promotions).map(offer => offer.endsAt);
+    if (!deadlines.length) return;
+    const delay = Math.max(0, Math.min(...deadlines) - Date.now());
+    const timer = window.setTimeout(() => {
+      setPromotions(current => Object.fromEntries(Object.entries(current).filter(([,offer]) => offer.endsAt > Date.now())));
+    }, Math.min(delay, 2147483647));
+    return () => window.clearTimeout(timer);
+  }, [promotions]);
+  const priceFor = (key:string, fallback:number) => promotions[key]?.priceCents ?? priceOverrides[key] ?? fallback;
+  const customProducts = baseCustomProducts.map(item => ({
+    ...item, priceCents:priceFor("custom:"+item.id,item.priceCents),
+  }));
   const offerProps = (key:string) => ({
     saleState: holds ? holds[key] : "checking" as const,
     promotion: promotions[key],
@@ -647,7 +659,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   ];
   const geminiProducts = customProducts.filter(item => item.category.toLowerCase() === "gemini");
   const [selectedGemini, setSelectedGemini] = useState<(typeof customProducts)[number] | null>(null);
-  const monthly = isGemini ? selectedGemini : null;
+  const monthly = isGemini && selectedGemini ? geminiProducts.find(item => item.id === selectedGemini.id) ?? selectedGemini : null;
   const geminiPlanId = monthly ? "custom:" + monthly.id : geminiPro.id;
   const geminiThreePrice = priceFor(geminiPro.id, geminiEarlyPrice ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents);
   const claudeProducts = customProducts.filter(item => item.category.toLowerCase() === "claude");
@@ -974,12 +986,17 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     }
     setError("");
     orderRequestRef.current = "";
-    if (isGemini) setGeminiQuote(amountCents);
+    setQuotedPrice(amountCents);
     setStep("notice");
   }
 
   async function createOrder() {
     if (creatingOrder) return;
+    if (quotedPrice !== amountCents) {
+      setError("商品价格已变更，请核对最新金额后重新确认。");
+      setStep("details");
+      return;
+    }
     {
       setCreatingOrder(true);
       setError("");
@@ -994,7 +1011,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         let referralCode = temporaryReferral.current;
         if (!referralCode) { try { referralCode = storedReferralCode(sessionStorage); } catch { /* Storage may be disabled. */ } }
         const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, referralCode, planId: isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
-          expectedUnitPriceCents: isGemini ? geminiQuote : amountCents,
+          expectedUnitPriceCents: quotedPrice,
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
@@ -1284,11 +1301,11 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                       title={geminiPro.title}
                       logo="gemini.svg"
                       amountCents={geminiThreePrice}
-                      priceLabel={geminiEarlyPrice ? "早鸟价" : "正式价"}
+                      priceLabel={promotions[geminiPro.id]?.priceCents ? "优惠价" : geminiEarlyPrice ? "早鸟价" : "正式价"}
                       details={[
                         "3 个月 Gemini Pro · 支持反重力（Antigravity）",
                         "兑换可能排队或暂停接单 · 收码后 24 小时质保",
-                        holds?.[geminiPro.id] ? "恢复销售后可下单" : geminiOffer?.earlyBirdHeld ? "早鸟名额正在核款，可按正式价下单" :
+                        holds?.[geminiPro.id] ? "恢复销售后可下单" : promotions[geminiPro.id]?.priceCents ? "活动期间按优惠价结算" : geminiOffer?.earlyBirdHeld ? "早鸟名额正在核款，可按正式价下单" :
                           geminiEarlyRemaining === 0 ? "前 100 份早鸟已售完" :
                           !geminiEarlyPrice ? "当前剩余 " + geminiEarlyRemaining + " 份早鸟名额，本单按正式价" :
                           "前 100 份 ¥49，售满后 ¥120",
@@ -1527,7 +1544,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-          </> : step === "notice" ? <PurchaseNotice support={refContact} vibePayDirect={isVibePayCheckout} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} returnedFromAlipay={returnedOrderId === activeOrder.id} autoLaunchVibePay={freshOrderId === activeOrder.id} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </> : step === "notice" ? <PurchaseNotice support={refContact} vibePayDirect={isVibePayCheckout} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(quotedPrice * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} returnedFromAlipay={returnedOrderId === activeOrder.id} autoLaunchVibePay={freshOrderId === activeOrder.id} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
           </dialog>
         </section>
       </main>

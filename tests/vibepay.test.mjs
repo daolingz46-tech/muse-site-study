@@ -498,6 +498,18 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(orderReport.confirmed, true);
     assert.equal(orderReport.status, "processing");
 
+    await db.prepare("INSERT INTO product_promotions(productKey,label,endsAt,priceCents) VALUES('vietnamPlus30','优惠',?,8500)").bind(Date.now()+60000).run();
+    const discounted = await (await mf.dispatchFetch("https://musetoken.store/api/vibe-pay/product")).json();
+    assert.equal(discounted.products.vietnamPlus30.enabled,false);
+    const promoOrder = await postJson(mf,"/api/orders",{
+      product:"gpt",planId:"vietnamPlus30",expectedUnitPriceCents:8500,email:"promo@example.com",
+      method:"alipay",acceptedTerms:true,requestId:randomUUID(),paymentMode:"exact-cents",
+    });
+    const promoData=await promoOrder.json();
+    assert.equal(promoData.amountCents,8500);
+    assert.equal(promoData.vibePay,undefined);
+    await db.prepare("DELETE FROM product_promotions WHERE productKey='vietnamPlus30'").run();
+
     // 店主调价后（95 元 ≠ 90 元），自动停用 GPT Plus 的 Vibe Pay 并回退到普通扫码，防止错价收款（Muse 8 元不受影响）
     await db.prepare("INSERT INTO product_price_overrides(productKey,priceCents,updatedAt) VALUES('vietnamPlus30',9500,?)").bind(Date.now()).run();
     const mismatchStatus = await (await mf.dispatchFetch("https://musetoken.store/api/vibe-pay/product")).json();

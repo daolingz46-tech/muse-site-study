@@ -1,0 +1,1 @@
+ALTER TABLE product_promotions ADD COLUMN priceCents INTEGER CHECK(priceCents BETWEEN 1 AND 100000000);

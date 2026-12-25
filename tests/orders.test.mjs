@@ -2155,6 +2155,32 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.deepEqual((await catalog()).promotions,{});
   });
 
+  await t.test("优惠单价用于结算，结束后拒绝旧报价且保留已下单金额", async () => {
+    await db.prepare("DELETE FROM rate_limits").run();
+    const path = "/api/admin/product-promotion";
+    const key="museWarranty";
+    const offer={key,enabled:true,label:"限时优惠",priceCents:699,endsAt:Date.now()+60000};
+    for (const priceCents of [0,0.5,800,900]) {
+      assert.equal((await call(path,{...offer,priceCents},session)).status,400);
+    }
+    assert.equal((await call(path,offer,session)).status,200);
+    assert.equal((await call("/api/catalog/custom")).data.promotions[key].priceCents,699);
+    const order={product:"muse",planId:"warranty",expectedUnitPriceCents:699,quantity:2,
+      method:"wechat",email:"promo@example.com",acceptedTerms:true,requestId:randomUUID()};
+    const first=await call("/api/orders",order);
+    assert.equal(first.status,201);
+    assert.equal(first.data.amountCents,1398);
+    assert.equal((await call(path,{...offer,priceCents:599},session)).status,200);
+    assert.equal((await call("/api/orders",{...order,requestId:randomUUID()})).status,409);
+    assert.equal((await call("/api/orders",{...order,requestId:randomUUID(),expectedUnitPriceCents:599})).data.amountCents,1198);
+    await db.prepare("UPDATE product_promotions SET endsAt=1 WHERE productKey=?").bind(key).run();
+    assert.equal((await call("/api/orders",order)).data.amountCents,1398);
+    assert.equal((await call("/api/orders",{...order,requestId:randomUUID(),expectedUnitPriceCents:800})).data.amountCents,1600);
+    assert.equal((await call(path,offer,session)).status,200);
+    assert.equal((await call(path,{key,enabled:false},session)).status,200);
+    assert.equal((await call("/api/orders",{...order,requestId:randomUUID()})).status,409);
+  });
+
   await t.test("店主可在商品目录修改内置与自定义商品售价并同步前端、下单与代理端", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     assert.equal((await call("/api/admin/product-price",{key:"museOld",priceCents:1680})).status,401);
