@@ -135,7 +135,8 @@ function completion(order: StoreOrder, useOrderId = false) {
     : `订单已完成交付。如需帮助，请凭${useOrderId ? "订单号" : "订单码"}联系售后。` };
 }
 
-const shownDeliveries = new Set<string>();
+const paidMessage = "您已付款，请等待系统处理订单。";
+const shownNotices = new Set<string>();
 
 export function DeliveryContents({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -161,18 +162,19 @@ export function DeliveryContents({ text }: { text: string }) {
   </section>;
 }
 
-export function DeliveryNotice({ code, refLabel, title, message, children, summaryOnly = false }: {
-  code: string; refLabel?: string; title: string; message: string; children?: ReactNode; summaryOnly?: boolean;
+export function DeliveryNotice({ code, refLabel, title, message, children, summaryOnly = false, paymentId }: {
+  code: string; refLabel?: string; title: string; message: string; children?: ReactNode; summaryOnly?: boolean; paymentId?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = ref.current;
-    const key = (summaryOnly ? "muse-delivered:" : "muse-delivered-contents:") + code;
+    const key = paymentId ? "muse-paid:" + paymentId
+      : (summaryOnly ? "muse-delivered:" : "muse-delivered-contents:") + code;
     function show() {
-      if (!node?.isConnected || document.hidden || node.open || shownDeliveries.has(key)) return;
+      if (!node?.isConnected || document.hidden || node.open || shownNotices.has(key)) return;
       try { if (localStorage.getItem(key)) return; } catch { /* Private browsing */ }
       node.showModal();
-      shownDeliveries.add(key);
+      shownNotices.add(key);
       try { localStorage.setItem(key, "1"); } catch { /* In-memory fallback */ }
     }
     // Open after the parent checkout dialog enters the top layer.
@@ -182,7 +184,7 @@ export function DeliveryNotice({ code, refLabel, title, message, children, summa
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", show);
     };
-  }, [code, summaryOnly]);
+  }, [code, summaryOnly, paymentId]);
   return <dialog ref={ref} className="muse-dialog muse-delivery-notice" aria-label={title}
     onCancel={event => event.stopPropagation()}>
     <CircleCheck size={46} aria-hidden="true"/>
@@ -194,8 +196,8 @@ export function DeliveryNotice({ code, refLabel, title, message, children, summa
   </dialog>;
 }
 
-export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotify, onOrderUpdate }: {
-  order: StoreOrder; autoLaunchVibePay?: boolean; onBack: () => void; onNotify: (message: string) => void; onOrderUpdate: (order: StoreOrder) => void;
+export function OrderPayment({ order, returnedFromAlipay = false, autoLaunchVibePay = false, onBack, onNotify, onOrderUpdate }: {
+  order: StoreOrder; returnedFromAlipay?: boolean; autoLaunchVibePay?: boolean; onBack: () => void; onNotify: (message: string) => void; onOrderUpdate: (order: StoreOrder) => void;
 }) {
   const isMobile = useSyncExternalStore(subscribeNoop, getIsMobileDevice, () => false);
   const [remaining, setRemaining] = useState(() => Math.max(0, Math.ceil((order.expiresAt - Date.now()) / 1000)));
@@ -218,6 +220,10 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
   const quantity = order.quantity ?? 1;
   const expired = (order.status === "expired" || order.status === "cancelled") || (order.status === "pending" && remaining === 0);
   const canPay = order.status === "pending" && !expired;
+  const [showCashier, setShowCashier] = useState(false);
+  const [resumedCashier, setResumedCashier] = useState(false);
+  const confirmingReturn = (returnedFromAlipay || resumedCashier) && isVibePay && canPay && !showCashier;
+  const paid = Boolean(order.vibePay) && order.status === "processing";
   const awaitingAlipay = isVibePay && (canPay || expired);
   const showReview = awaitingAlipay && (expired || paymentError || order.vibePay?.checkFailed || order.expiresAt - remaining * 1000 - order.createdAt >= 60000);
   const [loadedDirectQr, setLoadedDirectQr] = useState("");
@@ -281,7 +287,6 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
       if (forceVerify && isVibePay) {
         if (merged.status === "processing" || merged.status === "complete") {
           setQrOpen(false);
-          onNotify("支付宝已确认收款，订单进入处理中");
         } else {
           setPaymentError("暂未收到支付宝确认。已扣款请勿重复支付，可提交到账核查。");
         }
@@ -289,12 +294,21 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
     }
     catch (e) { if (!silent || isVibePay) setPaymentError(e instanceof Error ? e.message : "查询失败，请稍后重试"); }
     finally { inFlight.current = false; if (!silent) setRefreshing(false); }
-  }, [order.id, order.token, order.vibePay, isVibePay, onOrderUpdate, onNotify, reporting]);
+  }, [order.id, order.token, order.vibePay, isVibePay, onOrderUpdate, reporting]);
   useEffect(() => {
     if (order.status === "complete") return;
     const waiting = order.status === "reported" || order.status === "processing" || (isVibePay && order.status === "pending");
     const timer = window.setInterval(() => { if (!document.hidden) void refresh(false, true); }, isVibePay && order.status === "pending" ? 4000 : waiting ? 3000 : 15000);
-    const visible = () => { if (!document.hidden) void refresh(isVibePay && order.status === "pending", true); }; document.addEventListener("visibilitychange", visible);
+    const visible = () => {
+      if (document.hidden) return;
+      const verify = isVibePay && order.status === "pending";
+      if (verify && autoLaunchedRef.current) {
+        setResumedCashier(true);
+        setShowCashier(false);
+      }
+      void refresh(verify, true);
+    };
+    document.addEventListener("visibilitychange", visible);
     window.addEventListener("pageshow", visible);
     return () => {
       window.clearInterval(timer);
@@ -330,14 +344,18 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
   return <div className="muse-order-stage muse-step">
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" onClick={onBack}><ArrowLeft size={15}/> 返回商品</button>
-      <div className="muse-payment-summary"><h1 id="muse-checkout-title">{canPay ? "支付订单" : (isVibePay && order.status === "processing" ? "正在处理中" : customerOrderStatus[order.status === "pending" ? "expired" : order.status])}</h1><p>{order.title}{quantity > 1 && ` × ${quantity} 份`}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
+      <div className="muse-payment-summary"><h1 id="muse-checkout-title">{confirmingReturn ? "正在确认付款" : canPay ? "支付订单" : paid ? "已付款，处理中" : customerOrderStatus[order.status === "pending" ? "expired" : order.status]}</h1><p>{order.title}{quantity > 1 && ` × ${quantity} 份`}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
       {canPay && !isVibePay && <div className="muse-remark-box">
         <strong>商品合计 ¥{formatMoney(order.amountCents)} + 订单尾数 ¥{formatMoney(order.feeCents)}</strong>
         <p>请准确支付 ¥{total}，包括小数部分，无需备注。超时后请勿付款。</p>
       </div>}
-      {canPay && (isVibePay ? (mobileCashier ? <>
+      {confirmingReturn && <div className="muse-remark-box" role="status">
+        <p>正在向支付宝确认付款结果。已扣款请勿重复支付。</p>
+        <button type="button" className="history-action" onClick={() => setShowCashier(true)}>尚未付款，查看付款方式</button>
+      </div>}
+      {canPay && !confirmingReturn && (isVibePay ? (mobileCashier ? <>
         {order.vibePay?.purchaseUrl && <a
           className="muse-primary muse-alipay-cta"
           href={order.vibePay.purchaseUrl}
@@ -347,7 +365,7 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
           <span>打开支付宝付款</span>
           <ArrowUpRight size={16}/>
         </a>}
-        <p className="muse-vibepay-tip">付款完成后，系统将自动确认收款。</p>
+        <p className="muse-vibepay-tip">付款后如未自动返回，请点支付宝的「返回商家」或切回本页。</p>
 
         <p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p>
         {vibeQrCard && <details className="muse-vibepay-fallback"><summary>无法跳转？展开支付宝付款码</summary>{vibeQrCard}</details>}
@@ -364,6 +382,7 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
       </div>}
       {!canPay && <div className="muse-status-message" role="status">
         {order.status === "reported" ? <><Clock3/><p>付款信息已提交，请勿重复付款。{orderHandlingTime}。</p></>
+          : paid ? <><CircleCheck/><p>{paidMessage}发货后请在此查看卡密，并留意下单邮箱。</p></>
           : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "订单处理中，请留意发货通知，或联系售后查询进度。" : "正在处理中，预计 10 分钟内完成交付。发货后卡密将自动弹出并同步发送至邮箱。"}</p></>
           : order.status === "complete" ? <><CircleCheck/><p>{completion(order, isVibePay).message}</p></>
           : <><Clock3/><p>{isVibePay ? "付款窗口已关闭。已扣款请提交到账核查，切勿重复付款。" : "若已付款，请提交付款信息并联系售后核查，请勿重复付款。尚未付款可重新下单。"}</p></>}
@@ -383,6 +402,8 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
       {expired && <><button className="muse-primary" type="button" onClick={onBack}>重新下单</button>{!isVibePay && <button className="muse-report-button" type="button" disabled={reporting} onClick={() => void report()}>我已付款，提交核查</button>}</>}
       <p className="muse-order-footnote">保存订单链接，可随时查看进度。{order.support ? `联系售后时请提供${isVibePay ? "订单号" : "订单码"}。` : "遇到问题联系 QQ："+supportQQ+"。"}</p>
     </div>
+    {paid && <DeliveryNotice paymentId={order.id} code={order.code} refLabel={order.title}
+      title="付款成功" message={paidMessage}/>}
     {order.status === "complete" && <DeliveryNotice code={order.code} refLabel={isVibePay ? `订单号 ${order.id}` : undefined} summaryOnly={!resolvedDeliveryText} {...completion(order, isVibePay)}>
       {resolvedDeliveryText && <DeliveryContents text={resolvedDeliveryText}/>}
     </DeliveryNotice>}

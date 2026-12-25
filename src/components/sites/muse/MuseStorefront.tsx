@@ -316,7 +316,7 @@ function DeviceSavedOrders({
       const detail = loadedMap[saved.id];
       const isVibe = Boolean(detail?.vibePay);
       const statusText = detail
-        ? (isVibe && detail.status === "processing" ? "正在处理中" : customerOrderStatus[detail.status])
+        ? (isVibe && detail.status === "processing" ? "已付款，处理中" : customerOrderStatus[detail.status])
         : "读取状态中…";
       const deliveredText = detail && detail.status === "complete" ? orderDeliveryText(detail) : "";
       return <article key={saved.id} className="device-order-card">
@@ -518,6 +518,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const [quantity, setQuantity] = useState(1);
   const [activeOrder, setActiveOrder] = useState<StoreOrder | null>(null);
   const [freshOrderId, setFreshOrderId] = useState("");
+  const [returnedOrderId, setReturnedOrderId] = useState("");
   const [error, setError] = useState("");
   const [hasAnnouncement, setHasAnnouncement] = useState(false);
   useEffect(() => {
@@ -1036,14 +1037,20 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     let disposed = false;
     queueMicrotask(() => { if (!disposed) setSavedOrders(readSavedOrders()); });
     const load = () => {
-      const params = new URLSearchParams(window.location.hash.slice(1));
+      const requestedHash = window.location.hash;
+      const params = new URLSearchParams(requestedHash.slice(1));
       const id = params.get("order") || params.get("o");
       const tb = params.get("tb");
       const token = params.get("token") || (tb ? base64UrlToHex(tb) : "") || (id ? readSavedOrders().find(r => r.id === id)?.token ?? "" : "");
       const vibeReturn = params.get("vibepay") === "return" || Boolean(params.get("o") && tb);
       if (!id || !token) return;
+      if (vibeReturn) {
+        setReturnedOrderId(id);
+        notify("正在确认支付宝付款结果，请勿重复付款。");
+      }
       void lookupStoreOrder(id, token, vibeReturn).then(order => {
-        if (disposed) return;
+        if (disposed || window.location.hash !== requestedHash) return;
+        if (vibeReturn) notify("");
         openOrder(order);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
       }).catch(cause => { if (!disposed) notify(cause instanceof Error ? cause.message : "订单链接无法打开"); });
@@ -1520,7 +1527,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-          </> : step === "notice" ? <PurchaseNotice support={refContact} vibePayDirect={isVibePayCheckout} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} autoLaunchVibePay={freshOrderId === activeOrder.id} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </> : step === "notice" ? <PurchaseNotice support={refContact} vibePayDirect={isVibePayCheckout} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(geminiQuote * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} returnedFromAlipay={returnedOrderId === activeOrder.id} autoLaunchVibePay={freshOrderId === activeOrder.id} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
           </dialog>
         </section>
       </main>
