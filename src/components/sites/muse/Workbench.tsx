@@ -1161,7 +1161,7 @@ function PromotionEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>voi
     <form onSubmit={e=>{e.preventDefault();void save(true);}}><fieldset disabled={busy}>
       <label>促销文案<input name="label" required maxLength={10} defaultValue={item.promotion?.label ?? "限时优惠"}/></label>
       <label>截止时间（本机时间）<input name="end" type="datetime-local" required defaultValue={end ? new Date(end.getTime()-end.getTimezoneOffset()*60000).toISOString().slice(0,16) : ""}/></label>
-      <small>保存后展示香槟金流光与促销文案，到期自动隐藏。开启和结束均不改变售价，请单独修改售价。</small>
+      <small>保存后展示金色渐变背景与促销文案，到期自动隐藏。开启和结束均不改变售价，请单独修改售价。</small>
       {error && <p role="alert">{error}</p>}
     </fieldset><footer>
       {item.promotion && <button type="button" disabled={busy} onClick={()=>void save(false)}>结束优惠</button>}

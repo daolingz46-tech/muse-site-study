@@ -77,24 +77,26 @@ function GridGreeting({ count }: { count: number }) {
   return count === 3 ? <RamGreeting /> : null;
 }
 
-function PromotionBadge({label,endsAt}:{label:string;endsAt:number}) {
-  const [now,setNow] = useState(Date.now);
-  useEffect(()=>{
-    const timer = window.setInterval(()=>setNow(Date.now()),1000);
-    return ()=>window.clearInterval(timer);
-  },[]);
-  const seconds = Math.ceil((endsAt-now)/1000);
-  if (seconds <= 0) return null;
+function usePromotionTime(endsAt?: number) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!endsAt) return;
+    const tick = () => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= endsAt) window.clearInterval(timer);
+    };
+    const timer = window.setInterval(tick, 1000);
+    tick();
+    return () => window.clearInterval(timer);
+  }, [endsAt]);
+  if (!endsAt || endsAt <= now) return null;
+  const seconds = Math.ceil((endsAt - now) / 1000);
   const end = new Date(endsAt);
   const remaining = seconds > 86400
-    ? end.toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+" 截止"
-    : "剩余 "+[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,"0")).join(":");
-  return <>
-    <svg className="promo-rim" aria-hidden="true">
-      {[32,24,14,6,2].map(length=><rect key={length} rx="19" pathLength="100" strokeDasharray={length+" "+(100-length)}/>)}
-    </svg>
-    <span className="promo-strip"><b>{label}</b><time dateTime={end.toISOString()}>{remaining}</time></span>
-  </>;
+    ? end.toLocaleString("zh-CN", {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}) + " 截止"
+    : "剩余 " + [Math.floor(seconds/3600), Math.floor(seconds/60)%60, seconds%60].map(n => String(n).padStart(2,"0")).join(":");
+  return <time dateTime={end.toISOString()}>{remaining}</time>;
 }
 
 function ProductOfferCard({ promotion, title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, pausedLabel, onChoose, children }: ProductOfferCardProps) {
@@ -104,21 +106,23 @@ function ProductOfferCard({ promotion, title, logo, amountCents, priceLabel, rec
     status = undefined;
     scarce = recommended = false;
   }
-  const className = "muse-offer" + (limited ? " is-limited" : "");
+  const promoTime = usePromotionTime(unavailable ? undefined : promotion?.endsAt);
+  const className = "muse-offer" + (limited ? " is-limited" : "") + (promoTime ? " is-promoted" : "");
   return <article className={className} data-sale={saleState} onPointerMove={updateCardSpotlight} onPointerLeave={resetCardSpotlight}>
-    {promotion && !saleState && !unavailable && <PromotionBadge {...promotion}/>}
     <span className="muse-offer-spotlight" aria-hidden="true" />
     <span className="muse-offer-brand">
       <Image src={assetBase + "/sites/muse/" + logo} width={logo === "mail-com.svg" ? 64 : 36} height={36} alt="" />
       <span>{title}{recommended && <span className="muse-recommend">推荐</span>}</span>
-      <span className={scarce ? "muse-offer-badge is-scarce" : "muse-offer-badge"}>{badge ?? (scarce ? "市场稀缺" : "余量充足")}</span>
+      <span className={scarce && !promoTime ? "muse-offer-badge is-scarce" : "muse-offer-badge"}>{promoTime ? promotion?.label : badge ?? (scarce ? "市场稀缺" : "余量充足")}</span>
     </span>
     <span className="muse-offer-price">
       <strong>¥{formatMoney(amountCents).replace(/\.00$/, "")}</strong>
       {priceLabel && <span>{priceLabel}</span>}
     </span>
     <div className="muse-offer-details">{details.map(detail => <span key={detail}>{detail}</span>)}{children}</div>
-    {(status || sales) && <span className="muse-offer-meta">
+    {(status || sales || promoTime) && <span className="muse-offer-meta">
+      {promoTime && (badge || scarce) && <span>{badge ?? "市场稀缺"}</span>}
+      {promoTime}
       {status && <span>{status}</span>}
       {sales && <span className="muse-offer-sales">{sales}</span>}
     </span>}

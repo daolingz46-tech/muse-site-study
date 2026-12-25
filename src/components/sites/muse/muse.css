@@ -1560,38 +1560,22 @@ html .muse-storefront .muse-showcase[data-gemini] .muse-offer .muse-product-summ
 
 .muse-subpanel-frame > [data-previous] .muse-showcase .spring-greeting i { animation: none; }
 
-/* Active product promotion */
-.muse-showcase .muse-offer:has(.promo-strip) {
-  border-color: #d6a452;
-  background: linear-gradient(115deg,#fff5db,#fff 62%,#fff9ee);
-  box-shadow: 0 5px 17px #c28a2520;
-  padding-top: 48px;
+/* Match the spring limited edition card in both storefront skins. */
+.muse-storefront .muse-showcase .muse-offer.is-promoted {
+  background: radial-gradient(ellipse at 100% 0%, #ffe2a6, transparent 66%), linear-gradient(120deg, #fff, #fff7e6);
+  border-color: #f3c074;
 }
-.muse-offer:has(.promo-strip) .muse-offer-spotlight { display:none }
-.muse-offer .promo-strip {
-  position:absolute; inset:12px 15px auto;
-  display:flex; align-items:center; justify-content:space-between; gap:4px;
-  color:#79521b; font-size:12px; font-variant-numeric:tabular-nums;
+.muse-offer.is-promoted .muse-offer-spotlight,
+.muse-offer.is-promoted .muse-offer-badge::after { display: none; }
+.muse-showcase .muse-offer.is-promoted .muse-offer-badge {
+  background: linear-gradient(115deg, #b35612, #d58213);
+  box-shadow: 0 3px 12px #d3821e33;
+  color: white;
+  padding: 5px 12px;
+  max-width: 42%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
-.promo-strip b {
-  border-radius:8px; padding:4px 9px; background:linear-gradient(110deg,#785322,#aa6814);
-  color:white; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-}
-.promo-strip time { flex:none; font-weight:600 }
-.muse-showcase .muse-offer:has(.promo-strip) .muse-offer-price strong { color:#bc4326 }
-.muse-offer .promo-rim {
-  position:absolute; inset:0; width:100%; height:100%; pointer-events:none;
-  fill:none; overflow:visible; stroke-linecap:round; stroke-width:2.6px;
-}
-.promo-rim rect {
-  width:100%; height:100%; stroke:#ecaa62;
-  animation:champagne-glow 4.5s linear infinite;
-}
-.promo-rim rect:nth-child(2) { stroke:#b27426 }
-.promo-rim rect:nth-child(3) { stroke:#ffbb36; filter:drop-shadow(0 0 4px #eb9e23) }
-.promo-rim rect:nth-child(4) { stroke:#ffe493 }
-.promo-rim rect:last-child { stroke:white }
-@keyframes champagne-glow { to { stroke-dashoffset:-100 } }
-@media (prefers-reduced-motion:reduce) {
-  .promo-rim rect { animation:none }
-}
+.is-promoted .muse-offer-meta { flex-wrap: wrap; }
+.is-promoted .muse-offer-meta time { color: #79521b; font-variant-numeric: tabular-nums; }
