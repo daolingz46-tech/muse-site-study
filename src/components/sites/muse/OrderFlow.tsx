@@ -116,10 +116,8 @@ function completion(order: StoreOrder, useOrderId = false) {
   const method = order.delivery && "method" in order.delivery ? order.delivery.method : null;
   if (order.product === "muse-token" && method !== "email")
     return { title: "充值成功", message: "请登录你的账号查看余额。" };
-  if (order.deliveryText)
+  if (order.deliveryText || (order.delivery && "email" in order.delivery))
     return { title: "发货成功", message: "卡密已同步发至下单邮箱，也可在下方一键复制。" };
-  if (order.delivery && "email" in order.delivery)
-    return { title: "发货成功", message: "交付资料已显示在订单详情中，请妥善保存。" };
   return { title: "发货成功", message: method === "email"
     ? "交付邮件已发至下单邮箱，请检查收件箱和垃圾邮件。"
     : `订单已完成交付。如需帮助，请凭${useOrderId ? "订单号" : "订单码"}联系售后。` };
@@ -295,10 +293,14 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
       onError={() => { if (directVibeQrImg) setDirectQrFailed(directVibeQrImg); }}/>
     <p>{isMobile ? "若未自动拉起支付宝，可长按或截图用支付宝扫一扫" : "请使用手机支付宝扫一扫完成付款，付完自动确认"}</p>
   </div> : null;
+  const resolvedDeliveryText = order.deliveryText
+    || (order.delivery && "email" in order.delivery
+      ? `账号邮箱：${order.delivery.email}\n密码：${order.delivery.password}\n接码链接：${order.delivery.codeUrl}`
+      : "");
   return <div className="muse-order-stage muse-step">
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" onClick={onBack}><ArrowLeft size={15}/> 返回商品</button>
-      <div className="muse-payment-summary"><h1 id="muse-checkout-title">{canPay ? "支付订单" : customerOrderStatus[order.status === "pending" ? "expired" : order.status]}</h1><p>{order.title}{quantity > 1 && ` × ${quantity} 份`}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
+      <div className="muse-payment-summary"><h1 id="muse-checkout-title">{canPay ? "支付订单" : (isVibePay && order.status === "processing" ? "正在处理中" : customerOrderStatus[order.status === "pending" ? "expired" : order.status])}</h1><p>{order.title}{quantity > 1 && ` × ${quantity} 份`}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
       {canPay && !isVibePay && <div className="muse-remark-box">
@@ -328,7 +330,7 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
         {order.status === "reported" ? <><Clock3/><p>付款信息已提交，请勿重复付款。{orderHandlingTime}。</p></>
           : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "商品暂时缺货，交付可能延迟。请留意订单进度，或联系售后查询。" : "正在处理中，预计 10 分钟内完成交付。发货后卡密将自动弹出并同步发送至邮箱。"}</p></>
           : order.status === "complete" ? <><CircleCheck/><p>{completion(order, isVibePay).message}</p></>
-          : <><Clock3/><p>若已付款，请提交付款信息并联系售后核查，请勿重复付款。尚未付款可重新下单。</p></>}
+          : <><Clock3/><p>{isVibePay ? "订单已超时。若已完成支付宝付款，系统会自动确认到账；尚未付款可重新下单。" : "若已付款，请提交付款信息并联系售后核查，请勿重复付款。尚未付款可重新下单。"}</p></>}
       </div>}
       {order.support ? <SupportContact contact={order.support}/> : (order.status === "reported" || order.status === "processing") && <div className="muse-token-notice">
         <strong>联系售后</strong>
@@ -342,11 +344,11 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
       <div className="muse-order-tools"><button type="button" onClick={() => void copy(order.id)}><Copy size={15}/>复制订单编号（单独可查）</button></div>
       <div className="muse-order-tools"><button type="button" disabled={refreshing} onClick={() => void refresh(isVibePay)}><RefreshCw size={14}/>{refreshing ? "查询中…" : isVibePay ? "核验支付宝收款状态" : "刷新订单状态"}</button></div>
       {paymentError && <p className="muse-error" role="alert">{paymentError}</p>}
-      {expired && <><button className="muse-primary" type="button" onClick={onBack}>重新下单</button><button className="muse-report-button" type="button" disabled={reporting} onClick={() => void report()}>我已付款，提交核查</button></>}
+      {expired && <><button className="muse-primary" type="button" onClick={onBack}>重新下单</button>{!isVibePay && <button className="muse-report-button" type="button" disabled={reporting} onClick={() => void report()}>我已付款，提交核查</button>}</>}
       <p className="muse-order-footnote">保存订单链接，可随时查看进度。{order.support ? `联系售后时请提供${isVibePay ? "订单号" : "订单码"}。` : "遇到问题联系 QQ："+supportQQ+"。"}</p>
     </div>
-    {order.status === "complete" && <DeliveryNotice code={order.code} refLabel={isVibePay ? `订单号 ${order.id}` : undefined} summaryOnly={!order.deliveryText} {...completion(order, isVibePay)}>
-      {order.deliveryText && <DeliveryContents text={order.deliveryText}/>}
+    {order.status === "complete" && <DeliveryNotice code={order.code} refLabel={isVibePay ? `订单号 ${order.id}` : undefined} summaryOnly={!resolvedDeliveryText} {...completion(order, isVibePay)}>
+      {resolvedDeliveryText && <DeliveryContents text={resolvedDeliveryText}/>}
     </DeliveryNotice>}
     {qrOpen && canPay && !isVibePay && <dialog ref={qrDialog} className="muse-dialog muse-payment-dialog" aria-labelledby="qr-title" onCancel={() => setQrOpen(false)}>
       <button className="muse-dialog-x" type="button" aria-label="关闭收款码" onClick={() => setQrOpen(false)}><X size={18}/></button>
