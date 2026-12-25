@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>卡密大王 · 限时特惠预览</title>
+<style>
+*{box-sizing:border-box}
+body{--a:#6344ed;--b:#3284ff;--c:#14daff;--d:#ef69d8;--t:#f2efff;--ink:#191e31;margin:0;background:linear-gradient(145deg,#fff,#f6f8fd);color:var(--ink);font:14px Arial,"Microsoft YaHei",sans-serif;min-height:100vh}
+body[data-theme=gold]{--a:#785322;--b:#d28a27;--c:#ffe493;--d:#ecaa62;--t:#fff6df}
+body[data-theme=fire]{--a:#ce3425;--b:#ff762c;--c:#ffc021;--d:#ff5186;--t:#fff0e7}
+button{border:0;background:none;cursor:pointer;color:inherit;font:inherit;padding:0}
+header,nav,.line,footer,.price,.clock,.brand{display:flex;align-items:center;gap:10px}
+header,.line,footer{justify-content:space-between}
+header{height:78px;border-bottom:1px solid #e8eaf3;padding:0 5vw;background:#fffd}
+.brand{font-size:19px;font-weight:800}
+.brand img{width:34px;height:34px;object-fit:contain;border-radius:10px}
+nav{gap:2px;background:#edf0f6;border-radius:12px;padding:4px}
+nav button{font-size:13px;padding:9px 17px;border-radius:9px;color:#61687b}
+nav [aria-pressed=true]{color:var(--a);box-shadow:0 2px 6px #1e284b16;background:white;font-weight:bold}
+main{display:grid;grid-template-columns:1fr 510px;max-width:1140px;margin:auto;padding:50px 30px;align-items:center;min-height:calc(100vh - 78px)}
+aside{text-align:center;position:relative;isolation:isolate;margin-right:40px}
+.orbit{position:relative;display:grid;place-items:center;height:320px;background:radial-gradient(ellipse closest-side,color-mix(in srgb,var(--b) 17%,transparent),transparent)}
+.orbit:before,.orbit:after{position:absolute;content:"";width:87%;height:42%;border:1px solid color-mix(in srgb,var(--a) 16%,transparent);border-radius:100%;transform:rotate(-22deg);z-index:-1}
+.orbit:after{transform:rotate(22deg)}
+.orbit img{width:245px;filter:drop-shadow(0 25px 22px color-mix(in srgb,var(--a) 22%,transparent))}
+h1{font-size:44px;letter-spacing:-2px;margin:10px 0}
+aside p{color:#727b90;letter-spacing:2px}
+section{background:white;border:1px solid #e7eaf2;border-radius:27px;padding:30px;box-shadow:0 22px 65px #1528580d}
+h2{font-size:21px;letter-spacing:-.6px;margin:0;display:flex;align-items:center;gap:8px}
+h2 svg{fill:var(--a);width:20px}
+.clock{font-size:12px;color:#626979;gap:4px}
+time{display:flex;align-items:center;gap:4px;color:var(--a);font-weight:bold}
+time b{padding:5px;background:var(--t);border-radius:6px;font-size:14px}
+.plan{display:block;width:100%;position:relative;border-radius:16px;border:1px solid #e3e6ef;padding:17px;text-align:left;transition:transform .25s,box-shadow .25s}
+.plan[aria-pressed=true]{border-color:var(--a);box-shadow:0 0 0 1px var(--a)}
+.deal{border:0;margin:26px 0 21px;padding:27px 20px 18px;background:linear-gradient(112deg,var(--t),white 62%,color-mix(in srgb,var(--b) 7%,white));box-shadow:0 6px 22px var(--t)}
+.deal[aria-pressed=true]{box-shadow:0 6px 24px var(--t),inset 0 0 0 1px var(--a)}
+.rim{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;fill:none;stroke-linecap:round;stroke-width:2.6}
+.rim rect{width:100%;height:100%}.rim .base{stroke:var(--a);stroke-opacity:.36;stroke-width:1.5}
+.rim rect:not(.base){animation:run 4.5s linear infinite;stroke-dasharray:var(--length) calc(100 - var(--length));stroke:var(--color)}
+.rim .halo{filter:blur(4px);stroke-width:6;opacity:.65}
+@keyframes run{to{stroke-dashoffset:-100}}
+.tag{position:absolute;top:-12px;left:17px;color:white;background:linear-gradient(110deg,var(--a),var(--b));padding:5px 13px;font-size:12px;font-weight:bold;border-radius:9px;overflow:hidden}
+.tag:after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,#fff8,transparent 70%);animation:shine 6s infinite}
+@keyframes shine{0%,65%{transform:translateX(-110%)}88%,100%{transform:translateX(110%)}}
+strong{font-size:16px}
+small{display:block;font-size:12px;color:#6c7488;margin-top:6px}
+.price{margin-top:14px;color:#e13a50}
+.price strong{font-size:32px;letter-spacing:-1px}
+.price strong span{font-size:18px}
+del{color:#81879a}
+em{font-size:12px;background:#ffebed;border-radius:7px;padding:4px 7px;font-style:normal;font-weight:bold}
+i{width:19px;height:19px;border:1px solid #ccd1df;border-radius:100%;display:grid;place-items:center;font-style:normal;flex:none}
+[aria-pressed=true] i{color:white;border-color:var(--a);background:var(--a)}
+[aria-pressed=true] i:before{content:"✓";font-size:13px}
+h3{font-size:13px;color:#72798d;font-weight:500;margin:0 0 10px}
+.plan+.plan{margin-top:10px}
+.amount{margin-left:auto;font-size:18px;font-weight:bold;white-space:nowrap}
+footer{border-top:1px solid #edf0f5;margin-top:22px;padding-top:20px}
+output{display:block;font-size:23px;font-weight:bold;margin-top:3px}
+.action{background:var(--ink);color:white;border-radius:12px;font-weight:bold;padding:15px 26px}
+.note{text-align:center;margin:16px 0 0;color:#747d90;font-size:12px}
+@media(hover:hover){.plan:hover{transform:translateY(-3px);box-shadow:0 9px 24px var(--t)}.deal:hover .halo{opacity:1}.action:hover{background:var(--a)}}
+@media(max-width:900px){
+main{display:block;max-width:550px;padding:22px 14px;min-height:0}
+aside{display:flex;align-items:center;gap:10px;margin:0 0 16px 8px}
+.orbit,.orbit img{width:44px;height:44px}
+.orbit:before,.orbit:after,aside p{display:none}
+h1{font-size:23px;letter-spacing:-1px}
+header{height:64px;padding:0 14px}
+.brand{font-size:15px;gap:5px}.brand img{width:25px;height:25px}
+nav button{font-size:12px;padding:8px}
+section{padding:22px 16px;border-radius:21px}
+h2{font-size:17px;gap:4px}h2 svg{width:16px}
+.plan{padding:15px 12px}.deal{padding:24px 14px 12px}
+strong,.amount{font-size:14px}.price{gap:7px}.price strong{font-size:27px}
+.action{padding:14px 18px}
+}
+@media(max-width:365px){.brand img,.clock span{display:none}nav button{padding:7px 5px}.price{flex-wrap:wrap}.line{gap:5px}}
+@media(prefers-reduced-motion:reduce){.rim use,.tag:after{animation:none}.plan{transition:none}.plan:hover{transform:none}}
+</style>
+<header>
+<div class="brand"><img src="/public/sites/muse/store-logo.png" alt="">卡密大王</div>
+<nav aria-label="流光配色">
+<button aria-pressed="true" data-mode="aurora">极光蓝紫</button>
+<button aria-pressed="false" data-mode="gold">香槟金</button>
+<button aria-pressed="false" data-mode="fire">熔岩橙</button>
+</nav>
+</header>
+<main>
+<aside><div class="orbit"><img src="/public/sites/muse/glass/openai-mark.webp" alt=""></div>
+<h1>ChatGPT</h1><p>核款发货 · 邮箱交付 · 售后支持</p></aside>
+<section>
+<div class="line">
+<h2><svg viewBox="0 0 20 24" aria-hidden="true"><path d="M12 0 1 14h7l-1 10L19 9h-8z"/></svg>限时特惠</h2>
+<div class="clock"><span>距结束</span><time><b>00</b>:<b>00</b>:<b>00</b></time></div>
+</div>
+<button class="plan deal" aria-pressed="true" data-price="29.90">
+<svg class="rim" aria-hidden="true">
+<rect rx="16" pathLength="100" class="base" />
+<rect rx="16" pathLength="100"  class="halo" style="--length:28;--color:var(--b)"/>
+<rect rx="16" pathLength="100"  style="--length:35;--color:var(--d)"/>
+<rect rx="16" pathLength="100"  style="--length:27;--color:var(--a)"/>
+<rect rx="16" pathLength="100"  style="--length:17;--color:var(--b)"/>
+<rect rx="16" pathLength="100"  style="--length:8;--color:var(--c)"/>
+<rect rx="16" pathLength="100"  style="--length:2;--color:white"/>
+</svg>
+<span class="tag">限时优惠 · 6 折</span>
+<span class="line"><strong>ChatGPT Plus 个人独享</strong><i></i></span>
+<small>成品账号 · 30 天订阅</small>
+<span class="price"><strong><span>¥ </span>29.90</strong><del>¥49.90</del><em>立省 ¥20</em></span>
+</button>
+<h3>其他套餐</h3>
+<button class="plan" aria-pressed="false" data-price="19.90"><span class="line"><span><strong>Plus 短期体验</strong><small>个人独享 · 15 天</small></span><span class="amount">¥19.90</span><i></i></span></button>
+<button class="plan" aria-pressed="false" data-price="49.90"><span class="line"><span><strong>Plus 订阅代充</strong><small>自有账号 · 1 个月</small></span><span class="amount">¥49.90</span><i></i></span></button>
+<footer><div>合计<output>¥29.90</output></div><button class="action">立即抢购　→</button></footer>
+<p class="note" role="status">设计预览 · 价格与倒计时均为演示，不会下单</p>
+</section>
+</main>
+<script>
+const find = selector => document.querySelector(selector)
+const note = find('.note').textContent
+function choose(selector, onSelect) {
+  const options = document.querySelectorAll(selector)
+  for (const option of options) option.onclick = () => {
+    for (const item of options) item.setAttribute('aria-pressed', String(item === option))
+    onSelect(option)
+  }
+}
+choose('nav button', button => document.body.dataset.theme = button.dataset.mode)
+choose('.plan', button => {
+  find('output').textContent = '¥' + button.dataset.price
+  find('.action').textContent = button.matches('.deal') ? '立即抢购　→' : '立即购买　→'
+  find('.note').textContent = note
+})
+find('.action').onclick = () => {
+  find('.note').textContent = '模拟确认 · ' + find('.plan[aria-pressed=true] strong').textContent + ' ' + find('output').textContent + '（未下单）'
+}
+for (const event of ['pointerenter','pointerleave']) {
+  find('.deal').addEventListener(event, () => {
+    for (const effect of find('.rim').getAnimations({subtree:true})) {
+      effect.updatePlaybackRate(event === 'pointerenter' ? 1.8 : 1)
+    }
+  })
+}
+function tick(){
+  const now = new Date()
+  const left = Math.floor((new Date(now).setHours(24,0,0,0) - now)/1000)
+  const values = [Math.floor(left/3600),Math.floor(left/60)%60,left%60]
+  document.querySelectorAll('time b').forEach((item,index) => {
+    item.textContent = String(values[index]).padStart(2,'0')
+  })
+}
+tick()
+setInterval(tick,1000)
+</script>
+</html>
