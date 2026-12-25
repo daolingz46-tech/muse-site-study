@@ -615,6 +615,9 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
 }
 function cookie(request: Request) { return request.headers.get("Cookie")?.match(/(?:^|;\s*)muse_admin=([a-f0-9]{64})(?:;|$)/)?.[1] || ""; }
 function adminSession(request: Request) { return cookie(request) || request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] || ""; }
+const workbenchSessionSeconds = 30 * 24 * 60 * 60;
+function workbenchExpiry() { return Date.now() + workbenchSessionSeconds * 1000; }
+
 function cookieHeader(request: Request, value: string, age: number) { const secure = new URL(request.url).protocol === "https:"; return `muse_admin=${value}; HttpOnly; SameSite=Lax; Path=/api/admin; Max-Age=${age}${secure ? "; Secure" : ""}`; }
 async function requireAdmin(env: Env, request: Request) {
   const session = adminSession(request);
@@ -824,7 +827,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   if (path === "/api/agent/login-mode" && request.method === "GET") return json({sms:smsEnabled});
   function signedIn(session: string) {
     const secure=new URL(request.url).protocol === "https:";
-    return json({ok:true},200,{"Set-Cookie":`agent_session=${session}; HttpOnly; SameSite=${secure?"None":"Lax"}; Path=/api/agent; Max-Age=28800${secure?"; Secure":""}`});
+    return json({ok:true},200,{"Set-Cookie":`agent_session=${session}; HttpOnly; SameSite=${secure?"None":"Lax"}; Path=/api/agent; Max-Age=${workbenchSessionSeconds}${secure?"; Secure":""}`});
   }
   if (smsEnabled && (path === "/api/agent/login-code" || path === "/api/agent/phone-login") && request.method === "POST") {
     const send = path.endsWith("login-code");
@@ -842,7 +845,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
       SELECT ?,a.id,? FROM active_agent_links a JOIN agent_phones p ON p.agentId=a.id
       JOIN agent_credentials c ON c.agentId=a.id AND c.salt=p.salt
       WHERE p.agentId=? AND p.revision=? AND p.phoneHash=?`)
-      .bind(await hash(session),Date.now()+28800000,account.agentId,account.revision,key).run();
+      .bind(await hash(session),workbenchExpiry(),account.agentId,account.revision,key).run();
     if (!created.meta.changes) throw new HttpError(401,"账号状态已变更，请重新登录");
     return signedIn(session);
   }
@@ -854,7 +857,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     const candidate=await deriveAgentPassword(password,agent?.salt || "0".repeat(32),agent?.iterations || 100000);
     if (!agent || !same(candidate,agent.passwordHash)) throw new HttpError(401,"代理账号或密码不正确");
     const session=await hash(crypto.randomUUID()+crypto.randomUUID());
-    const inserted=await env.DB.prepare("INSERT INTO agent_sessions(hash,agentId,expiresAt) SELECT ?,id,? FROM agents WHERE id=? AND status='active' AND EXISTS(SELECT 1 FROM agent_credentials WHERE agentId=agents.id AND salt=?)").bind(await hash(session),Date.now()+8*3600000,agent.id,agent.salt).run();
+    const inserted=await env.DB.prepare("INSERT INTO agent_sessions(hash,agentId,expiresAt) SELECT ?,id,? FROM agents WHERE id=? AND status='active' AND EXISTS(SELECT 1 FROM agent_credentials WHERE agentId=agents.id AND salt=?)").bind(await hash(session),workbenchExpiry(),agent.id,agent.salt).run();
     if (!inserted.meta.changes) throw new HttpError(401,"代理账号或密码不正确");
     return signedIn(session);
   }
@@ -1909,8 +1912,8 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
       }
     }
     const session = await hash(crypto.randomUUID() + crypto.randomUUID());
-    await env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(await hash(session), Date.now() + 8 * 3600000).run();
-    return miniLogin ? json({ ok: true, session }) : json({ ok: true }, 200, { "Set-Cookie": cookieHeader(request, session, 28800) });
+    await env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(await hash(session), miniLogin ? Date.now() + 8 * 3600000 : workbenchExpiry()).run();
+    return miniLogin ? json({ ok: true, session }) : json({ ok: true }, 200, { "Set-Cookie": cookieHeader(request, session, workbenchSessionSeconds) });
   }
   await requireAdmin(env, request);
   const affectsDelivery = request.method === "POST" && [

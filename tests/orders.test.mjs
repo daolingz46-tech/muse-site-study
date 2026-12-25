@@ -2670,6 +2670,13 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.ok(!sentMessages.some(m=>m.to==="token-duplicate@example.com" && m.purpose==="buyer_delivery"));
     assert.equal(await localDb.prepare("SELECT 1 FROM muse_cdk_issues WHERE orderId=?").bind(second.id).first(),null);
   });
+  async function assertRemembered(database,header,agent=false) {
+    assert.ok(header?.includes("Max-Age=2592000;") && header.includes("HttpOnly") && header.includes("Secure"));
+    const digest=createHash("sha256").update(header.split(";")[0].split("=")[1]).digest("hex");
+    const table=agent?"agent_sessions":"sessions";
+    const expiry=await database.prepare(`SELECT expiresAt FROM ${table} WHERE hash=?`).bind(digest).first("expiresAt");
+    assert.ok(Math.abs(expiry-Date.now()-30*86400000)<60000);
+  }
   await t.test("短信模式仅允许授权号码，验证码单次有效，网页和小程序均禁用密码", async () => {
     const a = "+12025550101", b = "+12025550102";
     await mf.setOptions(options("", {ADMIN_LOGIN_MODE:"sms",ADMIN_PHONES:a+","+b,
@@ -2682,7 +2689,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
         method:"POST",headers:{"CF-Connecting-IP":"192.0.2.81",Origin:"https://shop.example","Content-Type":"application/json"},
         body:JSON.stringify(payload)
       });
-      return {status:response.status,data:await response.json()};
+      return {header:response.headers.get("set-cookie"),status:response.status,data:await response.json()};
     };
     const send = phone => submit("login-code",{phone});
     const verify = (phone,code) => submit("login",{phone,code});
@@ -2698,6 +2705,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await verify(a,code === "000000" ? "111111" : "000000")).status,401);
     const attempts = await Promise.all([verify(a,code),verify(a,code)]);
     assert.deepEqual(attempts.map(r=>r.status).sort(),[200,401]);
+    await assertRemembered(database,attempts.find(r=>r.status===200).header);
     const mini = payload => mf.dispatchFetch("https://shop.example/api/admin/mini-login",
       {method:"POST",headers:{"Content-Type":"application/json","CF-Connecting-IP":"192.0.2.82"},body:JSON.stringify(payload)});
     assert.equal((await mini({password})).status,401);
@@ -2717,7 +2725,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const response=await mf.dispatchFetch("https://shop.example/api/"+path,{
         method:data?"POST":"GET",headers:{"CF-Connecting-IP":"192.0.2."+ip,Origin:"https://shop.example","Content-Type":"application/json",Cookie:cookie},
         body:data?JSON.stringify(data):undefined});
-      return {status:response.status,data:await response.json(),cookie:response.headers.get("set-cookie")?.split(";")[0]};
+      return {header:response.headers.get("set-cookie"),status:response.status,data:await response.json(),cookie:response.headers.get("set-cookie")?.split(";")[0]};
     };
     assert.equal((await access("agent/login-mode")).data.sms,true);
     assert.equal((await access("agent/phone-code",{})).status,401);
@@ -2738,6 +2746,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.equal((await access("agent/"+route,undefined,login.cookie,ip)).status,403);
       }
       assert.equal((await access("agent/withdrawals",{},login.cookie,ip)).status,403);
+      await assertRemembered(database,login.header,true);
       const bind={expectedAgentId:id,phone};
       assert.equal((await access("agent/phone-code",bind,login.cookie,ip)).status,200);
       const otp=smsOutbox.get(phone);
@@ -2750,6 +2759,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const proof={phone,code:smsOutbox.get(phone)};
       const mobile=await access("agent/phone-login",proof,"",ip);
       assert.equal(mobile.status,200);
+      await assertRemembered(database,mobile.header,true);
       sessions.push(mobile.cookie);
       const me=await access("agent/me",undefined,mobile.cookie,ip);
       assert.equal(me.data.bindingRequired,false);
