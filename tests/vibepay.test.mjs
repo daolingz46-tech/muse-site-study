@@ -430,8 +430,10 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       forceVerify: true,
     });
     assert.equal(confirmedLookup.status, 200);
+    assert.equal(confirmedLookup.headers.get("cache-control"), "private, no-store");
     const confirmed = await confirmedLookup.json();
     assert.equal(confirmed.status, "processing");
+    assert.equal(confirmed.deliveryText, undefined);
     assert.equal(confirmed.vibePay.decision, "ALLOW");
     assert.ok(typeof confirmed.vibePay.confirmedAt === "number");
 
@@ -445,6 +447,16 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     await postJson(mf, "/api/orders/report", { id: order1.id, token: order1.token });
     const auditCount = await db.prepare("SELECT COUNT(*) AS n FROM audit WHERE orderId=? AND action='vibe_pay_confirm'").bind(order1.id).first();
     assert.equal(auditCount.n, 1);
+
+    // 发货完成后，合法口令查询会同时返回已发送邮件的完整卡密文本（一份邮件 + 一份页面弹窗）
+    const sampleCred = "账号：demo@example.com\n密码：demo-pass\n接码：https://example.com/otp";
+    await db.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sent',?)").bind(randomUUID(), order1.id, sampleCred, Date.now()).run();
+    await db.prepare("UPDATE orders SET status='complete', completedAt=?, delivery=? WHERE id=?").bind(Date.now(), JSON.stringify({ method: "email", sentAt: Date.now() }), order1.id).run();
+    const deliveredRes = await postJson(mf, "/api/orders/lookup", { id: order1.id, token: order1.token });
+    assert.equal(deliveredRes.status, 200);
+    assert.equal((await deliveredRes.json()).deliveryText, sampleCred);
+    const wrongTokenRes = await postJson(mf, "/api/orders/lookup", { id: order1.id, token: order2.token });
+    assert.equal(wrongTokenRes.status, 404);
 
     // 同邮箱的第 2 笔订单仍处于未支付，不会被第 1 笔误放行；且轮询时二维码与收银台链接保持固定不跳变
     const order2Lookup = await postJson(mf, "/api/orders/lookup", {

@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { preload } from "react-dom";
 import Image from "next/image";
 import QRCode from "qrcode";
@@ -24,6 +24,7 @@ export type StoreOrder = OrderDetails & {
   reportedAt?: number | null; qrImageUrl?: string; planId?: string;
   stockIssue?: boolean;
   vibePay?: VibePayOrderInfo;
+  deliveryText?: string;
   delivery?: { email: string; password: string; codeUrl: string } | { method: "email"; sentAt: number } | { method: "manual"; confirmedAt: number };
 };
 export const customerOrderStatus = {
@@ -115,6 +116,8 @@ function completion(order: StoreOrder, useOrderId = false) {
   const method = order.delivery && "method" in order.delivery ? order.delivery.method : null;
   if (order.product === "muse-token" && method !== "email")
     return { title: "充值成功", message: "请登录你的账号查看余额。" };
+  if (order.deliveryText)
+    return { title: "发货成功", message: "卡密已同步发至下单邮箱，也可在下方一键复制。" };
   if (order.delivery && "email" in order.delivery)
     return { title: "发货成功", message: "交付资料已显示在订单详情中，请妥善保存。" };
   return { title: "发货成功", message: method === "email"
@@ -124,11 +127,37 @@ function completion(order: StoreOrder, useOrderId = false) {
 
 const shownDeliveries = new Set<string>();
 
-export function DeliveryNotice({ code, refLabel, title, message }: { code: string; refLabel?: string; title: string; message: string }) {
+export function DeliveryContents({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const [copyNote, setCopyNote] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setCopyNote("已复制全部发货内容");
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setCopied(false);
+      setCopyNote("请选中上方内容后复制");
+    }
+  }
+  return <section className="muse-delivery-contents" aria-label="发货内容">
+    <pre>{text}</pre>
+    <button type="button" className="muse-primary muse-copy-delivery" onClick={() => void copy()}>
+      {copied ? <Check size={15}/> : <Copy size={15}/>}
+      <span>{copied ? "已复制" : "一键复制发货内容"}</span>
+    </button>
+    {copyNote && <small role="status">{copyNote}</small>}
+  </section>;
+}
+
+export function DeliveryNotice({ code, refLabel, title, message, children, summaryOnly = false }: {
+  code: string; refLabel?: string; title: string; message: string; children?: ReactNode; summaryOnly?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = ref.current;
-    const key = "muse-delivered:" + code;
+    const key = (summaryOnly ? "muse-delivered:" : "muse-delivered-contents:") + code;
     function show() {
       if (!node?.isConnected || document.hidden || node.open || shownDeliveries.has(key)) return;
       try { if (localStorage.getItem(key)) return; } catch { /* Private browsing */ }
@@ -143,14 +172,15 @@ export function DeliveryNotice({ code, refLabel, title, message }: { code: strin
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", show);
     };
-  }, [code]);
+  }, [code, summaryOnly]);
   return <dialog ref={ref} className="muse-dialog muse-delivery-notice" aria-label={title}
     onCancel={event => event.stopPropagation()}>
     <CircleCheck size={46} aria-hidden="true"/>
     <h2>{title}</h2>
     <small>{refLabel ?? `订单码 ${code}`}</small>
     <p>{message}</p>
-    <button type="button" className="muse-primary" onClick={() => ref.current?.close()}>我知道了</button>
+    {children}
+    <button type="button" className="muse-report-button" onClick={() => ref.current?.close()}>我知道了</button>
   </dialog>;
 }
 
@@ -286,17 +316,17 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
           <ArrowUpRight size={16}/>
         </a>}
         <p className="muse-vibepay-tip">付款完成后，系统将自动确认收款。</p>
-        <button className="muse-report-button" type="button" disabled={refreshing} onClick={() => void refresh(true)}>{refreshing ? "正在核验…" : "我已完成付款，立即核验"}</button>
+        <div className="muse-vibepay-auto-status" role="status"><RefreshCw className="muse-spin" size={14} aria-hidden="true"/><span>支付宝自动核款中，无需点击确认</span></div>
         <p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p>
         {vibeQrCard && <details className="muse-vibepay-fallback"><summary>无法跳转？展开支付宝付款码</summary>{vibeQrCard}</details>}
       </> : <>
         {vibeQrCard ?? (!order.vibePay?.purchaseQrCode && order.vibePay?.purchaseUrl ? <p className="muse-vibepay-tip">正在生成支付宝付款码…</p> : null)}
-        <button className="muse-report-button" type="button" disabled={refreshing} onClick={() => void refresh(true)}>{refreshing ? "正在核验…" : "我已完成付款，立即核验"}</button>
+        <div className="muse-vibepay-auto-status" role="status"><RefreshCw className="muse-spin" size={14} aria-hidden="true"/><span>支付完成后自动确认收款，无需点击</span></div>
         <p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p>
       </>) : <><button className="muse-primary" type="button" onClick={() => setQrOpen(true)}>打开{label}收款码 <ArrowRight size={16}/></button><p className="muse-payment-countdown" data-tone={remaining <= 60 ? "urgent" : remaining <= 180 ? "warning" : undefined}><Clock3 size={15}/> 请在 <strong>{countdown}</strong> 内付款</p></>)}
       {!canPay && <div className="muse-status-message" role="status">
         {order.status === "reported" ? <><Clock3/><p>付款信息已提交，请勿重复付款。{orderHandlingTime}。</p></>
-          : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "商品暂时缺货，交付可能延迟。请留意订单进度，或联系售后查询。" : "订单处理中，预计 10 分钟内完成。你可以在此查看进度。"}</p></>
+          : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "商品暂时缺货，交付可能延迟。请留意订单进度，或联系售后查询。" : "正在处理中，预计 10 分钟内完成交付。发货后卡密将自动弹出并同步发送至邮箱。"}</p></>
           : order.status === "complete" ? <><CircleCheck/><p>{completion(order, isVibePay).message}</p></>
           : <><Clock3/><p>若已付款，请提交付款信息并联系售后核查，请勿重复付款。尚未付款可重新下单。</p></>}
       </div>}
@@ -305,7 +335,8 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
         <p>QQ <b>{supportQQ}</b>。加好友时请备注{isVibePay ? <>订单号 <b>{order.id}</b></> : <>订单码 <b>{order.code}</b></>}，方便查询。</p>
         <div className="muse-order-tools"><button type="button" onClick={() => void copy(supportQQ)}><Copy size={15}/>复制售后 QQ 号</button></div>
       </div>}
-      {order.status === "complete" && order.delivery && "email" in order.delivery && <div className="muse-delivery-fields">{[["账号邮箱", order.delivery.email], ["密码", order.delivery.password], ["接码链接", order.delivery.codeUrl]].map(([name, value]) => <div key={name}><span>{name}</span><div><code>{value}</code><button type="button" aria-label={`复制${name}`} onClick={() => void copy(value)}><Copy size={14}/></button></div></div>)}</div>}
+      {order.status === "complete" && order.deliveryText && <DeliveryContents text={order.deliveryText}/>}
+      {order.status === "complete" && !order.deliveryText && order.delivery && "email" in order.delivery && <div className="muse-delivery-fields">{[["账号邮箱", order.delivery.email], ["密码", order.delivery.password], ["接码链接", order.delivery.codeUrl]].map(([name, value]) => <div key={name}><span>{name}</span><div><code>{value}</code><button type="button" aria-label={`复制${name}`} onClick={() => void copy(value)}><Copy size={14}/></button></div></div>)}</div>}
       <dl className="muse-payment-details">{!isVibePay && <div><dt>4 位订单码</dt><dd><b>{order.code}</b></dd></div>}<div><dt>订单号</dt><dd>{order.id}</dd></div><div><dt>{order.product === "muse-token" ? "账号邀请码" : "收件邮箱"}</dt><dd>{order.product === "muse-token" ? order.inviteCode : order.email}</dd></div><div><dt>支付方式</dt><dd>{label}</dd></div>{quantity > 1 && <div><dt>购买数量</dt><dd>{quantity} 份</dd></div>}<div><dt>金额</dt><dd>¥{total}</dd></div></dl>
       <div className="muse-order-actions"><button type="button" onClick={() => void copy(orderLink(order))}><Copy size={15}/>复制订单链接</button><button type="button" onClick={download}><Download size={15}/>保存订单凭据</button></div>
       <div className="muse-order-tools"><button type="button" onClick={() => void copy(order.id)}><Copy size={15}/>复制订单编号（单独可查）</button></div>
@@ -314,7 +345,9 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
       {expired && <><button className="muse-primary" type="button" onClick={onBack}>重新下单</button><button className="muse-report-button" type="button" disabled={reporting} onClick={() => void report()}>我已付款，提交核查</button></>}
       <p className="muse-order-footnote">保存订单链接，可随时查看进度。{order.support ? `联系售后时请提供${isVibePay ? "订单号" : "订单码"}。` : "遇到问题联系 QQ："+supportQQ+"。"}</p>
     </div>
-    {order.status === "complete" && <DeliveryNotice code={order.code} refLabel={isVibePay ? `订单号 ${order.id}` : undefined} {...completion(order, isVibePay)}/>}
+    {order.status === "complete" && <DeliveryNotice code={order.code} refLabel={isVibePay ? `订单号 ${order.id}` : undefined} summaryOnly={!order.deliveryText} {...completion(order, isVibePay)}>
+      {order.deliveryText && <DeliveryContents text={order.deliveryText}/>}
+    </DeliveryNotice>}
     {qrOpen && canPay && !isVibePay && <dialog ref={qrDialog} className="muse-dialog muse-payment-dialog" aria-labelledby="qr-title" onCancel={() => setQrOpen(false)}>
       <button className="muse-dialog-x" type="button" aria-label="关闭收款码" onClick={() => setQrOpen(false)}><X size={18}/></button>
       <h2 id="qr-title">{label}扫码付款</h2><p className="muse-qr-total">请支付 <strong>¥{total}</strong></p>

@@ -674,9 +674,16 @@ async function syncPendingVibePayOrders(env: Env): Promise<boolean> {
 }
 
 async function publicOrder(env:Env, row: Row, token: string) {
-  const [support, vibePay] = await Promise.all([orderSupport(env, row.id), readVibePayOrder(env, row.id)]);
   const status = row.status === "pending" && row.expiresAt <= Date.now() ? "expired" : row.status;
-  return { support, id: row.id, token, code: row.code, product: row.product, title: row.title,
+  const [support, vibePay, sent] = await Promise.all([
+    orderSupport(env, row.id),
+    readVibePayOrder(env, row.id),
+    status === "complete" && row.paidAt !== null
+      ? env.DB.prepare("SELECT text FROM delivery_history WHERE orderId=? AND state='sent' ORDER BY createdAt DESC, rowid DESC LIMIT 1")
+          .bind(row.id).first<{ text: string }>()
+      : Promise.resolve(null),
+  ]);
+  return { support, ...(sent ? { deliveryText: sent.text } : {}), id: row.id, token, code: row.code, product: row.product, title: row.title,
     ...(row.supplierPlan === geminiPro.id || row.supplierPlan === codexPhone.id ? { planId: row.supplierPlan } : {}),
     amountCents: row.amountCents - (row.paymentTailCents ?? 0), quantity: row.quantity, feeCents: row.paymentTailCents ?? 0, method: row.method, status,
     createdAt: row.createdAt, expiresAt: row.expiresAt, reportedAt: row.reportedAt, stockIssue: row.stockIssue === 1,
@@ -3643,7 +3650,7 @@ const worker = {
         const row = synced.row;
         if (path.endsWith("/report")) {
           if (synced.confirmed) {
-            return withCors(json(await publicOrder(env, row, token)));
+            return withCors(json(await publicOrder(env, row, token), 200, historyHeaders));
           }
           if (row.status === "pending" || row.status === "expired" || row.status === "cancelled") {
             const now = Date.now();
@@ -3655,9 +3662,9 @@ const worker = {
           }
           const updated = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>();
           await queueOrderEmail(env, updated!, "reported", ctx);
-          return withCors(json(await publicOrder(env, updated!, token)));
+          return withCors(json(await publicOrder(env, updated!, token), 200, historyHeaders));
         }
-        return withCors(json(await publicOrder(env, row, token)));
+        return withCors(json(await publicOrder(env, row, token), 200, historyHeaders));
       }
       throw new HttpError(404, "接口不存在");
     } catch (error) {

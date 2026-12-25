@@ -369,6 +369,7 @@ a.muse-primary { text-decoration: none; }
 .muse-vibepay-fallback { margin: 10px 0 14px; font-size: 12px; color: #5b677d; }
 .muse-vibepay-fallback summary { cursor: pointer; text-align: center; color: #1677ff; font-weight: 500; list-style: none; padding: 6px 0; }
 .muse-vibepay-fallback summary::-webkit-details-marker { display: none; }
+.muse-vibepay-auto-status { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 12px 0 4px; padding: 11px 14px; border-radius: 11px; background: #f2f7ff; color: #1d5ed7; font-size: 13px; font-weight: 500; }
 .muse-token-card dl { margin: 30px 0 28px; }
 .muse-token-card dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 18px 0; border-bottom: 1px solid #edf0f3; font-size: 13px; }
 .muse-token-card dt { color: #747883; }
@@ -1599,3 +1600,8 @@ html .muse-storefront .muse-showcase[data-gemini] .muse-offer .muse-product-summ
 .muse-dialog.muse-delivery-notice h2 { padding: 0; }
 .muse-delivery-notice small { color: #677185; font-variant-numeric: tabular-nums; }
 .muse-delivery-notice p { color: #455167; font-size: 14px; line-height: 1.7; margin: 18px 0 24px; }
+.muse-dialog.muse-delivery-notice:has(.muse-delivery-contents) { width: min(520px, calc(100% - 32px)); }
+.muse-delivery-contents { margin: 12px 0 18px; padding: 14px; background: #f4f7fa; border: 1px solid #e1e8f0; border-radius: 12px; text-align: left; }
+.muse-delivery-contents pre { max-height: 34vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 12px; font-size: 13px; line-height: 1.65; color: #1d2636; user-select: text; }
+.muse-delivery-contents .muse-copy-delivery { min-height: 42px; font-size: 13px; }
+.muse-delivery-contents small { display: block; margin-top: 8px; text-align: center; color: #13865e; font-size: 12px; }
