@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
-import { customerOrderStatus, DeliveryNotice, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
+import { customerOrderStatus, DeliveryContents, DeliveryNotice, orderDeliveryText, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, fetchVibePayProductStatus, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary, type VibePayProductStatus } from "./store-api";
@@ -235,6 +235,113 @@ async function requestHistory<T>(payload: Record<string,string>): Promise<T> {
   const data = await response.json();
   if (!response.ok) throw new Error(data.message || "查询失败，请稍后重试");
   return data;
+}
+
+function DeviceSavedOrders({
+  savedOrders,
+  initialOrders,
+  onOpen,
+  onError,
+}: {
+  savedOrders: SavedOrder[];
+  initialOrders: StoreOrder[];
+  onOpen: (order: StoreOrder) => void;
+  onError: (msg: string) => void;
+}) {
+  const [loadedMap, setLoadedMap] = useState<Record<string, StoreOrder>>(() =>
+    Object.fromEntries(initialOrders.map(item => [item.id, item])),
+  );
+  const [openingId, setOpeningId] = useState("");
+  const visibleSaved = savedOrders.slice(0, 8);
+  const olderSaved = savedOrders.slice(8);
+  const visibleKey = visibleSaved.map(item => item.id).join(",");
+
+  const loadedRef = useRef<Record<string, StoreOrder>>({});
+  useEffect(() => {
+    if (!visibleSaved.length) return;
+    let cancelled = false;
+    const syncOrders = async (onlyActive: boolean) => {
+      const targets = onlyActive
+        ? visibleSaved.filter(item => {
+            const cur = loadedRef.current[item.id];
+            return !cur || cur.status === "pending" || cur.status === "reported" || cur.status === "processing";
+          })
+        : visibleSaved;
+      if (!targets.length) return;
+      const results = await Promise.allSettled(
+        targets.map(item => lookupStoreOrder(item.id, item.token)),
+      );
+      if (cancelled) return;
+      setLoadedMap(prev => {
+        const next = { ...prev };
+        for (const res of results) {
+          if (res.status === "fulfilled") next[res.value.id] = res.value;
+        }
+        loadedRef.current = next;
+        return next;
+      });
+    };
+    void syncOrders(false);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void syncOrders(true);
+    }, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleKey]);
+
+  async function openSaved(saved: SavedOrder) {
+    if (openingId) return;
+    const cached = loadedMap[saved.id];
+    if (cached) {
+      onOpen(cached);
+      return;
+    }
+    setOpeningId(saved.id);
+    try {
+      onOpen(await lookupStoreOrder(saved.id, saved.token));
+    } catch {
+      onError("订单暂时无法打开，请稍后重试");
+    } finally {
+      setOpeningId("");
+    }
+  }
+
+  return <div className="muse-saved-orders email-results device-orders">
+    <h3>已保存的订单 · 无需复制</h3>
+    <small>仅当前下单设备可见，已发货订单直接展示卡密。</small>
+    {visibleSaved.map(saved => {
+      const detail = loadedMap[saved.id];
+      const isVibe = Boolean(detail?.vibePay);
+      const statusText = detail
+        ? (isVibe && detail.status === "processing" ? "正在处理中" : customerOrderStatus[detail.status])
+        : "读取状态中…";
+      const deliveredText = detail && detail.status === "complete" ? orderDeliveryText(detail) : "";
+      return <article key={saved.id} className="device-order-card">
+        <div>
+          <strong>{detail?.title ?? saved.title}{detail?.quantity && detail.quantity > 1 ? ` × ${detail.quantity}` : ""}</strong>
+          <b>{statusText}</b>
+        </div>
+        <div>
+          <span>订单号 {saved.id}</span>
+          {detail && <strong>¥{formatMoney(detail.amountCents + detail.feeCents)}</strong>}
+        </div>
+        {detail && <small>{new Date(detail.createdAt).toLocaleString("zh-CN")}</small>}
+        {deliveredText && <DeliveryContents text={deliveredText}/>}
+        {detail?.status === "processing" && <p className="device-order-hint">正在处理中，发货后卡密将自动显示在此处并同步发至邮箱。</p>}
+        <button type="button" className="history-action device-order-open" disabled={openingId === saved.id} onClick={() => void openSaved(saved)}>
+          {openingId === saved.id ? "正在打开…" : detail?.status === "pending" ? "继续去付款 →" : "打开订单详情页 →"}
+        </button>
+      </article>;
+    })}
+    {olderSaved.map(saved => (
+      <button key={saved.id} type="button" onClick={() => void openSaved(saved)}>
+        <ShoppingBag size={14}/><span>{saved.title} · {saved.id}</span><ArrowRight size={15}/>
+      </button>
+    ))}
+  </div>;
 }
 
 function BuyerDelivery({ email, access, orderCode }: { email:string; access:string; orderCode:string }) {
@@ -944,8 +1051,20 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       setOrderError("");
       setOrderSummary(null);
       try {
-        const identifier = orderNumber.trim();
-        const saved = readSavedOrders().find(r => r.code === identifier || r.id === identifier);
+        const rawInput = orderNumber.trim();
+        if (rawInput.includes("order=") || rawInput.includes("o=")) {
+          const hashPart = rawInput.includes("#") ? rawInput.slice(rawInput.indexOf("#") + 1) : rawInput;
+          const linkParams = new URLSearchParams(hashPart);
+          const linkId = linkParams.get("order") || linkParams.get("o") || "";
+          const linkTb = linkParams.get("tb");
+          const linkToken = linkParams.get("token") || (linkTb ? base64UrlToHex(linkTb) : "");
+          if (linkId && linkToken) {
+            openOrder(await lookupStoreOrder(linkId, linkToken));
+            return;
+          }
+        }
+        const identifier = rawInput;
+        const saved = readSavedOrders().find(r => r.code === identifier || r.id.toLowerCase() === identifier.toLowerCase());
         if (saved) { openOrder(await lookupStoreOrder(saved.id, saved.token)); return; }
         setOrderSummary(await findStoreOrder(identifier));
       }
@@ -1424,20 +1543,23 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               catch { notify("请选中 QQ 号手动复制"); }
             }}>复制 QQ 号</button></>}
           </> : <>
-            <h2 id="muse-dialog-title">邮箱查订单</h2>
-            <EmailOrders/>
+            <h2 id="muse-dialog-title">{savedOrders.length > 0 ? "本机订单与邮箱查单" : "邮箱查订单"}</h2>
+            {savedOrders.length > 0 ? <DeviceSavedOrders savedOrders={savedOrders} initialOrders={orders} onOpen={openOrder} onError={setOrderError}/> : <RecentOrders orders={orders} onOpen={openOrder}/>}
+            <div className={savedOrders.length > 0 ? "history-alt" : undefined}>
+              {savedOrders.length > 0 && <h3 className="history-section-title">跨设备邮箱验证查单</h3>}
+              <EmailOrders/>
+            </div>
             <details className="history-alt"><summary>用订单码或订单编号查询</summary>
             <form className="muse-order-lookup" onSubmit={queryOrder}>
               <label htmlFor="muse-order-number">4 位订单码 / 订单编号</label>
-              <input id="muse-order-number" placeholder="任选一个填写，例如 0123" maxLength={64} autoComplete="off" autoCapitalize="off" spellCheck={false} value={orderNumber} onChange={event => { setOrderNumber(event.target.value); setOrderSummary(null); }}/>
-              <p>任选一个查询订单状态。原下单浏览器可通过已保存的订单凭证查看详情。</p>
+              <input id="muse-order-number" placeholder="填写订单编号（M...）或 4 位订单码" maxLength={220} autoComplete="off" autoCapitalize="off" spellCheck={false} value={orderNumber} onChange={event => { setOrderNumber(event.target.value); setOrderSummary(null); }}/>
+              <p>本设备查询可直接打开订单与卡密；其他设备仅展示状态。</p>
               <button className="muse-primary" type="submit" disabled={queryingOrder}>{queryingOrder ? "查询中…" : "查询订单"} <ArrowRight size={16}/></button>
             </form>
             </details>
             {orderError && <p className="muse-error" role="alert">{orderError}</p>}
             {orderSummary?.status === "complete" && <DeliveryNotice code={orderSummary.code} title="订单已完成" message="如需查看发货信息，请验证下单邮箱。"/>}
             {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {customerOrderStatus[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>如需查看发货内容，请在上方验证下单邮箱。{!orderSummary.support && "需要协助请联系 QQ："+supportQQ+"。"}</p>{orderSummary.support && <SupportContact contact={orderSummary.support}/>} </div>}
-            {savedOrders.length > 0 ? <div className="muse-saved-orders"><h3>已保存的订单 · 无需复制</h3>{savedOrders.map(saved => <button key={saved.id} type="button" onClick={async () => { try { openOrder(await lookupStoreOrder(saved.id, saved.token)); } catch { setOrderError("订单暂时无法打开，请稍后重试"); } }}><ShoppingBag size={14}/><span>{saved.code} · {saved.title}</span><ArrowRight size={15}/></button>)}</div> : <RecentOrders orders={orders} onOpen={openOrder}/>}
           </>}
       </dialog>}
       {notification && <div className="muse-toast" role="status">{notification}</div>}

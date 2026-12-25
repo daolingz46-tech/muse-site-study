@@ -1605,3 +1605,9 @@ html .muse-storefront .muse-showcase[data-gemini] .muse-offer .muse-product-summ
 .muse-delivery-contents pre { max-height: 34vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 12px; font-size: 13px; line-height: 1.65; color: #1d2636; user-select: text; }
 .muse-delivery-contents .muse-copy-delivery { min-height: 42px; font-size: 13px; }
 .muse-delivery-contents small { display: block; margin-top: 8px; text-align: center; color: #13865e; font-size: 12px; }
+.muse-dialog:has(.device-orders) { width: min(520px, calc(100% - 28px)); max-height: 88dvh; overflow-y: auto; }
+.device-orders { margin-top: 8px; }
+.device-order-card .muse-delivery-contents { margin: 10px 0 8px; background: #ffffff; }
+.device-order-hint { margin: 8px 0 4px; color: #1d5ed7; font-size: 12px; line-height: 1.6; }
+.device-order-open { font-weight: 600; }
+.history-section-title { margin: 0 0 10px; color: #536680; font-size: 13px; font-weight: 600; }

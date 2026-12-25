@@ -112,11 +112,19 @@ export function PurchaseNotice({ support, onBack, onContinue, terms, title, paym
     </div>
   </div>;
 }
+export function orderDeliveryText(order: StoreOrder): string {
+  if (order.deliveryText) return order.deliveryText;
+  if (order.delivery && "email" in order.delivery) {
+    return `账号邮箱：${order.delivery.email}\n密码：${order.delivery.password}\n接码链接：${order.delivery.codeUrl}`;
+  }
+  return "";
+}
+
 function completion(order: StoreOrder, useOrderId = false) {
   const method = order.delivery && "method" in order.delivery ? order.delivery.method : null;
   if (order.product === "muse-token" && method !== "email")
     return { title: "充值成功", message: "请登录你的账号查看余额。" };
-  if (order.deliveryText || (order.delivery && "email" in order.delivery))
+  if (orderDeliveryText(order))
     return { title: "发货成功", message: "卡密已同步发至下单邮箱，也可在下方一键复制。" };
   return { title: "发货成功", message: method === "email"
     ? "交付邮件已发至下单邮箱，请检查收件箱和垃圾邮件。"
@@ -293,10 +301,7 @@ export function OrderPayment({ order, autoLaunchVibePay = false, onBack, onNotif
       onError={() => { if (directVibeQrImg) setDirectQrFailed(directVibeQrImg); }}/>
     <p>{isMobile ? "若未自动拉起支付宝，可长按或截图用支付宝扫一扫" : "请使用手机支付宝扫一扫完成付款，付完自动确认"}</p>
   </div> : null;
-  const resolvedDeliveryText = order.deliveryText
-    || (order.delivery && "email" in order.delivery
-      ? `账号邮箱：${order.delivery.email}\n密码：${order.delivery.password}\n接码链接：${order.delivery.codeUrl}`
-      : "");
+  const resolvedDeliveryText = orderDeliveryText(order);
   return <div className="muse-order-stage muse-step">
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" onClick={onBack}><ArrowLeft size={15}/> 返回商品</button>
