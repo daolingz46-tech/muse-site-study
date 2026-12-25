@@ -3,12 +3,14 @@
   "name": "muse-store",
   "main": "worker/index.ts",
   "compatibility_date": "2026-10-01",
-  "workers_dev": true,
+  "workers_dev": false,
+  "preview_urls": false,
+  "ratelimits": [{"name":"ACCESS_LIMIT","namespace_id":"10291","simple":{"limit":30,"period":60}},{"name":"EMAIL_LIMIT","namespace_id":"10292","simple":{"limit":120,"period":60}}],
   "routes": [
     { "pattern": "api.musetoken.store", "custom_domain": true },
     { "pattern": "musetoken.store", "custom_domain": true }
   ],
-  "assets": { "directory": "./out", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "assets": { "directory": "./out", "binding": "ASSETS", "run_worker_first": true },
   "d1_databases": [{ "binding": "DB", "database_name": "muse-orders", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
   "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": false }

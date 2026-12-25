@@ -1,5 +1,4 @@
 import { MuseStorefront } from "@/components/sites/muse/MuseStorefront";
-
-export default function TokenStore() {
-  return <MuseStorefront initialProduct="muse-token" />;
-}
+import { pageMetadata } from "@/lib/seo";
+export const metadata = pageMetadata("/token/");
+export default function Page() { return <MuseStorefront initialProduct="muse-token" />; }

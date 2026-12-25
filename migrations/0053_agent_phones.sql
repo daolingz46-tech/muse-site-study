@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS agent_phones (
+  agentId TEXT PRIMARY KEY REFERENCES agents(id),
+  phoneHash TEXT NOT NULL UNIQUE,
+  salt TEXT NOT NULL,
+  revision TEXT NOT NULL UNIQUE
+);

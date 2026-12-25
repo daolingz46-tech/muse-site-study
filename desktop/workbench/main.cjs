@@ -1,16 +1,39 @@
-const { app, BrowserWindow, shell } = require("electron");
+const { app, BrowserWindow, shell, safeStorage, session } = require("electron");
 const path = require("node:path");
+const fs = require("node:fs");
+const { ADMIN_URL, isAdminUrl, safeExternalUrl } = require("./urls.cjs");
 
-const ADMIN_URL = "https://musetoken.store/admin/";
-const STORE_URL = "https://musetoken.store/";
-
-function isAdminUrl(value) {
+const LOGIN_URL = "https://musetoken.store/api/admin/login";
+const LOGOUT_URL = "https://musetoken.store/api/admin/logout";
+const pending = new Map();
+const credentialFile = () => path.join(app.getPath("userData"), "owner-credentials.bin");
+function clearCredential() { try { fs.unlinkSync(credentialFile()); } catch (e) { if (e.code !== "ENOENT") console.error("无法清除本机登录信息"); } }
+function rememberLogin() {
+  const ses = session.defaultSession;
+  ses.webRequest.onBeforeRequest({urls:[LOGIN_URL]}, (details, callback) => {
+    try {
+      if (details.method === "POST" && details.uploadData && safeStorage.isEncryptionAvailable()) {
+        const raw = Buffer.concat(details.uploadData.filter(item => item.bytes).map(item => Buffer.from(item.bytes))).toString("utf8");
+        const input = JSON.parse(raw);
+        if (typeof input.password === "string" && input.password.length <= 256) pending.set(details.id, safeStorage.encryptString(input.password));
+      }
+    } catch { /* Normal login remains available. */ }
+    callback({cancel:false});
+  });
+  ses.webRequest.onCompleted({urls:[LOGIN_URL,LOGOUT_URL]}, details => {
+    if (details.url === LOGOUT_URL && details.method === "POST" && details.statusCode === 200) clearCredential();
+    const encrypted = pending.get(details.id); pending.delete(details.id);
+    if (encrypted && details.statusCode === 200) try { fs.writeFileSync(credentialFile(), encrypted, {mode:0o600}); } catch { console.error("无法保存本机登录信息"); }
+  });
+  ses.webRequest.onErrorOccurred({urls:[LOGIN_URL]}, details => pending.delete(details.id));
+}
+async function restoreLogin() {
+  if (!safeStorage.isEncryptionAvailable()) return;
   try {
-    const url = new URL(value);
-    return url.origin === new URL(ADMIN_URL).origin && url.pathname === new URL(ADMIN_URL).pathname;
-  } catch {
-    return false;
-  }
+    const password = safeStorage.decryptString(fs.readFileSync(credentialFile()));
+    const response = await session.defaultSession.fetch(LOGIN_URL, {method:"POST",headers:{"Content-Type":"application/json",Origin:"https://musetoken.store"},body:JSON.stringify({password}),signal:AbortSignal.timeout(10000)});
+    if (response.status === 401) clearCredential();
+  } catch { /* Offline or missing credentials: show normal login. */ }
 }
 
 function createWindow() {
@@ -34,7 +57,8 @@ function createWindow() {
   window.setMenuBarVisibility(false);
   window.once("ready-to-show", () => window.show());
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === STORE_URL) void shell.openExternal(url);
+    const external = safeExternalUrl(url);
+    if (external) void shell.openExternal(external);
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (event, url) => {
@@ -47,7 +71,9 @@ function createWindow() {
 }
 
 app.setAppUserModelId("com.muse.store.workbench");
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  rememberLogin();
+  await restoreLogin();
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

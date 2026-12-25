@@ -1,8 +1,70 @@
+export const maxOrderQuantity = 10;
+
+export const geminiPro = {
+  id: "geminiPro3m",
+  title: "Gemini Pro · 3 个月兑换码",
+  earlyPriceCents: 4900,
+  regularPriceCents: 12000,
+  earlyLimit: 100,
+} as const;
+
+export type GeminiOffer = {
+  unitPriceCents: number;
+  available: number;
+  sold: number;
+  earlyBird: boolean;
+  earlyBirdHeld: boolean;
+  earlyRemaining: number;
+};
+
+export type GeminiSupplierStock = "in_stock" | "out_of_stock" | "unknown";
+export type GeminiCatalogOffer = GeminiOffer & { supplierStock: GeminiSupplierStock };
+
 export const tokenPlans = [
-  { id: "300", label: "300亿 Token", amountCents: 5530 },
+  { id: "300", label: "300亿 Token", amountCents: 3990 },
+  { id: "10", label: "10亿 Token", amountCents: 150 },
+] as const;
+
+export const retiredTokenPlans = [
   { id: "200", label: "200亿 Token", amountCents: 3640 },
   { id: "150", label: "150亿 Token", amountCents: 3150 },
   { id: "100", label: "100亿 Token", amountCents: 2030 },
 ] as const;
-export const accountPriceCents = 1400;
-export const accountTitle = "Muse AI · 成品账号 + 10亿 Token";
+export const accountPriceCents = 800;
+export const gptPlusPriceCents = 9000;
+export const gmailAccount = {
+  id: "gmailAccount",
+  title: "全新 Gmail 账号 · 100% 支持移动端登录",
+  priceCents: 1580,
+  details: ["全新谷歌邮箱账号", "支持手机 Gmail App 登录 · 登录质保", "电脑端可尝试使用，兼容性不保证", "质保仅限手机端登录"] as const,
+  terms: [
+    { title: "商品内容", body: "全新 Gmail 邮箱账号，100% 支持移动端登录。请使用手机 Gmail App 添加账号并检查收件。" },
+    { title: "电脑端使用", body: "可尝试在 PC 或桌面端使用，具体兼容性以账号实际使用情况为准，电脑端登录不在质保范围内。" },
+    { title: "登录质保", body: "质保仅限手机端 Gmail App 登录。收到商品后请尽快完成首次登录检查，如有手机端登录问题，请凭订单号联系售后。" },
+  ],
+} as const;
+export const codexPhone = {
+  id: "codexPhone",
+  title: "Codex Verify Phone · Codex 接码",
+  priceCents: 590,
+} as const;
+export const accountTitle = "Muse AI · 新号 + 10亿 Token";
+
+export const newInviteLimit = "最多邀请 3 人，最高 30 亿 Token";
+export const oldInviteLimit = "最多邀请 30 人，最高 300 亿 Token";
+export const newAccountDetails = [newInviteLimit, "7 天封号质保 · 封号免费换号", "请在 8 小时内首次登录验证"] as const;
+
+export const museOld = {
+  details: [oldInviteLimit, "已过风控期 · 零封号记录 · 封号可补", "充值卡需另购"],
+  id: "museOld",
+  title: "Muse AI · 超稳老号 + 10亿 Token",
+  priceCents: 1200,
+  guide: "请在 https://muse.ai/ 登录，使用随账号提供的接码网址获取验证码。账号自带 10 亿 Token，充值卡需另购。封号可补，请保留订单号联系售后。",
+} as const;
+
+export const muse310 = {
+  id: "muse310",
+  title: "Muse 310 亿 Token 成品号【绝版号】· 无封号记录超稳老号",
+  priceCents: 5500,
+  guide: "每份包含自带 10 亿 Token 的绝版账号和一张可用 30 次的充值 CDK。请登录 https://muse.ai/ ，打开邮件中对应的兑换链接，按页面提示为该账号充值。全部兑换后增加 300 亿，合计 310 亿 Token。请妥善保管账号、取码链接和 CDK。",
+} as const;

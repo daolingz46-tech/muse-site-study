@@ -13,7 +13,13 @@ function fixture() {
   sqlite.exec("PRAGMA foreign_keys=ON; CREATE TABLE orders(id TEXT PRIMARY KEY,status TEXT,paidAt INTEGER,completedAt INTEGER,amountCents INTEGER NOT NULL);");
   sqlite.exec(readFileSync(new URL("../migrations/0013_agent_foundation.sql", import.meta.url), "utf8"));
   sqlite.exec(readFileSync(new URL("../migrations/0020_commission_controls.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("../migrations/0023_agent_payout_details.sql", import.meta.url), "utf8"));
+  for (const migration of ["0014_agent_audit", "0021_order_procurement_cost", "0024_custom_products", "0036_agent_rates", "0037_agent_product_profit"]) {
+    sqlite.exec(readFileSync(new URL("../migrations/" + migration + ".sql", import.meta.url), "utf8"));
+  }
   sqlite.prepare("INSERT INTO agents VALUES(?,? ,?,'active',?)").run("agent", "测试代理", "a".repeat(32), 1);
+  sqlite.prepare("INSERT INTO agent_payout_codes VALUES (?,?,?,?,?,?)")
+    .run("sample-code", "agent", "alipay", "image/png", "mock", 1);
   class Statement {
     constructor(query) { this.query = query; this.values = []; }
     bind(...values) { this.values = values; return this; }
@@ -32,12 +38,12 @@ function fixture() {
   const now = Date.parse("2026-01-05T00:00:00Z");
   function order(suffix, cents = 500) {
     const id = `M${suffix.repeat(32)}`;
-    sqlite.prepare("INSERT INTO orders VALUES(?,'complete',?,?,?)").run(id, now - 4 * 86400000, now - 4 * 86400000, 2000);
-    sqlite.prepare("INSERT INTO agent_order_attribution VALUES(?,?,'museAccount',?,?,?)").run(id, "agent", cents, 1, now - 4 * 86400000);
+    sqlite.prepare("INSERT INTO orders(id,status,paidAt,completedAt,amountCents) VALUES(?,'complete',?,?,?)").run(id, now - 4 * 86400000, now - 4 * 86400000, 2000);
+    sqlite.prepare("INSERT INTO agent_order_attribution VALUES(?,?,'museAccount',?,?,?,NULL)").run(id, "agent", cents, 1, now - 4 * 86400000);
     return id;
   }
   function action(orderId, action, operationId = randomUUID()) { return { orderId, action, operationId, reason: "订单核查测试", now }; }
-  function reserve(id, cents) { return db.batch([commissionReconciliation(db, "agent", now), withdrawalReservation(db, "agent", id, cents, now)]); }
+  function reserve(id, cents) { return db.batch([commissionReconciliation(db, "agent", now), withdrawalReservation(db, "agent", id, cents, now, "sample-code")]); }
   return { db, sqlite, now, order, action, reserve };
 }
 
@@ -98,7 +104,7 @@ test("repeated concurrent control requests create exactly one accounting adjustm
   assert.equal(conflict.reason, "operation_conflict");
 });
 
-test("both serialized orderings of hold versus reservation leave no unbacked available funds", async t => {
+test("both serialized orderings of hold versus reservation leave no unbacked available funds", async () => {
   for (const holdFirst of [true, false]) {
     const f = fixture();
     try {

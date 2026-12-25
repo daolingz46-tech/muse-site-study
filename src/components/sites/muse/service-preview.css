@@ -1,0 +1,110 @@
+.muse-product-stage:has(.service-preview) {
+  min-width: 0;
+  height: auto;
+  padding-block: 24px;
+  text-align: center;
+}
+.service-preview small {
+  display: block;
+  margin-top: 6px;
+  color: #61728c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.service-milestone {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(6px, 1vw, 14px);
+  color: #233e67;
+  background: radial-gradient(ellipse, #d4e7ff80, transparent 72%);
+}
+.service-laurel {
+  width: clamp(24px, 2.45vw, 34px);
+  color: #759fe9;
+}
+.service-laurel:last-child { transform: scaleX(-1); }
+.service-count {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: baseline;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.service-count strong {
+  --count-gradient: linear-gradient(150deg, #2188ff, #124bce 72%);
+  display: inline-flex;
+  align-items: flex-end;
+  font-size: clamp(38px, 4.15vw, 58px);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -.035em;
+  color: #1457da;
+  filter: drop-shadow(0 3px 6px #2764dd17);
+  font-variant-numeric: tabular-nums;
+}
+.service-count-slot {
+  display: inline-block;
+  height: 1.08em;
+  overflow: clip;
+}
+.service-count-reel {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+}
+.service-count-comma {
+  display: inline-block;
+  height: 1.08em;
+  line-height: 1.08;
+}
+.service-count-glyph {
+  display: block;
+  height: 1.08em;
+  line-height: 1.08;
+  background-image: var(--count-gradient);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.muse-product-stage:has(.service-preview) .muse-logo-composition {
+  flex-shrink: 0;
+  margin: 6px 0 0;
+}
+.muse-product-stage:has(.service-preview) .muse-pagination { display: none; }
+.brand-position {
+  display: grid;
+  gap: 7px;
+  color: #142942;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.brand-position strong {
+  font-size: clamp(27px, 2.55vw, 36px);
+  font-weight: 800;
+  letter-spacing: -.035em;
+}
+.brand-position span {
+  font-size: clamp(15px, 1.35vw, 19px);
+  color: #355675;
+  font-weight: 550;
+  line-height: 1.5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .service-preview { animation: brand-in .5s ease-out; }
+  .brand-position { animation: brand-in .32s ease-out; }
+}
+@keyframes brand-in {
+  from { opacity: 0; transform: translateY(5px); }
+}
+@media (max-width: 650px) {
+  .muse-product-stage:has(.service-preview) { padding: 10px 0 14px; }
+  .service-count { font-size: 14px; gap: 7px; }
+  .service-count strong { font-size: 38px; }
+  .muse-product-stage:has(.service-preview) .muse-logo-composition { margin: 0; }
+  .brand-position { gap: 3px; }
+  .brand-position strong { font-size: 23px; }
+  .brand-position span { font-size: 14px; }
+}

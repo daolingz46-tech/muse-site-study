@@ -1,0 +1,412 @@
+/* The server selects a skin for the first paint. Keep the classic layout intact. */
+html:not([data-skin="goat"]) :is(.spring-snow,.spring-scene,.spring-window,.spring-mark,.spring-greeting) {
+  display: none !important;
+}
+html[data-skin="goat"] {
+  --fest-ink: #481c21;
+  --fest-muted: #785854;
+  --fest-red: #b32023;
+  --fest-line: #efcdb2;
+  --fest-paper: #fffaf2;
+  --fest-button: linear-gradient(155deg,#e63b2a,#b61923);
+  --fest-landscape: url(village.svg) center bottom / max(100%, 740px) clamp(110px, 17vw, 250px) no-repeat fixed,
+    radial-gradient(ellipse at 46% 36%,#fffbf3,#fff0e2 61%,#ffd4bf) fixed;
+  background: #fff2e5;
+}
+
+/* Two real, selectable illustrations, visible in either skin. */
+.skin-editor {
+  width: 100%;
+  padding: clamp(16px,3vw,34px);
+  background: white;
+  border: 1px solid var(--desk-line);
+  border-radius: 18px;
+  box-shadow: var(--desk-shadow);
+  color: #182845;
+}
+.skin-editor h2, .skin-actions, .skin-actions button, .skin-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.skin-editor h2 { margin: 0; font-size: 21px; }
+.skin-editor h2 svg { color: var(--desk-blue); }
+.skin-editor p { margin: 6px 0 24px; color: #596881; font-size: 14px; }
+.skin-choices { display: grid; gap: 20px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.skin-editor .skin-choice {
+  display: block;
+  position: relative;
+  padding: 6px;
+  background: white;
+  border: 1px solid #d6ddea;
+  border-radius: 19px;
+  text-align: left;
+  min-width: 0;
+  color: #1f2b42;
+}
+.skin-editor .skin-choice[aria-pressed=true] {
+  border-color: var(--desk-blue);
+  box-shadow: 0 0 0 2px var(--desk-blue);
+}
+.skin-sample {
+  height: clamp(148px,16vw,212px);
+  border-radius: 13px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5%;
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 36% 20%,#fff,#d6e6fe);
+  color: #183c76;
+}
+.skin-sample i {
+  width: 26%;
+  height: 72%;
+  background: url(../glass/muse-logo.webp) center/contain no-repeat;
+  filter: drop-shadow(0 10px 10px #0b419928);
+}
+.skin-sample b { font-size: clamp(20px,2vw,30px); letter-spacing: .05em; }
+[data-choice=goat] .skin-sample {
+  background: url(plum.svg) 0 -14px/27% auto no-repeat, url(lantern.svg) 6% 24%/8% auto no-repeat,
+    url(village.svg) bottom/100% 42% no-repeat, radial-gradient(ellipse,#fff7e3,#ffd7bd);
+  color: #b52221;
+}
+[data-choice=goat] .skin-sample i { background-image: url(ram.svg); filter: drop-shadow(0 6px 7px #c24f1e26); }
+[data-choice=goat] .skin-sample b { font-family: KaiTi,STKaiti,serif; letter-spacing: .09em; }
+.skin-name { font-size: 18px; font-weight: 650; margin: 15px 12px 3px; }
+.skin-name svg { color: var(--desk-blue); margin-left: auto; }
+.skin-name small { color: #146244; background: #e1f6ea; border-radius: 16px; padding: 3px 9px; font-size: 12px; }
+.skin-desc { display: block; font-size: 13px; color: #526380; margin: 4px 12px 12px; }
+.skin-actions { flex-wrap: wrap; margin-top: 24px; gap: 14px; }
+.skin-actions button { min-height: 42px; justify-content: center; }
+.skin-actions .wb-primary { padding-inline: 20px; }
+.skin-actions button+button { color: var(--desk-blue); padding: 6px 10px; }
+.skin-actions button:disabled { cursor: default; opacity: .55; }
+.skin-actions [role=status] { color: #157551; }
+@media(max-width:680px) {
+  .owner-desk .desk-settings-nav { gap: 1px; padding: 4px; }
+  .owner-desk .desk-settings-nav button { width: 20%; font-size: clamp(11px,3vw,13px); padding: 3px; }
+  .skin-choices { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .skin-editor p { margin-bottom: 16px; font-size: 13px; }
+  .skin-editor .skin-sample { height: 106px; }
+  .skin-editor [data-choice=goat] .skin-sample { background-position:0 -17px,6% 57%,bottom,center; }
+  .skin-name { font-size: 16px; margin-top: 9px; }
+  .skin-desc { margin-bottom: 6px; }
+  .skin-actions { margin-top: 16px; }
+}
+
+/* A quieter paper-and-cinnabar palette for operational pages. */
+html[data-skin=goat] :is(.workbench.owner-desk,.agent-page) {
+  --desk-blue: var(--fest-red);
+  --owner-blue: var(--fest-red);
+  --owner-border: var(--fest-line);
+  --desk-line: #efd4bf;
+  --desk-shadow: 0 9px 24px -16px #88211533;
+  color: var(--fest-ink);
+  background: radial-gradient(ellipse at 32% 18%,#fffaf0,transparent 64%), linear-gradient(165deg,#ffe1ce,#fff7f1 58%,#fff4e6);
+  min-height: 100svh;
+}
+html[data-skin=goat] :is(.workbench.owner-desk.wb-auth,.agent-page.agent-auth) {
+  background: url(plum.svg) left -2vw / clamp(100px,21vw,360px) auto no-repeat,
+    url(lantern.svg) 5vw clamp(38px,6vw,110px) / clamp(36px,8vw,128px) auto no-repeat,
+    var(--fest-landscape);
+  display: grid;
+  place-items: center;
+  padding: clamp(50px,10vh,128px) 16px;
+}
+html[data-skin=goat] :is(.wb-auth .wb-login,.agent-auth .agent-login) {
+  width: min(420px,100%);
+  margin: 0;
+  position: relative;
+  background: linear-gradient(152deg,#fff,#fffcf7);
+  border-radius: 26px;
+  border: 1px solid white;
+  box-shadow: 0 0 0 5px #ffffff60,0 18px 80px #872d131f;
+}
+html[data-skin=goat] :is(.wb-login,.agent-login)::before {
+  content: "羊年大吉";
+  display: block;
+  position: absolute;
+  top: 14px;
+  right: 8%;
+  padding-top: 81px;
+  background: url(ram.svg) center top/78px auto no-repeat;
+  font: bold 15px/1.35 KaiTi,STKaiti,serif;
+  color: var(--fest-red);
+  letter-spacing: .17em;
+  width: 90px;
+  text-align: center;
+  pointer-events: none;
+}
+html[data-skin=goat] :is(.agent-auth-icon,.wb-brand-icon,.owner-summary:not(.owner-reported,.owner-processing,.owner-complete) .owner-figure) {
+  background: #fff0dc;
+  color: var(--fest-red);
+}
+html[data-skin=goat] :is(.wb-login,.agent-login) h1 { color: var(--fest-ink); }
+html[data-skin=goat] :is(.wb-eyebrow,.wb-login a,.agent-brand,.agent-text-button,.agent-login a) { color: var(--fest-red); }
+html[data-skin=goat] :is(.owner-desk,.agent-page) :is(input,textarea,select):not([type=checkbox],[type=radio]):not(:disabled) {
+  border-color: #e1c5b3;
+  accent-color: var(--fest-red);
+}
+html[data-skin=goat] :is(.owner-desk,.agent-page) :is(input,textarea,select,button,a,summary):focus-visible {
+  outline-color: #d67b34;
+}
+html[data-skin=goat] :is(.workbench.owner-desk,.agent-page) :is(.wb-primary,.agent-primary):enabled {
+  color: white;
+  background: var(--fest-button);
+  border-color: #b61d21;
+  box-shadow: inset 0 1px #fff6, 0 4px 10px #ad291c21;
+}
+html[data-skin=goat] .owner-desk > .owner-header {
+  border-top: 3px solid #bb2023;
+  background: linear-gradient(110deg,#fff2db,#fffdf8 38%,#fff7ee);
+}
+html[data-skin=goat] :is(.owner-identity,.agent-header .agent-brand)::after {
+  content:"羊年大吉";
+  display:inline-block;
+  font: bold 13px/1.4 KaiTi,STKaiti,serif;
+  color:#ffe6a9;
+  background:#b51f24;
+  padding:3px 8px;
+  border-radius:6px;
+  letter-spacing: .13em;
+  white-space:nowrap;
+}
+html[data-skin=goat] .owner-desk :is(.owner-title,.owner-identity,.owner-summary strong,.owner-figures strong,.wb-order-section h2,.wb-visitors h2) { color:var(--fest-ink); }
+html[data-skin=goat] .owner-title h1 { display: flex; align-items: center; gap: 9px; }
+html[data-skin=goat] .owner-title h1::before {
+  content:"";
+  width: 40px;
+  height: 40px;
+  background: url(ram.svg) center/contain no-repeat;
+}
+html[data-skin=goat] .owner-desk :is(.wb-order-section,.wb-visitors,.wb-tutorial,.goods-sheet,.skin-editor,.wb-agent-card,.owner-figures>div,.owner-summary,.desk-settings-nav,.wb-workspace-nav,.wb-card),
+html[data-skin=goat] .agent-page .agent-shell :is(.agent-nav,.agent-card) {
+  border-color: var(--desk-line);
+  background-color: #fffefd;
+  box-shadow: var(--desk-shadow);
+}
+html[data-skin=goat] .owner-desk :is(.wb-table-scroll th,.wb-order-section thead,.wb-empty,.wb-table-scroll tbody tr:hover),
+html[data-skin=goat] .agent-shell :is(.agent-total,.agent-empty,.agent-balances div,.agent-order:hover,.agent-upload-box) {
+  background: var(--fest-paper);
+  border-color: var(--fest-line);
+}
+html[data-skin=goat] .owner-desk :is(.desk-settings-nav button[aria-pressed=true],.wb-workspace-nav a[aria-current],.owner-summary[aria-pressed=true],.owner-summary:hover,.owner-title button:hover,.owner-nav button:hover),
+html[data-skin=goat] .agent-page :is(.agent-secondary,.agent-nav a:not([aria-current]):hover) {
+  background: #ffeddb;
+  color: #9c201c;
+  border-color: #efc59d;
+}
+html[data-skin=goat] .agent-page .agent-shell .agent-nav a[aria-current] { background:var(--fest-button); box-shadow:0 3px 8px #b3321824; }
+html[data-skin=goat] .agent-page :is(.agent-header h1,.agent-card h2,.agent-balances strong,.agent-total strong) { color:var(--fest-ink); }
+html[data-skin=goat] .agent-page .agent-welcome { background: transparent; color: #81341e; }
+html[data-skin=goat] .agent-page :is(.agent-order-end span,.agent-total,.agent-share a:not(.agent-primary),.agent-push-guide summary) { color: #a2331e; }
+html[data-skin=goat] .agent-page .agent-header h1::after {
+  content:"";
+  display:inline-block;
+  background: url(ram.svg) center/contain no-repeat;
+  width:40px;
+  height:40px;
+  margin-left:8px;
+  vertical-align:middle;
+}
+@media(max-width:1170px) {
+  html[data-skin=goat] .owner-identity span { display:none; }
+}
+@media(max-width:680px) {
+  html[data-skin=goat] .owner-identity::after { display:none; }
+  html[data-skin=goat] .owner-title h1::before { width:29px; height:29px; }
+  html[data-skin=goat] :is(.wb-login,.agent-login)::before { top:8px; right:5%; padding-top:60px; background-size:60px; font-size:13px; }
+}
+
+/* Product dialogs, status tracking, checkout and support. Leave payment marks and QR images alone. */
+html[data-skin=goat] .muse-storefront :is(.muse-buy,.muse-dialog) {
+  background: linear-gradient(135deg,#fff3de,white 135px);
+  border: 1px solid #ffd9ae;
+  box-shadow: 0 28px 100px #63181a36;
+  color: var(--fest-ink);
+}
+html[data-skin=goat] .muse-storefront :is(.muse-dialog,.muse-buy)::backdrop { background:#42111d52; }
+html[data-skin=goat] .muse-storefront :is(.muse-dialog h2,.muse-buy h2,.muse-buy h3,.muse-email-field label,.muse-order-total strong,.muse-buy-head strong) {
+  color: var(--fest-ink);
+}
+html[data-skin=goat] .muse-storefront :is(.muse-primary,.muse-reward-action) {
+  --top:#fb593b;
+  --base:#c51620;
+  --edge:#991720;
+  --shadow:#cd291d3d;
+}
+html[data-skin=goat] .muse-storefront :is(.history-action,.muse-agreement button,.muse-order-total b,.muse-dialog .history-alt summary,.muse-support-number,.muse-saved-orders strong,.muse-product-summary summary,.muse-product-summary a,.muse-terms-link,.muse-recommend,.muse-offer-sales) { color:var(--fest-red); }
+html[data-skin=goat] .muse-storefront :is(.support-contact,.support-open,.muse-token-notice,.muse-invite-limit,.email-results article,.muse-qty-btn,.muse-recommend,.muse-product-summary,.muse-dialog-x,.muse-saved-orders button) {
+  background:#fff4e6;
+  border-color:var(--fest-line);
+  color:#913020;
+}
+html[data-skin=goat] .muse-storefront :is(.muse-input-wrap,.muse-dialog input,.muse-dialog textarea,.muse-qty-stepper):not(.has-error) { border-color:#e9c5ac; }
+html[data-skin=goat] .muse-storefront :is(.muse-checkbox input:checked + .muse-checkbox-art,.muse-notice-progress span) { background: var(--fest-button); }
+html[data-skin=goat] .muse-storefront :is(.muse-dialog,.muse-buy) input { accent-color:var(--fest-red); }
+html[data-skin=goat] :is(.muse-dialog,.muse-buy) :focus-visible {outline-color:#bb521f}
+
+/* Illustrated reading pages. */
+html[data-skin=goat] body:has(main.muse-search-content) {
+  background: var(--fest-landscape);
+  padding:clamp(16px,5vw,64px) 14px;
+  min-height:100svh;
+}
+html[data-skin=goat] main.muse-search-content {
+  margin:0 auto;
+  max-width:860px;
+  background:linear-gradient(155deg,#fffbf0,#fffffff5);
+  border:1px solid white;
+  padding:clamp(20px,4vw,46px);
+  box-shadow:0 12px 56px #81351f14;
+  border-radius:26px;
+  color:#543639;
+}
+html[data-skin=goat] main.muse-search-content h1 {
+  color:var(--fest-ink);
+  padding:12px 85px 16px 0;
+  line-height:1.45;
+  background:url(ram.svg) right center/74px auto no-repeat;
+  min-height:78px;
+}
+html[data-skin=goat] main.muse-search-content a { color:var(--fest-red); }
+html[data-skin=goat] main.muse-search-content ol { padding:0; list-style:none; counter-reset:steps; }
+html[data-skin=goat] main.muse-search-content li { position:relative; counter-increment:steps; padding-left:42px; }
+html[data-skin=goat] main.muse-search-content li::before {
+  content:counter(steps,decimal-leading-zero);
+  position:absolute;
+  left:0;
+  top:1px;
+  border-radius:50%;
+  width:28px;
+  text-align:center;
+  color:#fff6d1;
+  background:var(--fest-button);
+  font-size:13px;
+  line-height:28px;
+}
+html[data-skin=goat] main.muse-search-content .muse-visit-source { background:#fff2df; border-color:var(--fest-line); }
+html[data-skin=goat] main.muse-search-content :is(.muse-reward-icon,.muse-reward-copy strong) { color:var(--fest-red); }
+
+/* Standalone partner program. */
+html.partner-page[data-skin=goat] body {
+  color: var(--fest-ink);
+  background: var(--fest-landscape);
+  min-height:100svh;
+}
+html.partner-page[data-skin=goat] .brand { color:var(--fest-ink); }
+html.partner-page[data-skin=goat] .hero {
+  background: radial-gradient(ellipse at 65% 70%,#ff9841,transparent 57%), linear-gradient(113deg,#9e101e,#ed3922);
+  box-shadow: inset 0 0 0 1px #f49948;
+}
+html.partner-page[data-skin=goat] .hero :is(.beam,.prism) { display:none; }
+html.partner-page[data-skin=goat] .hero::before {
+  content:"";
+  position:absolute;
+  top:4%;
+  bottom:14%;
+  width:32%;
+  right:10%;
+  background:url(ram.svg) center/contain no-repeat;
+  filter:drop-shadow(0 10px 14px #7a051962);
+  rotate:8deg;
+}
+html.partner-page[data-skin=goat] .hero::after {
+  transform:scaleX(-1);
+  background: url(plum.svg) left -2vw/20% auto no-repeat,
+    radial-gradient(#fff9 1px,transparent 2px) 0 0/72px 46px,
+    radial-gradient(#ffc165 1px,transparent 1.4px) 15px 24px/58px 58px;
+  mask-image:linear-gradient(90deg,black,transparent 74%);
+}
+html.partner-page[data-skin=goat] .hero :is(p,.tag) { color:#fff0cd; }
+html.partner-page[data-skin=goat] .tag::before { background:#ffda76; }
+html.partner-page[data-skin=goat] .links :is(a,.back) { color:#932014; }
+html.partner-page[data-skin=goat] article {
+  --accent:#b5231d;
+  --tint:#ffe5d4;
+  background: linear-gradient(155deg,#fff2dd,white 48%);
+  border-color:#ffe4bd;
+}
+html.partner-page[data-skin=goat] article + article { --accent:#985208; --tint:#ffefce; background:linear-gradient(155deg,#ffefcb,white 48%); }
+html.partner-page[data-skin=goat] body :is(.actions .btn,dialog .btn) {
+  --top:#f55332;
+  --base:#c41921;
+  --edge:#941827;
+  --shadow:#bb211d33;
+}
+html.partner-page[data-skin=goat] body :is(article+article .actions .btn,dialog.api .btn) {
+  --top:#f7bb48;
+  --base:#b1550b;
+  --edge:#824213;
+  --shadow:#d0792433;
+}
+html.partner-page[data-skin=goat] :is(details,dialog) { background:#fffdf8; border-color:#ffdfbb; }
+html.partner-page[data-skin=goat] :is(dt,footer,details p,article p,dialog p,small) { color:var(--fest-muted); }
+html.partner-page[data-skin=goat] :is(dl,details,summary,input,textarea) { border-color:var(--fest-line); }
+@media(max-width:720px) {
+  html.partner-page[data-skin=goat] .hero::before { width:29%; right:3%; top:0; bottom:23%; }
+  html.partner-page[data-skin=goat] .hero p { max-width:68%; }
+}
+
+
+.store-missing { display:grid; place-items:center; padding:20px; min-height:100svh; color:#13264c; text-align:center; }
+.store-missing section { padding:clamp(26px,5vw,52px); max-width:480px; background:white; border-radius:28px; box-shadow:0 10px 60px #12253e0e; }
+.store-missing span { display:block; font-size:48px; font-weight:800; letter-spacing:.05em; color:#2155ce; }
+.store-missing h1 { font-size:24px; margin:8px 0; }
+.store-missing p { line-height:1.65; }
+.store-missing a { display:inline-block; margin-top:22px; padding:11px 24px; background:#2155ce; color:white; border-radius:32px; }
+html[data-skin=goat] .store-missing { background:var(--fest-landscape); color:var(--fest-ink); }
+html[data-skin=goat] .store-missing span { color:var(--fest-red); padding-top:112px; background:url(ram.svg) top center/116px auto no-repeat; }
+html[data-skin=goat] .store-missing a { background:var(--fest-button); }
+html[data-skin=goat] .muse-storefront :is(.muse-delivery-email,.muse-delivery-fields > div > div,.muse-order-actions button,.muse-delivery-fields button) {
+  background: var(--fest-paper);
+  border-color: var(--fest-line);
+  color: var(--fest-muted);
+}
+html[data-skin=goat] .muse-storefront :is(.muse-order-tools button,.muse-qr-total strong,.muse-payment-details b,.muse-delivery-email strong,.muse-save-qr) { color: var(--fest-red); }
+
+
+html[data-skin=goat] .muse-storefront .muse-buy-head {
+  background: linear-gradient(110deg,#af1221,#e23323 65%,#f37532);
+  padding-bottom:22px;
+}
+html[data-skin=goat] .muse-storefront .muse-buy-head::before {
+  background: repeating-radial-gradient(circle at 50% 100%,transparent 0 4px,#ffd38452 4.5px 5px,transparent 5.5px 8px) 0 0/46px 23px;
+}
+html[data-skin=goat] .muse-storefront .muse-buy-head h2 { color:white; }
+html[data-skin=goat] .muse-storefront .muse-buy-head > span { color:#ffedbd; }
+html[data-skin=goat] .owner-desk .goods-panel {
+  --ink:var(--fest-ink);
+  --muted:var(--fest-muted);
+  --line:var(--fest-line);
+  --blue:var(--fest-red);
+}
+html[data-skin=goat] .goods-panel > nav { background:#f9e2d3; }
+html[data-skin=goat] .goods-panel :is(.goods-toolbar label,.goods-columns,.goods-sheet h3,.goods-sheet article:hover,.goods-toolbar h2 small,.goods-logo) {
+  background:var(--fest-paper);
+  border-color:var(--fest-line);
+}
+html[data-skin=goat] .owner-desk :is(.goods-entry,.wb-detail,.wb-tutorial,.wb-commission-result,.wb-agent-order-detail,.wb-dialog) {
+  background:linear-gradient(155deg,#fffaef,white 185px);
+  border-color:var(--desk-line);
+}
+html[data-skin=goat] .owner-desk :is(.wb-workspace-nav a[aria-current],button.desk-reset,.goods-stock button,.goods-filters button[aria-pressed=true]) {
+  color:#982820;
+  background:#ffefde;
+  border-color:#efcaaa;
+}
+html[data-skin=goat] .agent-page .agent-shell .agent-nav a[aria-current],
+html[data-skin=goat] .agent-page .catalog-tools .agent-secondary[aria-pressed=true] {
+  border-color:#ac1f1f;
+  color:white;
+  background:var(--fest-button);
+}
+html[data-skin=goat] .agent-page .agent-shell :is(.agent-card h2 svg,.agent-card h3 svg,.agent-brand svg) { color:var(--fest-red); }
+html[data-skin=goat] .agent-page .agent-shell .agent-nav a:not([aria-current]):hover { background:#ffeddb; color:#942b1c; }
+html[data-skin=goat] .owner-desk .wb-workspace-nav a[aria-current] svg { color:inherit; }
+html[data-skin=goat] .owner-desk .owner-overview .owner-summary[aria-pressed=true] { border-color:var(--fest-red); }
+html[data-skin=goat] .owner-desk .owner-title button { border-color:var(--fest-line); color:#8c3118; }
+html[data-skin=goat] .owner-desk .wb-toolbar :is(input,select) { background-color:#fffcf8; }
+html[data-skin=goat] .owner-desk .owner-title h1 { color:var(--fest-ink); }
