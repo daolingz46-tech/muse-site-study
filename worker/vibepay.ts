@@ -409,20 +409,49 @@ async function callVibePayApi(
 
   // Cross-border edge -> openapi.alipay.com occasionally stalls on a single TCP connection;
   // retry once on transient fetch/timeout failure (never on signed gateway responses).
-  const fetchOnce = (ms: number) => fetch(gateway.toString(), {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
-    body: requestBody,
-    signal: AbortSignal.timeout(ms),
+  const fetchAttempt = async (ms: number): Promise<Response> => {
+    const res = await fetch(gateway.toString(), {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
+      body: requestBody,
+      signal: AbortSignal.timeout(ms),
+    });
+    if (!res.ok) {
+      throw new VibePayError("GATEWAY_HTTP_ERROR", `支付宝网关 HTTP ${res.status}`);
+    }
+    return res;
+  };
+  let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+  let hedgeStarted = false;
+  let startHedge!: () => void;
+  const hedgedAttempt = new Promise<Response>((resolve, reject) => {
+    startHedge = () => {
+      if (hedgeStarted) return;
+      hedgeStarted = true;
+      if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+      fetchAttempt(timeoutMs).then(resolve, reject);
+    };
+    hedgeTimer = setTimeout(startHedge, 2500);
   });
+  const primaryAttempt = fetchAttempt(timeoutMs).then(
+    res => {
+      if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+      return res;
+    },
+    err => {
+      startHedge();
+      throw err;
+    },
+  );
   let response: Response;
   try {
-    response = await fetchOnce(Math.min(timeoutMs, 6000));
-  } catch {
-    response = await fetchOnce(timeoutMs);
-  }
-  if (!response.ok) {
-    throw new VibePayError("GATEWAY_HTTP_ERROR", `支付宝网关 HTTP ${response.status}`);
+    response = await Promise.any([primaryAttempt, hedgedAttempt]);
+  } catch (aggError) {
+    if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+    const errors = aggError instanceof AggregateError ? aggError.errors : [aggError];
+    const vibeErr = errors.find((e): e is VibePayError => e instanceof VibePayError);
+    if (vibeErr) throw vibeErr;
+    response = await fetchAttempt(timeoutMs);
   }
   const rawText = await response.text();
   let parsed: unknown;
@@ -545,7 +574,8 @@ export async function consultVibePayPurchase(
     external_buyer_id: externalBuyerId,
   };
   const safeCallback = input.callbackUrl ? safePurchaseUrl(input.callbackUrl) : null;
-  if (safeCallback && safeCallback.startsWith("https://")) {
+  // Alipay nowpaydirect enforces callback_url <= 128 characters.
+  if (safeCallback && safeCallback.startsWith("https://") && safeCallback.length <= 128) {
     bizContent.callback_url = safeCallback;
   }
   const node = await callVibePayApi(env, "purchase.consult", bizContent, timeoutMs);

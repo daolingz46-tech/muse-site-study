@@ -112,6 +112,11 @@ async function readFileChunk(request: Request): Promise<Uint8Array> {
   return bytes;
 }
 function base64(bytes: Uint8Array) { let binary = ""; for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(binary); }
+function hexToBase64Url(hex: string) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return base64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 async function fileBytes(env: Env, id: string, size: number): Promise<Uint8Array> {
   const chunks = await env.DB.prepare("SELECT data FROM delivery_file_chunks WHERE fileId=? ORDER BY part").bind(id).all<{ data: string }>();
   const output = new Uint8Array(size); let offset = 0;
@@ -773,7 +778,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   ) {
     const reqUrl = new URL(request.url);
     const callbackOrigin = reqUrl.protocol === "https:" ? reqUrl.origin : "https://musetoken.store";
-    const callbackUrl = `${callbackOrigin}/#order=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}&vibepay=return`;
+    // Keep callback_url <= 128 chars (108 chars) while preserving the full 256-bit order lookup token.
+    const callbackUrl = `${callbackOrigin}/#o=${encodeURIComponent(id)}&tb=${hexToBase64Url(token)}`;
     try {
       const consult = await consultVibePayPurchase(env, {
         outProductId: mappedOutProductId,

@@ -189,6 +189,9 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
           if (method === "alipay.aipay.nowpaydirect.purchase.consult") {
             assert.ok(chargePrices.has(biz.out_product_id));
             assert.ok(typeof biz.external_buyer_id === "string" && biz.external_buyer_id.startsWith("M"));
+            if (biz.callback_url !== undefined) {
+              assert.ok(biz.callback_url.length <= 128, `callback_url exceeds Alipay 128-char limit: ${biz.callback_url.length}`);
+            }
             seenConsults.push(biz);
             const allowed = paidBuyers.has(biz.external_buyer_id);
             const matchedPrice = chargePrices.get(biz.out_product_id);
@@ -340,8 +343,8 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
 
     const firstConsult = seenConsults.at(-1);
     assert.equal(firstConsult.external_buyer_id, order1.id);
-    assert.ok(firstConsult.callback_url.startsWith("https://musetoken.store/#order="));
-    assert.ok(firstConsult.callback_url.includes("vibepay=return"));
+    assert.ok(firstConsult.callback_url.startsWith("https://musetoken.store/#o="));
+    assert.ok(firstConsult.callback_url.length <= 128);
 
     // 幂等重复下单不重新生成或改变 Vibe Pay 记录
     const replayRes = await postJson(mf, "/api/orders", {

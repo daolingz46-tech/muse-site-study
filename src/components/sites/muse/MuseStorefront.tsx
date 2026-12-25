@@ -34,6 +34,14 @@ const museSubTabs = [
 function topTabForProduct(product: Product): TopTabId {
   return product === "muse-token" ? "muse" : product;
 }
+function base64UrlToHex(value: string): string {
+  try {
+    const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
+    const bin = atob(padded);
+    if (bin.length !== 32) return "";
+    return Array.from(bin, ch => ch.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+  } catch { return ""; }
+}
 
 function categoryLogo(category: string): string {
   if (category === "Muse" || category === "Muse Token" || category === "Muse AI") return "muse-logo.svg";
@@ -909,7 +917,10 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     queueMicrotask(() => { if (!disposed) setSavedOrders(readSavedOrders()); });
     const load = () => {
       const params = new URLSearchParams(window.location.hash.slice(1));
-      const id = params.get("order"), token = params.get("token"), vibeReturn = params.get("vibepay") === "return";
+      const id = params.get("order") || params.get("o");
+      const tb = params.get("tb");
+      const token = params.get("token") || (tb ? base64UrlToHex(tb) : "") || (id ? readSavedOrders().find(r => r.id === id)?.token ?? "" : "");
+      const vibeReturn = params.get("vibepay") === "return" || Boolean(params.get("o") && tb);
       if (!id || !token) return;
       void lookupStoreOrder(id, token, vibeReturn).then(order => {
         if (disposed) return;
