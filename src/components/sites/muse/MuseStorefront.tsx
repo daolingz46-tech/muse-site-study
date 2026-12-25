@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
-import { customerOrderStatus, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
+import { customerOrderStatus, DeliveryNotice, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
 import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary } from "./store-api";
@@ -269,7 +269,27 @@ function EmailOrders() {
   const [verified,setVerified]=useState<HistoryAccess | null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
-  const items=verified?.orders;
+  const [updates,setUpdates]=useState<Record<string,StoreOrder["status"]>>({});
+  const items=verified?.orders.map(item=>({...item,status:updates[item.code] ?? item.status}));
+  const watching=items?.some(item=>["pending","reported","processing"].includes(item.status));
+  useEffect(()=>{
+    if (!verified || !watching) return;
+    let stopped=false, busy=false;
+    const refresh=async()=>{
+      if (stopped || busy || document.hidden || Date.now()>=verified.expires) return;
+      busy=true;
+      try {
+        const result=await requestHistory<{orders:Pick<HistoryItem,"code"|"status">[]}>({
+          action:"statuses",email:email.trim(),access:verified.access,
+        });
+        if (!stopped) setUpdates(Object.fromEntries(result.orders.map(item=>[item.code,item.status])));
+      } catch { /* Keep the last successful snapshot and retry on the next tick. */ }
+      finally { busy=false; }
+    };
+    const timer=window.setInterval(refresh,6000);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{stopped=true;window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+  },[verified,watching,email]);
   const inputRef=useRef<HTMLInputElement>(null);
   useEffect(()=>{
     if (!id) return;
@@ -307,7 +327,7 @@ function EmailOrders() {
       } else {
         const expires=Date.now()+300000;
         const result=await requestHistory<Omit<HistoryAccess,"expires">>({action,email:email.trim(),id,code});
-        setVerified({...result,expires}); setCode(""); setId("");
+        setUpdates({}); setVerified({...result,expires}); setCode(""); setId("");
       }
     } catch(e) {setError(e instanceof Error?e.message:"暂时无法查询，请稍后重试");}
     finally {setBusy(false);}
@@ -338,6 +358,8 @@ function EmailOrders() {
           <b>{customerOrderStatus[item.status]}</b></div>
         <div><span>订单码 {item.code}</span><strong>¥{formatMoney(item.amountCents)}</strong></div>
         <small>{new Date(item.createdAt).toLocaleString("zh-CN")}</small>
+        {item.status==="complete" && verified?.orders.some(original=>original.code===item.code && original.status!=="complete") &&
+          <DeliveryNotice code={item.code} title="订单已完成" message="请查看订单下方的发货信息，或前往下单邮箱查收邮件。"/>}
         {verified && item.status==="complete" && <BuyerDelivery email={email.trim()} access={verified.access} orderCode={item.code}/>}
         <details><summary>联系售后</summary>{item.support ? <SupportContact contact={item.support}/> : <p>QQ　{supportQQ}</p>}</details>
       </article>)}
@@ -1378,6 +1400,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             </form>
             </details>
             {orderError && <p className="muse-error" role="alert">{orderError}</p>}
+            {orderSummary?.status === "complete" && <DeliveryNotice code={orderSummary.code} title="订单已完成" message="如需查看发货信息，请验证下单邮箱。"/>}
             {orderSummary && <div className="muse-token-notice" role="status"><strong>订单码 {orderSummary.code} · {customerOrderStatus[orderSummary.status]}</strong><p>{orderSummary.title} · ¥{formatMoney(orderSummary.amountCents)}</p><p>如需查看发货内容，请在上方验证下单邮箱。{!orderSummary.support && "需要协助请联系 QQ："+supportQQ+"。"}</p>{orderSummary.support && <SupportContact contact={orderSummary.support}/>} </div>}
             {savedOrders.length > 0 ? <div className="muse-saved-orders"><h3>已保存的订单 · 无需复制</h3>{savedOrders.map(saved => <button key={saved.id} type="button" onClick={async () => { try { openOrder(await lookupStoreOrder(saved.id, saved.token)); } catch { setOrderError("订单暂时无法打开，请稍后重试"); } }}><ShoppingBag size={14}/><span>{saved.code} · {saved.title}</span><ArrowRight size={15}/></button>)}</div> : <RecentOrders orders={orders} onOpen={openOrder}/>}
           </>}

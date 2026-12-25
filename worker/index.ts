@@ -222,6 +222,18 @@ async function emailHistory(env: Env, request: Request, input: Record<string, un
       .bind(emailHash, "view:" + await hash(access)).run();
     return json({ok:true}, 200, historyHeaders);
   }
+  if (input.action === "statuses") {
+    await limit(env, request, "history-statuses", 120, 600);
+    const access = str(input.access, 64);
+    if (!/^[a-f0-9-]{36}$/.test(access)) throw new HttpError(403, "请先验证邮箱");
+    const session = "view:" + await hash(access);
+    const valid = await env.DB.prepare("SELECT 1 FROM order_email_challenges WHERE emailHash=? AND codeHash=? AND issuedAt>?")
+      .bind(emailHash,session,now-historyLifetime).first();
+    if (!valid) throw new HttpError(403, "验证已过期，请重新验证邮箱");
+    const rows = await env.DB.prepare(`SELECT code, CASE WHEN status='pending' AND expiresAt<=? THEN 'expired' ELSE status END AS status
+      FROM orders WHERE ${buyerEmailSql}=? ORDER BY createdAt DESC LIMIT 100`).bind(now,email).all();
+    return json({orders:rows.results},200,historyHeaders);
+  }
   if (input.action === "delivery") {
     await limit(env, request, "history-delivery", 120, 600);
     const access = str(input.access, 64), orderCode = str(input.orderCode, 4);

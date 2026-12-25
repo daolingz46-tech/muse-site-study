@@ -2357,6 +2357,9 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const {orders,access}=verified.find(r=>r.status===200).data;
     assert.deepEqual(orders.map(o=>o.code).sort(),[first.data.code,second.data.code].sort());
     for(const row of orders) assert.deepEqual(Object.keys(row).sort(),["amountCents","code","createdAt","quantity","status","title"]);
+    const statuses=extra=>query({action:"statuses",access,...extra});
+    assert.equal((await statuses({access:randomUUID()})).status,403);
+    assert.equal((await statuses({email:"unrelated@example.com"})).status,403);
     const delivery=extra=>query({action:"delivery",access,orderCode:first.data.code,...extra});
     assert.equal((await delivery()).status,403);
     for (const row of [first.data,second.data,other.data]) {
@@ -2365,6 +2368,9 @@ test("订单、收款核实和交付的数据库流程", async t => {
         await db.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,?,1)").bind(randomUUID(),row.id,"sample-"+row.code+"-"+state,state).run();
       }
     }
+    const updated = (await statuses()).data.orders;
+    assert.deepEqual(updated.map(o=>o.code).sort(),orders.map(o=>o.code).sort());
+    for (const item of updated) assert.deepEqual(item,{code:item.code,status:"complete"});
     assert.equal((await delivery({access:randomUUID()})).status,403);
     assert.equal((await delivery({email:"unrelated@example.com",orderCode:other.data.code})).status,403);
     assert.equal((await delivery({orderCode:other.data.code})).status,403);
@@ -2373,6 +2379,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     }
     await age(301000);
     assert.equal((await delivery()).status,403);
+    assert.equal((await statuses()).status,403);
     const fresh=await query(await issue());
     const view={access:fresh.data.access};
     assert.equal((await delivery(view)).status,200);

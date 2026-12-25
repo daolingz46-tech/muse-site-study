@@ -50,6 +50,49 @@ export function PurchaseNotice({ support, onBack, onContinue, terms, title, paym
     </div>
   </div>;
 }
+function completion(order: StoreOrder) {
+  const method = order.delivery && "method" in order.delivery ? order.delivery.method : null;
+  if (order.product === "muse-token" && method !== "email")
+    return { title: "充值成功", message: "请登录你的账号查看余额。" };
+  if (order.delivery && "email" in order.delivery)
+    return { title: "发货成功", message: "交付资料已显示在订单详情中，请妥善保存。" };
+  return { title: "发货成功", message: method === "email"
+    ? "交付邮件已发至下单邮箱，请检查收件箱和垃圾邮件。"
+    : "订单已完成交付。如需帮助，请凭订单码联系售后。" };
+}
+
+const shownDeliveries = new Set<string>();
+
+export function DeliveryNotice({ code, title, message }: { code: string; title: string; message: string }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    const key = "muse-delivered:" + code;
+    function show() {
+      if (!node?.isConnected || document.hidden || node.open || shownDeliveries.has(key)) return;
+      try { if (localStorage.getItem(key)) return; } catch { /* Private browsing */ }
+      node.showModal();
+      shownDeliveries.add(key);
+      try { localStorage.setItem(key, "1"); } catch { /* In-memory fallback */ }
+    }
+    // Open after the parent checkout dialog enters the top layer.
+    const frame = requestAnimationFrame(show);
+    document.addEventListener("visibilitychange", show);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", show);
+    };
+  }, [code]);
+  return <dialog ref={ref} className="muse-dialog muse-delivery-notice" aria-label={title}
+    onCancel={event => event.stopPropagation()}>
+    <CircleCheck size={46} aria-hidden="true"/>
+    <h2>{title}</h2>
+    <small>订单码 {code}</small>
+    <p>{message}</p>
+    <button type="button" className="muse-primary" onClick={() => ref.current?.close()}>我知道了</button>
+  </dialog>;
+}
+
 export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
   order: StoreOrder; onBack: () => void; onNotify: (message: string) => void; onOrderUpdate: (order: StoreOrder) => void;
 }) {
@@ -83,7 +126,8 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
   }, [order.id, order.token, onOrderUpdate]);
   useEffect(() => {
     if (order.status === "complete") return;
-    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
+    const waiting = order.status === "reported" || order.status === "processing";
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, waiting ? 3000 : 15000);
     const visible = () => { if (!document.hidden) void refresh(); }; document.addEventListener("visibilitychange", visible);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
   }, [refresh, order.status]);
@@ -115,7 +159,7 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
       {!canPay && <div className="muse-status-message" role="status">
         {order.status === "reported" ? <><Clock3/><p>付款信息已提交，请勿重复付款。{orderHandlingTime}。</p></>
           : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "商品暂时缺货，交付可能延迟。请留意订单进度，或联系售后查询。" : "订单处理中，预计 10 分钟内完成。你可以在此查看进度。"}</p></>
-          : order.status === "complete" ? <><CircleCheck/><p>{order.product === "muse-token" && !(order.delivery && "method" in order.delivery && order.delivery.method === "email") ? "充值已完成，请登录你的账号查看余额。" : order.delivery && "method" in order.delivery ? "卡密和使用教程已发到下单邮箱，请检查收件箱及垃圾邮件。" : "交付资料如下，请妥善保存。"}</p></>
+          : order.status === "complete" ? <><CircleCheck/><p>{completion(order).message}</p></>
           : <><Clock3/><p>若已付款，请提交付款信息并联系售后核查，请勿重复付款。尚未付款可重新下单。</p></>}
       </div>}
       {order.support ? <SupportContact contact={order.support}/> : (order.status === "reported" || order.status === "processing") && <div className="muse-token-notice">
@@ -132,6 +176,7 @@ export function OrderPayment({ order, onBack, onNotify, onOrderUpdate }: {
       {expired && <><button className="muse-primary" type="button" onClick={onBack}>重新下单</button><button className="muse-report-button" type="button" disabled={reporting} onClick={() => void report()}>我已付款，提交核查</button></>}
       <p className="muse-order-footnote">保存订单链接，可随时查看进度。{order.support ? "联系售后时请提供订单码。" : "遇到问题联系 QQ："+supportQQ+"。"}</p>
     </div>
+    {order.status === "complete" && <DeliveryNotice code={order.code} {...completion(order)}/>}
     {qrOpen && canPay && <dialog ref={qrDialog} className="muse-dialog muse-payment-dialog" aria-labelledby="qr-title" onCancel={() => setQrOpen(false)}>
       <button className="muse-dialog-x" type="button" aria-label="关闭收款码" onClick={() => setQrOpen(false)}><X size={18}/></button>
       <h2 id="qr-title">{label}扫码付款</h2><p className="muse-qr-total">请支付 <strong>¥{total}</strong></p>
