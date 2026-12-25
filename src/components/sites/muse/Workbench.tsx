@@ -2,10 +2,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import "./goods-panel.css";
 import { ApiError, adminRequest } from "./admin-request";
-import { byDisplayOrder, displaySection, type DisplayOrder } from "@/lib/catalog-order";
+import { byDisplayOrder, byTierOrder, displaySection, hasTierProducts, tierLabel, type DisplayOrder } from "@/lib/catalog-order";
 import type { EditableProduct } from "./ProductManager";
 import { ProductStockDialog } from "./ProductStockDialog";
-import { Eye, EyeOff, BookOpen, LayoutGrid, Boxes, Coins, Bot, Sparkles, Package, Store, Warehouse, PackagePlus, ShoppingCart, KeyRound, SlidersHorizontal, ChevronRight, ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
+import { Eye, EyeOff, BookOpen, LayoutGrid, Boxes, Coins, Bot, Sparkles, Package, Store, Warehouse, PackagePlus, ShoppingCart, KeyRound, SlidersHorizontal, ArrowUpDown, GripVertical, ChevronRight, ArrowUpRight, Download, LockKeyhole, ClipboardList, RefreshCw, Search, X, Bell, Monitor, TriangleAlert, ChevronDown, Mail, ImagePlus, Trash2, ArrowUp, ArrowDown, Plus, ShieldCheck, Copy } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { formatMoney, storeName } from "./catalog";
@@ -1212,15 +1212,25 @@ function catalogGroup(product: CatalogProduct) {
 }
 
 function sortCatalog(products:CatalogProduct[], order:DisplayOrder) {
+  const geminiRows = [
+    ...products.filter(p=>catalogGroup(p)==="Gemini" && p.editable),
+    ...products.filter(p=>catalogGroup(p)==="Gemini" && !p.editable),
+  ];
+  const gptRows = byDisplayOrder(
+    products.filter(p=>catalogGroup(p)==="GPT"),
+    ["vietnamPlus30","philippinesTopup"],
+    p=>p.key,
+  );
   const defaults:DisplayOrder = {
     Muse:["museWarranty","museOld","muse310"],
-    GPT:["vietnamPlus30","philippinesTopup"],
-    Gemini:products.filter(p=>p.category==="Gemini" && p.editable).map(p=>p.key),
-    Claude:products.filter(p=>p.category==="Claude" && /kyc|门户验证/i.test(p.title)).map(p=>p.key),
+    GPT:byTierOrder(gptRows,p=>p.title).map(p=>p.key),
+    Gemini:byTierOrder(geminiRows,p=>p.title).map(p=>p.key),
+    Claude:products.filter(p=>catalogGroup(p)==="Claude" && /kyc|门户验证/i.test(p.title)).map(p=>p.key),
   };
   return [...new Set(products.map(catalogGroup))].flatMap(section=>{
     const rows = products.filter(p=>catalogGroup(p)===section);
-    return byDisplayOrder(rows,order[section] ?? defaults[section],p=>p.key);
+    const fallback = defaults[section] ?? (hasTierProducts(rows,p=>p.title) ? byTierOrder(rows,p=>p.title).map(p=>p.key) : undefined);
+    return byDisplayOrder(rows,order[section] ?? fallback,p=>p.key);
   });
 }
 
@@ -1237,6 +1247,147 @@ function SourceNote({note}:{note:string}) {
   </aside>;
 }
 
+function RankRows({rows,busy,onMove}:{rows:CatalogProduct[];busy:boolean;onMove:(from:number,to:number)=>void}) {
+  const [dragging,setDragging]=useState<number|null>(null);
+  const [over,setOver]=useState<number|null>(null);
+  return <div className="catalog-sort-list">{rows.map((row,index)=>{
+    const tier=tierLabel(row.title);
+    const state=row.saleState && row.saleState!=="normal" ? saleLabels[row.saleState] : "";
+    return <div className="catalog-sort-row" key={row.key}
+      draggable={!busy}
+      data-dragging={dragging===index || undefined}
+      data-drop-target={over===index && dragging!==null && dragging!==index || undefined}
+      onDragStart={event=>{
+        setDragging(index);
+        event.dataTransfer.effectAllowed="move";
+        event.dataTransfer.setData("text/plain",String(index));
+      }}
+      onDragOver={event=>{
+        if (busy || dragging===null) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect="move";
+        if (over!==index) setOver(index);
+      }}
+      onDrop={event=>{
+        event.preventDefault();
+        const from=dragging ?? Number(event.dataTransfer.getData("text/plain"));
+        setDragging(null);
+        setOver(null);
+        if (!busy && Number.isInteger(from) && from>=0 && from<rows.length && from!==index) onMove(from,index);
+      }}
+      onDragEnd={()=>{setDragging(null);setOver(null);}}
+    >
+      <span className="rank-grip" aria-hidden="true" title="拖拽调整排位"><GripVertical size={15}/></span>
+      <select className="rank-select" aria-label={row.title+" 排位"} disabled={busy} value={index}
+        onChange={event=>onMove(index,Number(event.target.value))}>
+        {rows.map((_,pos)=><option key={pos} value={pos}>第 {pos+1} 位</option>)}
+      </select>
+      <div className="rank-item-meta">
+        <strong>{row.title}</strong>
+        <div className="rank-item-tags">
+          {tier && <span className="rank-tier">{tier}</span>}
+          {row.priceCents!=null && <span className="rank-price">¥{formatMoney(row.priceCents)}</span>}
+          {state && <span className="rank-state" data-state={row.saleState}>{state}</span>}
+        </div>
+      </div>
+      <div className="rank-row-actions">
+        <button type="button" disabled={busy || !index} onClick={()=>onMove(index,0)}>置顶</button>
+        <button type="button" disabled={busy || !index} aria-label={"上移 "+row.title} onClick={()=>onMove(index,index-1)}><ArrowUp size={16}/></button>
+        <button type="button" disabled={busy || index===rows.length-1} aria-label={"下移 "+row.title} onClick={()=>onMove(index,index+1)}><ArrowDown size={16}/></button>
+      </div>
+    </div>;
+  })}</div>;
+}
+
+function ProductOrderSection({section,rows:serverRows,refresh}:{section:string;rows:CatalogProduct[];refresh:()=>void}) {
+  const keySignature=serverRows.map(row=>row.key).slice().sort().join("\n");
+  const [draft,setDraft]=useState<{signature:string;keys:string[]}|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  const [error,setError]=useState("");
+  const activeKeys=draft && draft.signature===keySignature ? draft.keys : null;
+  const rows=activeKeys ? byDisplayOrder(serverRows,activeKeys,row=>row.key) : serverRows;
+  const dirty=activeKeys!==null && activeKeys.some((key,index)=>key!==serverRows[index]?.key);
+  const canTierSort=hasTierProducts(rows,row=>row.title);
+  function updateKeys(nextKeys:string[], noticeText:string) {
+    setDraft({signature:keySignature,keys:nextKeys});
+    setError("");
+    setMessage(noticeText);
+  }
+  function move(from:number,to:number) {
+    if (from===to || to<0 || to>=rows.length) return;
+    const next=rows.map(row=>row.key);
+    next.splice(to,0,...next.splice(from,1));
+    updateKeys(next,"排位已调整，点击「保存排位」生效");
+  }
+  function sortByTier() {
+    const next=byTierOrder(rows,row=>row.title).map(row=>row.key);
+    const changed=next.some((key,index)=>key!==rows[index]?.key);
+    if (!changed) {
+      setError("");
+      setMessage("当前已按 Plus → Pro → Ultra 等级排列");
+      return;
+    }
+    updateKeys(next,"已按 Plus → Pro → Ultra 等级重排，点击「保存排位」生效");
+  }
+  async function save() {
+    if (busy || !dirty) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await api("catalog-preferences",{action:"order",section,keys:rows.map(row=>row.key)});
+      setDraft(null);
+      setMessage(section+" 商品排位已保存，刷新商城即可看到新顺序");
+      refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "保存失败，请重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <article className="rank-card">
+    <header className="rank-card-head">
+      <div>
+        <h3>{section} <small>{rows.length} 款</small></h3>
+        {canTierSort && <p>支持按等级一键排序（Plus → Pro → Ultra 5x/10x/20x）或手动调整</p>}
+      </div>
+      <div className="rank-card-actions">
+        {canTierSort && <button type="button" className="rank-tier-btn" disabled={busy} onClick={sortByTier}>按等级排序</button>}
+        {dirty && <button type="button" disabled={busy} onClick={()=>{setDraft(null);setMessage("");setError("");}}>还原</button>}
+        <button type="button" className="wb-primary" disabled={busy || !dirty} onClick={()=>void save()}>{busy?"保存中…":"保存排位"}</button>
+      </div>
+    </header>
+    <RankRows rows={rows} busy={busy} onMove={move}/>
+    {error && <p role="alert" className="rank-alert">{error}</p>}
+    {message && !error && <p role="status" className="rank-status">{message}</p>}
+  </article>;
+}
+
+function ProductOrderPanel({products,groups,refresh}:{products:CatalogProduct[];groups:string[];refresh:()=>void}) {
+  const [selected,setSelected]=useState("");
+  const sections=groups
+    .map(name=>({name,rows:products.filter(p=>catalogGroup(p)===name)}))
+    .filter(section=>section.rows.length>1);
+  const activeSection=sections.some(s=>s.name===selected) ? selected : "";
+  const shown=activeSection ? sections.filter(s=>s.name===activeSection) : sections;
+  return <section className="wb-visitors rank-panel">
+    <div className="wb-visitor-heading">
+      <div>
+        <h2>分类内商品排位</h2>
+        <p>控制每个分类下商品在商城卡片中的展示先后顺序。可下拉选位、拖拽或点击按钮调整，含等级商品支持一键按 Plus → Pro → Ultra 排序。</p>
+      </div>
+    </div>
+    {sections.length>1 && <div className="goods-filters rank-filters">
+      <button type="button" aria-pressed={!activeSection} onClick={()=>setSelected("")}>全部分类 · {sections.length}</button>
+      {sections.map(s=><button type="button" key={s.name} aria-pressed={activeSection===s.name} onClick={()=>setSelected(s.name)}>{s.name} · {s.rows.length}</button>)}
+    </div>}
+    {shown.length ? <div className="rank-cards">
+      {shown.map(section=><ProductOrderSection key={section.name} section={section.name} rows={section.rows} refresh={refresh}/>)}
+    </div> : <p role="status">暂无需要排序的多商品分类。</p>}
+  </section>;
+}
+
 type CatalogEdit = {kind:"order"; section:string; rows:CatalogProduct[]} | {kind:"note"; item:Pick<CatalogProduct,"title"|"key"|"sourceNote">};
 
 function CatalogDialog({edit,close,saved}:{edit:CatalogEdit;close:()=>void;saved:()=>void}) {
@@ -1245,11 +1396,20 @@ function CatalogDialog({edit,close,saved}:{edit:CatalogEdit;close:()=>void;saved
   const [note,setNote]=useState(edit.kind==="note" ? edit.item.sourceNote ?? "" : "");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const [hint,setHint]=useState("");
   useEffect(()=>{ref.current?.showModal();},[]);
   function move(from:number,to:number) {
+    if (from===to || to<0 || to>=rows.length) return;
     const next=rows.slice();
     next.splice(to,0,...next.splice(from,1));
     setRows(next);
+    setHint("");
+  }
+  function sortByTier() {
+    const next=byTierOrder(rows,row=>row.title);
+    const changed=next.some((row,index)=>row.key!==rows[index]?.key);
+    setRows(next);
+    setHint(changed ? "已按 Plus → Pro → Ultra 等级排列，点击「保存排序」生效" : "当前已按 Plus → Pro → Ultra 等级排列");
   }
   async function save() {
     if (busy) return;
@@ -1265,9 +1425,10 @@ function CatalogDialog({edit,close,saved}:{edit:CatalogEdit;close:()=>void;saved
       setBusy(false);
     }
   }
+  const canTierSort=edit.kind==="order" && hasTierProducts(rows,row=>row.title);
   return <dialog ref={ref} className="catalog-edit" aria-labelledby="catalog-edit-title"
     onCancel={event=>{event.preventDefault();if(!busy)close();}}>
-    <h2 id="catalog-edit-title">{edit.kind==="note" ? "货源备注" : edit.section+" · 商品排序"}</h2>
+    <h2 id="catalog-edit-title">{edit.kind==="note" ? "货源备注" : edit.section+" · 商品排位"}</h2>
     {edit.kind==="note" ? <>
       <strong>{edit.item.title}</strong>
       <p>仅店主可见，手动发货时可查看。不会发送给买家。</p>
@@ -1275,13 +1436,12 @@ function CatalogDialog({edit,close,saved}:{edit:CatalogEdit;close:()=>void;saved
         onChange={event=>setNote(event.target.value)} placeholder={"货源店铺或联系人\n采购网址（含 https://）\n购买规格、采购流程和售后说明"} />
       <small>请勿填写密码、密钥或买家资料。留空保存可清除备注。{note.length} / 2000</small>
     </> : <>
-      <p>从上到下为商店展示顺序。保存后，上架状态和发货设置保持不变。</p>
-      {rows.map((row,index)=><div className="catalog-sort-row" key={row.key}>
-        <small>{index+1}</small><strong>{row.title}</strong>
-        <button type="button" disabled={busy || !index} onClick={()=>move(index,0)}>置顶</button>
-        <button type="button" disabled={busy || !index} aria-label={"上移 "+row.title} onClick={()=>move(index,index-1)}><ArrowUp size={16}/></button>
-        <button type="button" disabled={busy || index===rows.length-1} aria-label={"下移 "+row.title} onClick={()=>move(index,index+1)}><ArrowDown size={16}/></button>
-      </div>)}
+      <div className="catalog-edit-bar">
+        <p>从上到下为商店展示顺序。保存后，上架状态和发货设置保持不变。</p>
+        {canTierSort && <button type="button" className="rank-tier-btn" disabled={busy} onClick={sortByTier}>按等级排序（Plus → Pro → Ultra）</button>}
+      </div>
+      {hint && <p role="status" className="rank-status">{hint}</p>}
+      <RankRows rows={rows} busy={busy} onMove={move}/>
     </>}
     {error && <p role="alert">{error}</p>}
     <footer><button type="button" disabled={busy} onClick={close}>取消</button>
@@ -1361,6 +1521,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
     { key:"import", label:"采购入库", icon:PackagePlus },
     { key:"hongyun", label:"鸿运充值", icon:Coins },
     { key:"manage", label:"分类排序", icon:SlidersHorizontal },
+    { key:"rank", label:"商品排位", icon:ArrowUpDown },
   ];
   return <div className="goods-panel">
     {catalogEdit && <CatalogDialog edit={catalogEdit} close={()=>setCatalogEdit(null)} saved={()=>{
@@ -1481,6 +1642,7 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
     </section>}
     <div hidden={tab!=="import"}><InventoryManager onChange={refresh}/><GeminiInventoryImport onChange={refresh}/></div>
     {tab==="manage" && <NavigationEditor/>}
+    {tab==="rank" && <ProductOrderPanel products={products} groups={groups} refresh={refresh}/>}
     {editor && <ProductEditor item={editor.item} categories={groups} api={api} close={()=>setEditor(null)} onSaved={saved}/>}
     {editingPrice && <PriceEditor item={editingPrice} onSaved={message=>{setNotice(message);setEditingPrice(null);refresh();}} close={()=>setEditingPrice(null)}/>}
     {editingCost && <CostEditor item={editingCost} onSaved={message=>{setNotice(message);setEditingCost(null);refresh();}} close={()=>setEditingCost(null)}/>}

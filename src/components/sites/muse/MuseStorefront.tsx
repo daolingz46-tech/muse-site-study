@@ -12,7 +12,7 @@ import { createStoreOrder, lookupStoreOrder, findStoreOrder, storeApiUrl, type O
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
 import { SupportContact, type Contact } from "./SupportContact";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
-import { byDisplayOrder, type DisplayOrder } from "@/lib/catalog-order";
+import { byDisplayOrder, byTierOrder, type DisplayOrder } from "@/lib/catalog-order";
 import { orderedTabs, storeTabs } from "@/lib/store-tabs";
 import "./muse.css";
 import { FestivalWindow, RamGreeting, Snowfall, SpringScene, WinterMark } from "./SpringFestival";
@@ -1039,8 +1039,11 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 <GridGreeting count={claudeOffers.length} />
                 {!claudeOffers.length && <p role="status">{catalogError ? "商品加载失败，正在重试…" : holds ? "此服务暂未上架" : "正在加载商品…"}</p>}
               </> : isGemini ? <>
-                {byDisplayOrder([...geminiProducts, null],displayOrder.Gemini,
-                  item=>item ? "custom:"+item.id : geminiPro.id).map(item=>item ? (
+                {byDisplayOrder(
+                  byTierOrder([...geminiProducts, null], item => item ? item.title : geminiPro.title),
+                  displayOrder.Gemini,
+                  item => item ? "custom:" + item.id : geminiPro.id,
+                ).map(item=>item ? (
                   <ProductOfferCard key={item.id} title={item.title} logo="gemini.svg" badge="手动发货"
                       amountCents={item.priceCents} saleState={stateFor("custom:" + item.id)}
                       details={[item.description, "核款后通过邮箱发送兑换码和使用说明"]}
@@ -1095,7 +1098,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 /> : <>
                 <fieldset className="muse-token-plans gpt-plan-grid">
                   <legend className="sr-only">选择 GPT 商品</legend>
-                  {byDisplayOrder(displayedGptPlans, displayOrder.GPT, plan=>plan.id).map(plan => <ProductOfferCard onBuy={openCheckout} saleState={stateFor(plan.id)}
+                  {byDisplayOrder(byTierOrder(displayedGptPlans, plan => plan.label), displayOrder.GPT, plan=>plan.id).map(plan => <ProductOfferCard onBuy={openCheckout} saleState={stateFor(plan.id)}
                     key={plan.id}
                     title={plan.label}
                     logo="openai-mark.svg"
@@ -1116,7 +1119,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   <h2 className="custom-category-title">{category}</h2>
                   <fieldset className="muse-token-plans gpt-plan-grid">
                     <legend className="sr-only">{category}</legend>
-                    {byDisplayOrder(items,displayOrder[category.trim()],item=>"custom:"+item.id).map(item => {
+                    {byDisplayOrder(byTierOrder(items, item => item.title),displayOrder[category.trim()],item=>"custom:"+item.id).map(item => {
                       const id = "custom:" + item.id;
                       return <ProductOfferCard onBuy={openCheckout} saleState={stateFor(id)}
                         key={id}
