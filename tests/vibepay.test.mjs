@@ -1,0 +1,493 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash, createSign, createVerify, generateKeyPairSync, randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+
+import {
+  VIBE_PAY_DEFAULT_OUT_PRODUCT_ID,
+  VIBE_PAY_DEFAULT_PRODUCT_KEY,
+  VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID,
+  buildAlipaySignString,
+  extractAlipayResponseSource,
+  formatAlipayTimestamp,
+  isVibePayChargeReadyForAmount,
+  parsePriceCents,
+  signAlipayRsa2,
+  verifyAlipayRsa2,
+} from "../worker/vibepay.ts";
+
+function createTestKeyPair() {
+  return generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+}
+
+function stripPemHeaders(pem) {
+  return pem.replace(/-----BEGIN [A-Z0-9 ]+-----/g, "").replace(/-----END [A-Z0-9 ]+-----/g, "").replace(/\s+/g, "");
+}
+
+function signAlipayNode(rawNodeJson, privateKeyPem) {
+  const signer = createSign("RSA-SHA256");
+  signer.update(rawNodeJson, "utf8");
+  signer.end();
+  return signer.sign(privateKeyPem, "base64");
+}
+
+function verifyMerchantRequest(params, merchantPublicKeyPem) {
+  const sign = params.get("sign") || "";
+  const record = {};
+  for (const [k, v] of params.entries()) {
+    if (k !== "sign" && v !== "") record[k] = v;
+  }
+  const canonical = buildAlipaySignString(record);
+  const verifier = createVerify("RSA-SHA256");
+  verifier.update(canonical, "utf8");
+  verifier.end();
+  return verifier.verify(merchantPublicKeyPem, sign, "base64");
+}
+
+test("Vibe Pay 签名、验签与响应原文解析单元测试", async () => {
+  assert.equal(formatAlipayTimestamp(Date.UTC(2026, 11, 25, 15, 30, 5)), "2026-12-25 23:30:05");
+  assert.equal(parsePriceCents("90.00"), 9000);
+  assert.equal(parsePriceCents("90"), 9000);
+  assert.equal(parsePriceCents("0.09"), 9);
+  assert.equal(parsePriceCents("90.5"), 9050);
+  assert.equal(parsePriceCents("-1"), null);
+  assert.equal(parsePriceCents("abc"), null);
+
+  const pair = createTestKeyPair();
+  const payload = buildAlipaySignString({
+    version: "1.0",
+    app_id: "2021000000000001",
+    method: "alipay.aipay.nowpaydirect.charge.query",
+    biz_content: JSON.stringify({ out_product_id: VIBE_PAY_DEFAULT_OUT_PRODUCT_ID }),
+    empty: "",
+    sign: "should-be-ignored",
+  });
+  assert.ok(!payload.includes("empty="));
+  assert.ok(!payload.includes("sign="));
+  assert.ok(payload.startsWith("app_id=2021000000000001&biz_content="));
+
+  const sig = await signAlipayRsa2(payload, stripPemHeaders(pair.privateKey));
+  assert.equal(await verifyAlipayRsa2(payload, sig, stripPemHeaders(pair.publicKey)), true);
+  assert.equal(await verifyAlipayRsa2(payload + "x", sig, pair.publicKey), false);
+
+  // Alipay escaped-slash compatibility (\/ vs /).
+  const escapedNode = '{"code":"10000","msg":"Success","purchase_url":"https:\\/\\/render.alipay.com\\/p\\/s\\/demo","note":"contains {braces} and \\"quotes\\""}';
+  const fullBody = `{"alipay_aipay_nowpaydirect_purchase_consult_response":${escapedNode},"sign":"dummy"}`;
+  const extracted = extractAlipayResponseSource(fullBody, "alipay_aipay_nowpaydirect_purchase_consult_response");
+  assert.equal(extracted, escapedNode);
+  const unescapedSig = signAlipayNode(escapedNode.replaceAll("\\/", "/"), pair.privateKey);
+  assert.equal(await verifyAlipayRsa2(extracted, unescapedSig, pair.publicKey), true);
+
+  assert.equal(isVibePayChargeReadyForAmount({
+    outProductId: VIBE_PAY_DEFAULT_OUT_PRODUCT_ID,
+    capabilityStatus: "ENABLED",
+    billingMode: "ONE_TIME",
+    productName: "GPT Plus 成品号",
+    chargingOptions: [{ skuId: "sku_1", displayName: "买断", price: "90.00", priceCents: 9000 }],
+    managementUrl: null,
+  }, 9000), true);
+
+  assert.equal(isVibePayChargeReadyForAmount({
+    outProductId: VIBE_PAY_DEFAULT_OUT_PRODUCT_ID,
+    capabilityStatus: "ENABLED",
+    billingMode: "ONE_TIME",
+    productName: "GPT Plus 成品号",
+    chargingOptions: [{ skuId: "sku_1", displayName: "买断", price: "90.00", priceCents: 9000 }],
+    managementUrl: null,
+  }, 9500), false);
+
+  assert.equal(isVibePayChargeReadyForAmount({
+    outProductId: VIBE_PAY_DEFAULT_OUT_PRODUCT_ID,
+    capabilityStatus: "PENDING",
+    billingMode: "ONE_TIME",
+    productName: "GPT Plus 成品号",
+    chargingOptions: [{ skuId: "sku_1", displayName: "买断", price: "90.00", priceCents: 9000 }],
+    managementUrl: null,
+  }, 9000), false);
+
+  assert.equal(isVibePayChargeReadyForAmount({
+    outProductId: VIBE_PAY_DEFAULT_OUT_PRODUCT_ID,
+    capabilityStatus: "ENABLED",
+    billingMode: "QUANTITY",
+    productName: "次数包",
+    chargingOptions: [{ skuId: "sku_1", displayName: "次数包", price: "90.00", priceCents: 9000 }],
+    managementUrl: null,
+  }, 9000), false);
+});
+
+test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", async t => {
+  mkdirSync("temp/worker", { recursive: true });
+  const build = spawnSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "deploy", "--dry-run", "--outdir", "temp/worker"], { encoding: "utf8" });
+  assert.equal(build.status, 0, build.stderr);
+
+  const merchantKeys = createTestKeyPair();
+  const alipayKeys = createTestKeyPair();
+  const adminPassword = randomUUID() + randomUUID();
+
+  const chargePrices = new Map([
+    [VIBE_PAY_DEFAULT_OUT_PRODUCT_ID, "8.00"],
+    [VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID, "90.00"],
+  ]);
+  let tamperNextSignature = false;
+  let gatewayCalls = 0;
+  const paidBuyers = new Set();
+  const seenConsults = [];
+
+  function makeMf(extraBindings = {}) {
+    return new Miniflare(convertV4MiniflareOptions({
+      workers: [{
+        name: "test-vibepay-store",
+        modules: true,
+        scriptPath: "temp/worker/index.js",
+        compatibilityDate: "2026-10-01",
+        d1Databases: { DB: "test-vibepay-orders" },
+        bindings: {
+          ADMIN_PASSWORD_HASH: createHash("sha256").update(adminPassword).digest("hex"),
+          ...extraBindings,
+        },
+        outboundService: async request => {
+          const url = new URL(request.url);
+          assert.equal(url.hostname, "openapi.alipay.com");
+          assert.equal(request.method, "POST");
+          gatewayCalls++;
+          const bodyText = await request.text();
+          const params = new URLSearchParams(bodyText);
+          assert.equal(params.get("app_id"), "2021006100000001");
+          assert.equal(params.get("sign_type"), "RSA2");
+          assert.equal(verifyMerchantRequest(params, merchantKeys.publicKey), true, "merchant RSA2 request signature must be valid");
+
+          const method = params.get("method");
+          const biz = JSON.parse(params.get("biz_content") || "{}");
+
+          if (method === "alipay.aipay.nowpaydirect.charge.query") {
+            const matchedPrice = chargePrices.get(biz.out_product_id);
+            assert.ok(matchedPrice, `unexpected out_product_id: ${biz.out_product_id}`);
+            const node = JSON.stringify({
+              code: "10000",
+              msg: "Success",
+              capability_status: "ENABLED",
+              product_name: biz.out_product_id === VIBE_PAY_DEFAULT_OUT_PRODUCT_ID ? "Muse AI · 新号 + 10亿 Token" : "GPT Plus 成品号 · 1 个月全程质保",
+              billing_mode: "ONE_TIME",
+              charging_options: [{
+                sku_id: "sku_" + biz.out_product_id,
+                display_name: "买断",
+                price: matchedPrice,
+              }],
+            });
+            const sign = signAlipayNode(node, alipayKeys.privateKey);
+            return new Response(`{"alipay_aipay_nowpaydirect_charge_query_response":${node},"sign":"${sign}"}`, {
+              headers: { "Content-Type": "application/json;charset=utf-8" },
+            });
+          }
+
+          if (method === "alipay.aipay.nowpaydirect.purchase.consult") {
+            assert.ok(chargePrices.has(biz.out_product_id));
+            assert.ok(typeof biz.external_buyer_id === "string" && biz.external_buyer_id.startsWith("M"));
+            seenConsults.push(biz);
+            const allowed = paidBuyers.has(biz.external_buyer_id);
+            const node = JSON.stringify(allowed ? {
+              code: "10000",
+              msg: "Success",
+              decision: "ALLOW",
+            } : {
+              code: "10000",
+              msg: "Success",
+              decision: "PURCHASE_REQUIRED",
+              reason_code: "NO_VALID_ENTITLEMENT",
+              purchase_url: `https://render.alipay.com/p/s/vibe-pay-checkout?buyer=${encodeURIComponent(biz.external_buyer_id)}`,
+              purchase_qr_code: `https://qr.alipay.com/mock_${encodeURIComponent(biz.external_buyer_id)}`,
+            });
+            const validSign = signAlipayNode(node, alipayKeys.privateKey);
+            const sign = tamperNextSignature ? "A".repeat(validSign.length) : validSign;
+            tamperNextSignature = false;
+            return new Response(`{"alipay_aipay_nowpaydirect_purchase_consult_response":${node},"sign":"${sign}"}`, {
+              headers: { "Content-Type": "application/json;charset=utf-8" },
+            });
+          }
+
+          throw new Error(`unexpected Alipay method: ${method}`);
+        },
+      }],
+    }));
+  }
+
+  async function migrate(mf) {
+    const db = await mf.getD1Database("DB");
+    const files = readdirSync("migrations").filter(name => name.endsWith(".sql")).sort();
+    for (const file of files) {
+      const sql = readFileSync(`migrations/${file}`, "utf8");
+      for (const stmt of sql.split(/;\s*(?:\r?\n|$)/).map(s => s.trim()).filter(Boolean)) {
+        await db.prepare(stmt).run();
+      }
+    }
+    return db;
+  }
+
+  async function postJson(mf, path, payload, headers = {}) {
+    return mf.dispatchFetch(`https://musetoken.store${path}`, {
+      method: "POST",
+      headers: {
+        Origin: "https://musetoken.store",
+        "Content-Type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // 1) 未配置凭证时，安全回退到原有静态收款码流程
+  {
+    const mf = makeMf();
+    t.after(() => mf.dispose());
+    await migrate(mf);
+
+    const statusRes = await mf.dispatchFetch("https://musetoken.store/api/vibe-pay/product");
+    assert.equal(statusRes.status, 200);
+    const status = await statusRes.json();
+    assert.equal(status.configured, false);
+    assert.equal(status.enabled, false);
+    assert.equal(status.outProductId, VIBE_PAY_DEFAULT_OUT_PRODUCT_ID);
+    assert.equal(status.productKey, VIBE_PAY_DEFAULT_PRODUCT_KEY);
+    assert.equal(status.effectiveUnitPriceCents, 800);
+    assert.equal(gatewayCalls, 0);
+
+    const orderRes = await postJson(mf, "/api/orders", {
+      product: "gpt",
+      planId: "vietnamPlus30",
+      expectedUnitPriceCents: 9000,
+      email: "fallback@example.com",
+      method: "alipay",
+      acceptedTerms: true,
+      requestId: randomUUID(),
+      paymentMode: "exact-cents",
+    });
+    assert.equal(orderRes.status, 201);
+    const order = await orderRes.json();
+    assert.equal(order.vibePay, undefined);
+    assert.equal(order.amountCents, 9000);
+    assert.ok(order.feeCents >= 0 && order.feeCents <= 9);
+    assert.equal(gatewayCalls, 0);
+  }
+
+  // 2) 配置凭证后的完整买断下单、并发免尾数、防伪造验签、自动核款、同邮箱复购隔离、价格变动保护与超时补核
+  {
+    const mf = makeMf({
+      VIBE_PAY_APP_ID: "2021006100000001",
+      VIBE_PAY_PRIVATE_KEY: stripPemHeaders(merchantKeys.privateKey),
+      VIBE_PAY_ALIPAY_PUBLIC_KEY: stripPemHeaders(alipayKeys.publicKey),
+    });
+    t.after(() => mf.dispose());
+    const db = await migrate(mf);
+
+    const statusRes = await mf.dispatchFetch("https://musetoken.store/api/vibe-pay/product");
+    assert.equal(statusRes.status, 200);
+    const status = await statusRes.json();
+    assert.equal(status.configured, true);
+    assert.equal(status.enabled, true);
+    assert.equal(status.products.museWarranty.enabled, true);
+    assert.equal(status.products.museWarranty.priceCents, 800);
+    assert.equal(status.products.vietnamPlus30.enabled, true);
+    assert.equal(status.products.vietnamPlus30.priceCents, 9000);
+
+    // 8 元 Muse 新号（museWarranty）支持 Vibe Pay 自动免尾数核款
+    const museRes = await postJson(mf, "/api/orders", {
+      product: "muse",
+      planId: "warranty",
+      expectedUnitPriceCents: 800,
+      email: "muse-buyer@example.com",
+      method: "alipay",
+      acceptedTerms: true,
+      requestId: randomUUID(),
+      paymentMode: "exact-cents",
+    });
+    assert.equal(museRes.status, 201);
+    const museOrder = await museRes.json();
+    assert.equal(museOrder.amountCents, 800);
+    assert.equal(museOrder.feeCents, 0);
+    assert.equal(museOrder.vibePay.outProductId, VIBE_PAY_DEFAULT_OUT_PRODUCT_ID);
+    assert.equal(museOrder.vibePay.decision, "PURCHASE_REQUIRED");
+
+    // 创建第 1 笔 90 元 GPT Plus 成品号订单
+    const reqId1 = randomUUID();
+    const createRes1 = await postJson(mf, "/api/orders", {
+      product: "gpt",
+      planId: "vietnamPlus30",
+      expectedUnitPriceCents: 9000,
+      email: "buyer@example.com",
+      method: "alipay",
+      acceptedTerms: true,
+      requestId: reqId1,
+      paymentMode: "exact-cents",
+    });
+    assert.equal(createRes1.status, 201);
+    const order1 = await createRes1.json();
+    assert.equal(order1.amountCents, 9000);
+    assert.equal(order1.feeCents, 0);
+    assert.equal(order1.status, "pending");
+    assert.equal(order1.vibePay.outProductId, VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID);
+    assert.equal(order1.vibePay.decision, "PURCHASE_REQUIRED");
+    assert.ok(order1.vibePay.purchaseUrl.includes(order1.id));
+    assert.ok(order1.vibePay.purchaseQrCode.includes(order1.id));
+
+    const firstConsult = seenConsults.at(-1);
+    assert.equal(firstConsult.external_buyer_id, order1.id);
+    assert.ok(firstConsult.callback_url.startsWith("https://musetoken.store/#order="));
+    assert.ok(firstConsult.callback_url.includes("vibepay=return"));
+
+    // 幂等重复下单不重新生成或改变 Vibe Pay 记录
+    const replayRes = await postJson(mf, "/api/orders", {
+      product: "gpt",
+      planId: "vietnamPlus30",
+      expectedUnitPriceCents: 9000,
+      email: "buyer@example.com",
+      method: "alipay",
+      acceptedTerms: true,
+      requestId: reqId1,
+      paymentMode: "exact-cents",
+    });
+    assert.equal(replayRes.status, 200);
+    const replayed = await replayRes.json();
+    assert.equal(replayed.id, order1.id);
+    assert.equal(replayed.vibePay.purchaseUrl, order1.vibePay.purchaseUrl);
+
+    // 同一邮箱再次购买第 2 笔，必须分配独立 externalBuyerId 且不触发尾数冲突
+    const createRes2 = await postJson(mf, "/api/orders", {
+      product: "gpt",
+      planId: "vietnamPlus30",
+      expectedUnitPriceCents: 9000,
+      email: "buyer@example.com",
+      method: "alipay",
+      acceptedTerms: true,
+      requestId: randomUUID(),
+      paymentMode: "exact-cents",
+    });
+    assert.equal(createRes2.status, 201);
+    const order2 = await createRes2.json();
+    assert.notEqual(order2.id, order1.id);
+    assert.equal(order2.amountCents, 9000);
+    assert.equal(order2.feeCents, 0);
+    assert.equal(order2.vibePay.decision, "PURCHASE_REQUIRED");
+
+    // 购买数量 > 1 或微信支付不走买断模式
+    const qty2Res = await postJson(mf, "/api/orders", {
+      product: "gpt",
+      planId: "vietnamPlus30",
+      expectedUnitPriceCents: 9000,
+      email: "buyer@example.com",
+      method: "alipay",
+      quantity: 2,
+      acceptedTerms: true,
+      requestId: randomUUID(),
+      paymentMode: "exact-cents",
+    });
+    assert.equal(qty2Res.status, 201);
+    const qty2Order = await qty2Res.json();
+    assert.equal(qty2Order.vibePay, undefined);
+
+    const wechatRes = await postJson(mf, "/api/orders", {
+      product: "gpt",
+      planId: "vietnamPlus30",
+      expectedUnitPriceCents: 9000,
+      email: "buyer@example.com",
+      method: "wechat",
+      acceptedTerms: true,
+      requestId: randomUUID(),
+      paymentMode: "exact-cents",
+    });
+    assert.equal(wechatRes.status, 201);
+    const wechatOrder = await wechatRes.json();
+    assert.equal(wechatOrder.vibePay, undefined);
+
+    // 买家完成第 1 笔支付，但模拟支付宝响应被篡改签名 -> 必须拒绝放行
+    paidBuyers.add(order1.id);
+    tamperNextSignature = true;
+    const tamperedLookup = await postJson(mf, "/api/orders/lookup", {
+      id: order1.id,
+      token: order1.token,
+      forceVerify: true,
+    });
+    assert.equal(tamperedLookup.status, 200);
+    const afterTamper = await tamperedLookup.json();
+    assert.equal(afterTamper.status, "pending");
+
+    // 合法签名返回 decision=ALLOW -> 自动确认收款进入 processing
+    const confirmedLookup = await postJson(mf, "/api/orders/lookup", {
+      id: order1.id,
+      token: order1.token,
+      forceVerify: true,
+    });
+    assert.equal(confirmedLookup.status, 200);
+    const confirmed = await confirmedLookup.json();
+    assert.equal(confirmed.status, "processing");
+    assert.equal(confirmed.vibePay.decision, "ALLOW");
+    assert.ok(typeof confirmed.vibePay.confirmedAt === "number");
+
+    const dbOrder1 = await db.prepare("SELECT status, paidAt, reference FROM orders WHERE id=?").bind(order1.id).first();
+    assert.equal(dbOrder1.status, "processing");
+    assert.ok(dbOrder1.paidAt > 0);
+    assert.equal(dbOrder1.reference, `vibepay:${order1.id}`);
+
+    // 再次查询和提交 report 均保持幂等，审计日志仅记一次
+    await postJson(mf, "/api/orders/lookup", { id: order1.id, token: order1.token, forceVerify: true });
+    await postJson(mf, "/api/orders/report", { id: order1.id, token: order1.token });
+    const auditCount = await db.prepare("SELECT COUNT(*) AS n FROM audit WHERE orderId=? AND action='vibe_pay_confirm'").bind(order1.id).first();
+    assert.equal(auditCount.n, 1);
+
+    // 同邮箱的第 2 笔订单仍处于未支付，不会被第 1 笔误放行
+    const order2Lookup = await postJson(mf, "/api/orders/lookup", {
+      id: order2.id,
+      token: order2.token,
+      forceVerify: true,
+    });
+    assert.equal((await order2Lookup.json()).status, "pending");
+
+    // 超时后用户仍完成了支付，店主后台核验可安全补核收款
+    await db.prepare("UPDATE orders SET status='expired', expiresAt=? WHERE id=?").bind(Date.now() - 1000, order2.id).run();
+    paidBuyers.add(order2.id);
+
+    const loginRes = await postJson(mf, "/api/admin/login", { password: adminPassword });
+    assert.equal(loginRes.status, 200);
+    const cookie = loginRes.headers.get("set-cookie").split(";")[0];
+
+    const adminProductCheck = await postJson(mf, "/api/admin/vibe-pay/check", {}, { Cookie: cookie });
+    assert.equal(adminProductCheck.status, 200);
+    const productReport = await adminProductCheck.json();
+    assert.equal(productReport.ok, true);
+    assert.equal(productReport.enabled, true);
+
+    const adminOrderCheck = await postJson(mf, "/api/admin/vibe-pay/check", { orderId: order2.id }, { Cookie: cookie });
+    assert.equal(adminOrderCheck.status, 200);
+    const orderReport = await adminOrderCheck.json();
+    assert.equal(orderReport.confirmed, true);
+    assert.equal(orderReport.status, "processing");
+
+    // 店主调价后（95 元 ≠ 90 元），自动停用 GPT Plus 的 Vibe Pay 并回退到普通扫码，防止错价收款（Muse 8 元不受影响）
+    await db.prepare("INSERT INTO product_price_overrides(productKey,priceCents,updatedAt) VALUES('vietnamPlus30',9500,?)").bind(Date.now()).run();
+    const mismatchStatus = await (await mf.dispatchFetch("https://musetoken.store/api/vibe-pay/product")).json();
+    assert.equal(mismatchStatus.configured, true);
+    assert.equal(mismatchStatus.products.vietnamPlus30.enabled, false);
+    assert.equal(mismatchStatus.products.vietnamPlus30.effectiveUnitPriceCents, 9500);
+    assert.equal(mismatchStatus.products.museWarranty.enabled, true);
+
+    const fallbackAfterPriceChange = await postJson(mf, "/api/orders", {
+      product: "gpt",
+      planId: "vietnamPlus30",
+      expectedUnitPriceCents: 9500,
+      email: "price-change@example.com",
+      method: "alipay",
+      acceptedTerms: true,
+      requestId: randomUUID(),
+      paymentMode: "exact-cents",
+    });
+    assert.equal(fallbackAfterPriceChange.status, 201);
+    const fallbackOrder = await fallbackAfterPriceChange.json();
+    assert.equal(fallbackOrder.vibePay, undefined);
+    assert.equal(fallbackOrder.amountCents, 9500);
+  }
+});

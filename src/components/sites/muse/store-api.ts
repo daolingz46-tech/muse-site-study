@@ -23,6 +23,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+export type VibePayProductEntry = {
+  configured?: boolean;
+  enabled: boolean;
+  outProductId: string;
+  productKey: string;
+  billingMode: string | null;
+  priceCents: number | null;
+  effectiveUnitPriceCents: number | null;
+};
+
+export type VibePayProductStatus = VibePayProductEntry & {
+  configured: boolean;
+  products: Record<string, VibePayProductEntry>;
+};
+
+function isSafeVibePayUrl(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 2048 && /^(?:https:\/\/|alipays:\/\/)/.test(value);
+}
+
 function readOrder(value: unknown): StoreOrder {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.token !== "string"
     || !value.id || !value.token || typeof value.code !== "string" || !/^\d{4}$/.test(value.code)
@@ -39,6 +58,15 @@ function readOrder(value: unknown): StoreOrder {
   if (value.qrImageUrl !== undefined && (typeof value.qrImageUrl !== "string"
     || !value.qrImageUrl.startsWith("/api/") || value.qrImageUrl.includes("\\"))) {
     throw new Error("付款码地址异常，请联系支持。");
+  }
+  if (value.vibePay !== undefined && (!isRecord(value.vibePay)
+    || typeof value.vibePay.outProductId !== "string"
+    || typeof value.vibePay.decision !== "string"
+    || (value.vibePay.purchaseUrl !== undefined && !isSafeVibePayUrl(value.vibePay.purchaseUrl))
+    || (value.vibePay.purchaseQrCode !== undefined && (typeof value.vibePay.purchaseQrCode !== "string" || value.vibePay.purchaseQrCode.length > 2048))
+    || typeof value.vibePay.checkedAt !== "number" || !Number.isFinite(value.vibePay.checkedAt)
+    || (value.vibePay.confirmedAt !== undefined && value.vibePay.confirmedAt !== null && (typeof value.vibePay.confirmedAt !== "number" || !Number.isFinite(value.vibePay.confirmedAt))))) {
+    throw new Error("支付宝收款信息返回异常，请联系支持。");
   }
   if (value.delivery !== undefined && (!isRecord(value.delivery)
     || (value.delivery.method === "email"
@@ -74,10 +102,64 @@ export async function createStoreOrder(input: CreateStoreOrder, requestId: strin
   return requestOrder("/api/orders", { ...input, requestId, trafficId, paymentMode: "exact-cents" });
 }
 
-export async function lookupStoreOrder(id: string, token: string) {
-  const order = await requestOrder("/api/orders/lookup", { id, token });
+export async function lookupStoreOrder(id: string, token: string, forceVerify = false) {
+  const order = await requestOrder("/api/orders/lookup", forceVerify ? { id, token, forceVerify: true } : { id, token });
   if (order.id !== id || order.token !== token) throw new Error("订单信息不匹配，请联系支持。");
   return order;
+}
+
+export async function fetchVibePayProductStatus(): Promise<VibePayProductStatus | null> {
+  try {
+    const response = await fetch(storeApiUrl("/api/vibe-pay/product"), {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return null;
+    const data: unknown = await response.json().catch(() => null);
+    if (!isRecord(data) || typeof data.configured !== "boolean" || typeof data.enabled !== "boolean"
+      || typeof data.outProductId !== "string" || typeof data.productKey !== "string") {
+      return null;
+    }
+    const products: Record<string, VibePayProductEntry> = {};
+    if (isRecord(data.products)) {
+      for (const [key, item] of Object.entries(data.products)) {
+        if (isRecord(item) && typeof item.enabled === "boolean" && typeof item.outProductId === "string" && typeof item.productKey === "string") {
+          products[key] = {
+            configured: typeof item.configured === "boolean" ? item.configured : data.configured,
+            enabled: item.enabled,
+            outProductId: item.outProductId,
+            productKey: item.productKey,
+            billingMode: typeof item.billingMode === "string" ? item.billingMode : null,
+            priceCents: typeof item.priceCents === "number" ? item.priceCents : null,
+            effectiveUnitPriceCents: typeof item.effectiveUnitPriceCents === "number" ? item.effectiveUnitPriceCents : null,
+          };
+        }
+      }
+    }
+    if (!Object.keys(products).length && data.productKey) {
+      products[data.productKey] = {
+        configured: data.configured,
+        enabled: data.enabled,
+        outProductId: data.outProductId,
+        productKey: data.productKey,
+        billingMode: typeof data.billingMode === "string" ? data.billingMode : null,
+        priceCents: typeof data.priceCents === "number" ? data.priceCents : null,
+        effectiveUnitPriceCents: typeof data.effectiveUnitPriceCents === "number" ? data.effectiveUnitPriceCents : null,
+      };
+    }
+    return {
+      configured: data.configured,
+      enabled: data.enabled,
+      outProductId: data.outProductId,
+      productKey: data.productKey,
+      billingMode: typeof data.billingMode === "string" ? data.billingMode : null,
+      priceCents: typeof data.priceCents === "number" ? data.priceCents : null,
+      effectiveUnitPriceCents: typeof data.effectiveUnitPriceCents === "number" ? data.effectiveUnitPriceCents : null,
+      products,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function reportStorePayment(id: string, token: string) {

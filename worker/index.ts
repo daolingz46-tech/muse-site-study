@@ -23,9 +23,19 @@ import { applyCommissionControl, type CommissionControlAction } from "./commissi
 
 import { syncTelegramOrders, telegramOrderWebhook, type TelegramOrderEnv } from "./telegram-orders";
 import { SALES_BASE_AT, SALES_BASE_TOTAL, salesAutoGrowth } from "./sales-growth";
+import {
+  consultVibePayPurchase,
+  isVibePayChargeReadyForAmount,
+  queryVibePayCharge,
+  vibePayConfigured,
+  vibePayOutProductIdForKey,
+  vibePayProductsMap,
+  VibePayError,
+  type VibePayEnv,
+} from "./vibepay";
 
 type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
-type Env = TelegramOrderEnv & AliyunSms & { ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type Env = TelegramOrderEnv & AliyunSms & VibePayEnv & { ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; paymentTailCents: number | null; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -479,15 +489,170 @@ async function emailSupport(env:Env, id:string) {
     contact.qrKey && "微信二维码 https://musetoken.store/api/support-qr?key="+contact.qrKey].filter(Boolean).join("　") : undefined;
 }
 
+type VibePayOrderRow = {
+  orderId: string;
+  outProductId: string;
+  externalBuyerId: string;
+  decision: string;
+  purchaseUrl: string | null;
+  purchaseQrCode: string | null;
+  lastCheckedAt: number;
+  confirmedAt: number | null;
+};
+
+async function readVibePayOrder(env: Env, orderId: string): Promise<VibePayOrderRow | null> {
+  return await env.DB.prepare(
+    "SELECT orderId,outProductId,externalBuyerId,decision,purchaseUrl,purchaseQrCode,lastCheckedAt,confirmedAt FROM order_vibe_pay WHERE orderId=?",
+  ).bind(orderId).first<VibePayOrderRow>() ?? null;
+}
+
+async function effectiveVibePayUnitPriceCents(env: Env, productKey: string): Promise<number | null> {
+  const override = await env.DB.prepare("SELECT priceCents FROM product_price_overrides WHERE productKey=?")
+    .bind(productKey).first<{ priceCents: number }>();
+  if (override) return override.priceCents;
+  if (productKey === "museWarranty") return accountPriceCents;
+  if (productKey === museOld.id) return museOld.priceCents;
+  if (productKey === muse310.id) return muse310.priceCents;
+  if (productKey === codexPhone.id) return codexPhone.priceCents;
+  if (Object.hasOwn(GPT_SUPPLIER_PRODUCTS, productKey)) {
+    return GPT_SUPPLIER_PRODUCTS[productKey as keyof typeof GPT_SUPPLIER_PRODUCTS].priceCents;
+  }
+  return null;
+}
+
+async function queryVibePayProductEntry(env: Env, productKey: string, outProductId: string, timeoutMs = 10000) {
+  const effectiveUnitPriceCents = await effectiveVibePayUnitPriceCents(env, productKey);
+  if (!vibePayConfigured(env)) {
+    return {
+      configured: false,
+      enabled: false,
+      outProductId,
+      productKey,
+      billingMode: null as string | null,
+      priceCents: null as number | null,
+      effectiveUnitPriceCents,
+    };
+  }
+  try {
+    const charge = await queryVibePayCharge(env, outProductId, timeoutMs);
+    const enabled = effectiveUnitPriceCents !== null && isVibePayChargeReadyForAmount(charge, effectiveUnitPriceCents);
+    const matchedOption = charge.chargingOptions.find(opt => opt.priceCents === effectiveUnitPriceCents) ?? charge.chargingOptions[0];
+    return {
+      configured: true,
+      enabled,
+      outProductId: charge.outProductId,
+      productKey,
+      billingMode: charge.billingMode,
+      priceCents: matchedOption?.priceCents ?? null,
+      effectiveUnitPriceCents,
+    };
+  } catch (error) {
+    console.error(
+      "vibe_pay_charge_query_failed",
+      productKey,
+      error instanceof VibePayError
+        ? `${error.code}:${error.subCode || ""}:${error.message.slice(0, 120)}`
+        : `${error instanceof Error ? `${error.name}:${error.message.slice(0, 120)}` : "UNKNOWN"}`,
+    );
+    return {
+      configured: true,
+      enabled: false,
+      outProductId,
+      productKey,
+      billingMode: null as string | null,
+      priceCents: null as number | null,
+      effectiveUnitPriceCents,
+    };
+  }
+}
+
+async function syncVibePayOrder(
+  env: Env,
+  row: Row,
+  syncTelegram?: () => void,
+  force = false,
+): Promise<{ row: Row; confirmed: boolean; checked: boolean; error?: string }> {
+  if (!vibePayConfigured(env)) return { row, confirmed: false, checked: false };
+  if (row.paidAt !== null || !["pending", "reported", "expired"].includes(row.status)) {
+    return { row, confirmed: false, checked: false };
+  }
+  const vp = await readVibePayOrder(env, row.id);
+  if (!vp || vp.confirmedAt !== null) return { row, confirmed: false, checked: false };
+  const now = Date.now();
+  if (!force && now - vp.lastCheckedAt < 2000) {
+    return { row, confirmed: false, checked: false };
+  }
+  try {
+    const result = await consultVibePayPurchase(env, {
+      outProductId: vp.outProductId,
+      externalBuyerId: vp.externalBuyerId,
+    }, 8000);
+    const checkedAt = Date.now();
+    if (result.decision === "ALLOW") {
+      const reference = `vibepay:${row.id}`;
+      const [orderUpdate] = await env.DB.batch([
+        env.DB.prepare("UPDATE orders SET status='processing',paidAt=?,reference=?,updatedAt=? WHERE id=? AND status IN ('pending','reported','expired') AND paidAt IS NULL")
+          .bind(checkedAt, reference, checkedAt, row.id),
+        env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,'vibe_pay_confirm',? WHERE changes()=1")
+          .bind(row.id, checkedAt),
+        env.DB.prepare("UPDATE order_vibe_pay SET decision='ALLOW',confirmedAt=COALESCE(confirmedAt,?),lastCheckedAt=?,updatedAt=? WHERE orderId=?")
+          .bind(checkedAt, checkedAt, checkedAt, row.id),
+      ]);
+      const updated = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>();
+      if (orderUpdate.meta.changes) {
+        syncTelegram?.();
+        return { row: updated ?? row, confirmed: true, checked: true };
+      }
+      return { row: updated ?? row, confirmed: false, checked: true };
+    }
+    await env.DB.prepare(
+      "UPDATE order_vibe_pay SET decision=?,purchaseUrl=COALESCE(?,purchaseUrl),purchaseQrCode=COALESCE(?,purchaseQrCode),lastCheckedAt=?,updatedAt=? WHERE orderId=? AND confirmedAt IS NULL",
+    ).bind(result.decision, result.purchaseUrl, result.purchaseQrCode, checkedAt, checkedAt, row.id).run();
+    return { row, confirmed: false, checked: true };
+  } catch (error) {
+    const code = error instanceof VibePayError ? error.code : "VIBE_PAY_ERROR";
+    console.error("vibe_pay_consult_failed", code);
+    return { row, confirmed: false, checked: false, error: code };
+  }
+}
+
+async function syncPendingVibePayOrders(env: Env): Promise<boolean> {
+  if (!vibePayConfigured(env)) return false;
+  const cutoff = Date.now() - 2 * 3600_000;
+  const rows = await env.DB.prepare(`SELECT o.* FROM orders o
+    JOIN order_vibe_pay vp ON vp.orderId=o.id
+    WHERE vp.confirmedAt IS NULL AND o.paidAt IS NULL
+      AND o.status IN ('pending','reported','expired')
+      AND o.createdAt>=?
+    ORDER BY vp.lastCheckedAt ASC LIMIT 10`).bind(cutoff).all<Row>();
+  let anyConfirmed = false;
+  for (const row of rows.results) {
+    const synced = await syncVibePayOrder(env, row, undefined, true);
+    if (synced.confirmed) anyConfirmed = true;
+  }
+  return anyConfirmed;
+}
+
 async function publicOrder(env:Env, row: Row, token: string) {
-  const support=await orderSupport(env,row.id);
+  const [support, vibePay] = await Promise.all([orderSupport(env, row.id), readVibePayOrder(env, row.id)]);
   const status = row.status === "pending" && row.expiresAt <= Date.now() ? "expired" : row.status;
   return { support, id: row.id, token, code: row.code, product: row.product, title: row.title,
     ...(row.supplierPlan === geminiPro.id || row.supplierPlan === codexPhone.id ? { planId: row.supplierPlan } : {}),
     amountCents: row.amountCents - (row.paymentTailCents ?? 0), quantity: row.quantity, feeCents: row.paymentTailCents ?? 0, method: row.method, status,
     createdAt: row.createdAt, expiresAt: row.expiresAt, reportedAt: row.reportedAt, stockIssue: row.stockIssue === 1,
     ...(row.product !== "muse-token" ? { email: row.target } : { inviteCode: row.target }),
-    qrImageUrl: `/api/payment-qr/${row.method}`, delivery: row.delivery ? JSON.parse(row.delivery) : undefined };
+    qrImageUrl: `/api/payment-qr/${row.method}`,
+    ...(vibePay ? {
+      vibePay: {
+        outProductId: vibePay.outProductId,
+        decision: vibePay.decision,
+        ...(vibePay.purchaseUrl ? { purchaseUrl: vibePay.purchaseUrl } : {}),
+        ...(vibePay.purchaseQrCode ? { purchaseQrCode: vibePay.purchaseQrCode } : {}),
+        checkedAt: vibePay.lastCheckedAt,
+        confirmedAt: vibePay.confirmedAt,
+      },
+    } : {}),
+    delivery: row.delivery ? JSON.parse(row.delivery) : undefined };
 }
 async function getOrder(env: Env, input: Record<string, unknown>) {
   const id = str(input.id, 64), token = str(input.token, 64);
@@ -580,19 +745,62 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   await limit(env, request, "create", 20, 3600);
   await expire(env);
   const now = Date.now(), id = `M${crypto.randomUUID().replaceAll("-", "")}`;
+  let vibePaySession: {
+    outProductId: string;
+    externalBuyerId: string;
+    decision: string;
+    purchaseUrl: string | null;
+    purchaseQrCode: string | null;
+  } | null = null;
+  const mappedOutProductId = supplierPlan ? vibePayOutProductIdForKey(env, supplierPlan) : null;
+  if (
+    vibePayConfigured(env) &&
+    input.method === "alipay" &&
+    (input.product === "gpt" || input.product === "muse") &&
+    mappedOutProductId &&
+    quantity === 1
+  ) {
+    try {
+      const charge = await queryVibePayCharge(env, mappedOutProductId, 10000);
+      if (isVibePayChargeReadyForAmount(charge, amount)) {
+        const reqUrl = new URL(request.url);
+        const callbackOrigin = reqUrl.protocol === "https:" ? reqUrl.origin : "https://musetoken.store";
+        const callbackUrl = `${callbackOrigin}/#order=${encodeURIComponent(id)}&token=${encodeURIComponent(token)}&vibepay=return`;
+        const consult = await consultVibePayPurchase(env, {
+          outProductId: charge.outProductId,
+          externalBuyerId: id,
+          callbackUrl,
+        }, 10000);
+        if (consult.decision === "PURCHASE_REQUIRED" && (consult.purchaseUrl || consult.purchaseQrCode)) {
+          vibePaySession = {
+            outProductId: charge.outProductId,
+            externalBuyerId: id,
+            decision: consult.decision,
+            purchaseUrl: consult.purchaseUrl,
+            purchaseQrCode: consult.purchaseQrCode,
+          };
+        }
+      }
+    } catch (error) {
+      // Fall back cleanly to static QR checkout if Vibe Pay is temporarily unavailable.
+      console.error("vibe_pay_init_fallback", error instanceof VibePayError ? error.code : "UNKNOWN");
+    }
+  }
   // Legacy clients show a remark prompt and never consented to a price adjustment.
-  const exactPayment = input.paymentMode === "exact-cents";
+  const exactPayment = !vibePaySession && input.paymentMode === "exact-cents";
   // Select and reserve in a single SQLite statement. Compare final totals across
   // all products, including recent completed/cancelled orders and overdue reports.
   const candidates = exactPayment
     ? "(SELECT column1 AS tail FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)))"
     : "(SELECT 0 AS tail)";
-  const available = `NOT EXISTS (SELECT 1 FROM orders o
+  const available = vibePaySession
+    ? "1=1 LIMIT 1"
+    : `NOT EXISTS (SELECT 1 FROM orders o
     WHERE o.method=? AND o.amountCents=?+tail
     AND (o.createdAt>=? OR o.status IN ('pending','reported'))
     ${exactPayment ? "" : "AND o.paymentTailCents IS NOT NULL"})
     ORDER BY (tail=0),tail LIMIT 1`;
-  const matchArgs = [input.method, amount, now - 30 * 60000];
+  const matchArgs = vibePaySession ? [] : [input.method, amount, now - 30 * 60000];
   for (let attempt = 0; attempt < 40; attempt++) {
     let code = (crypto.getRandomValues(new Uint32Array(1))[0] % 10000).toString().padStart(4, "0");
     if (attempt >= 35) {
@@ -625,6 +833,10 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       // Snapshot only this new order. A duplicate request keeps its original cost (or lack of one).
       ...(provisional == null ? [] : [env.DB.prepare(`INSERT INTO order_procurement_cost(orderId,goodsNo,costCents,source,updatedAt)
         SELECT id,'',quantity*?,'provisional',? FROM orders WHERE id=? AND requestHash=?`).bind(provisional,now,id,requestHash)]),
+      ...(vibePaySession ? [env.DB.prepare(`INSERT OR IGNORE INTO order_vibe_pay
+        (orderId,outProductId,externalBuyerId,decision,purchaseUrl,purchaseQrCode,lastCheckedAt,confirmedAt,createdAt,updatedAt)
+        SELECT id,?,?,?,?,?,?,NULL,?,? FROM orders WHERE id=? AND requestHash=?`)
+        .bind(vibePaySession.outProductId, vibePaySession.externalBuyerId, vibePaySession.decision, vibePaySession.purchaseUrl, vibePaySession.purchaseQrCode, now, now, now, id, requestHash)] : []),
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
     if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(await publicOrder(env, row, token), result.meta.changes ? 201 : 200); }
@@ -1948,7 +2160,7 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
   }
   await requireAdmin(env, request);
   const affectsDelivery = request.method === "POST" && [
-    "/api/admin/update", "/api/admin/supplier-deliver", "/api/admin/send-delivery", "/api/admin/confirm-external-delivery",
+    "/api/admin/update", "/api/admin/supplier-deliver", "/api/admin/send-delivery", "/api/admin/confirm-external-delivery", "/api/admin/vibe-pay/check",
   ].includes(path);
   try { return await authenticatedAdmin(env, request, path); }
   finally { if (affectsDelivery) syncTelegram(); }
@@ -3038,6 +3250,53 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (!result[1].meta.changes) throw new HttpError(409, "订单须已核实收款且待交付；已有采购或发货记录时请先核查，不能重复确认");
     return json({ ok: true });
   }
+  if (path === "/api/admin/vibe-pay/check" && request.method === "POST") {
+    const input = await body(request);
+    const productsMap = vibePayProductsMap(env);
+    if (!vibePayConfigured(env)) {
+      return json({
+        ok: true,
+        configured: false,
+        enabled: false,
+        products: Object.fromEntries(Object.entries(productsMap).map(([productKey, outProductId]) => [productKey, { enabled: false, outProductId, productKey }])),
+        message: "尚未配置支付宝 Vibe Pay 凭证（VIBE_PAY_APP_ID / VIBE_PAY_PRIVATE_KEY / VIBE_PAY_ALIPAY_PUBLIC_KEY）",
+      });
+    }
+    const orderId = str(input.orderId, 64);
+    if (orderId) {
+      const row = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(orderId).first<Row>();
+      if (!row) throw new HttpError(404, "订单不存在");
+      const synced = await syncVibePayOrder(env, row, undefined, true);
+      return json({
+        ok: true,
+        configured: true,
+        orderId: synced.row.id,
+        status: synced.row.status,
+        paidAt: synced.row.paidAt,
+        confirmed: synced.confirmed,
+        checked: synced.checked,
+        error: synced.error ?? null,
+      });
+    }
+    const requestedKey = str(input.productKey, 64);
+    const entries = requestedKey && Object.hasOwn(productsMap, requestedKey)
+      ? [[requestedKey, productsMap[requestedKey]] as const]
+      : Object.entries(productsMap);
+    const results = await Promise.all(entries.map(async ([productKey, outProductId]) => {
+      const effectiveUnitPriceCents = await effectiveVibePayUnitPriceCents(env, productKey);
+      try {
+        const charge = await queryVibePayCharge(env, outProductId);
+        const enabled = effectiveUnitPriceCents !== null && isVibePayChargeReadyForAmount(charge, effectiveUnitPriceCents);
+        return [productKey, { ok: true, productKey, outProductId, effectiveUnitPriceCents, enabled, charge }] as const;
+      } catch (error) {
+        const message = error instanceof VibePayError ? `${error.code}: ${error.message}` : "Vibe Pay 商品查询失败";
+        return [productKey, { ok: false, productKey, outProductId, effectiveUnitPriceCents, enabled: false, message }] as const;
+      }
+    }));
+    const products = Object.fromEntries(results);
+    const anyEnabled = results.some(([, item]) => item.enabled);
+    return json({ ok: true, configured: true, enabled: anyEnabled, products });
+  }
   if (path === "/api/admin/update" && request.method === "POST") {
     return updateAdminOrder(env, await body(request));
   }
@@ -3148,6 +3407,29 @@ const worker = {
       if (path === "/api/navigation" && request.method === "GET") return withCors(json(await tabOrder(env),200,{"Cache-Control":"no-store"}));
       if (path === "/api/announcement" && request.method === "GET") {
         return withCors(json({ announcement: await readSiteAnnouncement(env.DB) }, 200, { "Cache-Control": "no-store" }));
+      }
+      if (path === "/api/vibe-pay/product" && request.method === "GET") {
+        await limit(env, request, "vibe-pay-product", 60, 60);
+        const productsMap = vibePayProductsMap(env);
+        const entries = await Promise.all(
+          Object.entries(productsMap).map(async ([productKey, outProductId]) =>
+            [productKey, await queryVibePayProductEntry(env, productKey, outProductId, 10000)] as const),
+        );
+        const products = Object.fromEntries(entries);
+        const primary = entries[0]?.[1] ?? {
+          configured: vibePayConfigured(env),
+          enabled: false,
+          outProductId: "",
+          productKey: "",
+          billingMode: null,
+          priceCents: null,
+          effectiveUnitPriceCents: null,
+        };
+        return withCors(json({
+          ...primary,
+          enabled: entries.some(([, item]) => item.enabled),
+          products,
+        }, 200, { "Cache-Control": "no-store" }));
       }
       if (path === "/api/catalog/gemini" && request.method === "GET") {
         const now = Date.now();
@@ -3306,11 +3588,16 @@ const worker = {
       }
       if (path === "/api/orders/lookup" || path === "/api/orders/report") {
         await limit(env, request, "lookup", 180, 60);
-        const { row, token } = await getOrder(env, input);
+        const { row: initialRow, token } = await getOrder(env, input);
+        const synced = await syncVibePayOrder(env, initialRow, syncTelegram, path.endsWith("/report") || input.forceVerify === true);
+        const row = synced.row;
         if (path.endsWith("/report")) {
+          if (synced.confirmed) {
+            return withCors(json(await publicOrder(env, row, token)));
+          }
           if (row.status === "pending" || row.status === "expired" || row.status === "cancelled") {
             const now = Date.now();
-            const changed = await env.DB.prepare("UPDATE orders SET status='reported',reportedAt=?,updatedAt=? WHERE id=? AND status IN ('pending','expired','cancelled')").bind(now, now, row.id).run();
+            const changed = await env.DB.prepare("UPDATE orders SET status='reported',reportedAt=?,updatedAt=? WHERE id=? AND status IN ('pending','expired','cancelled') AND paidAt IS NULL").bind(now, now, row.id).run();
             if (changed.meta.changes) {
               syncTelegram();
               await queueOrderPush(env, row, "reported", ctx);
@@ -3331,10 +3618,15 @@ const worker = {
   },
   async scheduled(_event: {scheduledTime: number}, env: Env) {
     await expire(env);
+    const vibeConfirmed = await syncPendingVibePayOrders(env).catch(() => {
+      console.error("vibe_pay_scheduled_sync_failed");
+      return false;
+    });
     await Promise.all([
       sendSecurityPushes(env).catch(() => console.error("security_queue_failed")),
       syncTelegramOrders(env).catch(() => console.error("telegram_order_sync_failed")),
       (async () => {
+        if (vibeConfirmed) { /* Telegram sync above reflects confirmed orders. */ }
         await sendOrderEmails(env);
         await sendWithdrawalNotices(env);
         await sendOrderPushes(env);
