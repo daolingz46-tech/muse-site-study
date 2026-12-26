@@ -10,6 +10,7 @@ export type CreateStoreOrder = {
   product: "muse" | "muse-token" | "gpt";
   planId?: string;
   expectedUnitPriceCents?: number;
+  christmasGift?: boolean;
   email?: string;
   inviteCode?: string;
   method: "alipay" | "wechat";

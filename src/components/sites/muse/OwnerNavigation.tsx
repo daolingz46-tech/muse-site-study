@@ -77,6 +77,7 @@ export function OwnerHeader({ section, onSelect, payouts, sound, onSound, onLogo
 }
 
 export type OrderSummary = {
+  gifts?: number;
   total: number;
   awaiting: number;
   processing: number;

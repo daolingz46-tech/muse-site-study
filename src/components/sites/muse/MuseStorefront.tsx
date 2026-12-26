@@ -23,6 +23,8 @@ import {trackProduct} from "./traffic-client";
 import { ProductSubpanel } from "./ProductSubpanel";
 import { VisitSourceQuestion } from "./VisitSourceQuestion";
 import { AnnouncementBar } from "./AnnouncementBar";
+import { ChristmasGift } from "./ChristmasGift";
+import { christmasGift } from "@/lib/products";
 
 type Product = keyof typeof productPaths;
 type TopTabId = typeof storeTabs[number]["id"];
@@ -512,6 +514,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   };
   const checkoutRef = useRef<HTMLDialogElement>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [giftCheckout, setGiftCheckout] = useState(false);
+  const [giftRemaining, setGiftRemaining] = useState<number | null>(null);
   const [step, setStep] = useState<Step>("details");
   const [email, setEmail] = useState("");
   const [inviteCode, setInviteCode] = useState("");
@@ -525,6 +529,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     const onPopState = () => {
       if (/(?:^|[#&])(?:order|token|o|tb)=/.test(window.location.hash)) return;
       setCheckoutOpen(false);
+      setGiftCheckout(false);
       setOrderOverride(null);
       setStep("details");
       setActiveOrder(null);
@@ -538,6 +543,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     const nextTop = productTabs.findIndex(t=>t.id===topTabForProduct(product));
     if (prevTop !== nextTop) setTopDirection(nextTop > prevTop ? "next" : "prev");
     setCheckoutOpen(false);
+    setGiftCheckout(false);
     setPrevProduct(product);
   }
   const isClaude = product === "claude";
@@ -613,31 +619,38 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     saleState: holds ? holds[key] : "checking" as const,
     promotion: promotions[key],
   });
-  useEffect(() => {
-    let active = true, loading = false;
+  const catalogRequest = useRef<Promise<boolean> | null>(null);
+  const refreshCatalog = useCallback(() => {
+    if (catalogRequest.current) return catalogRequest.current;
     async function load() {
-      if (loading || document.hidden) return;
-      loading = true;
       try {
-        const response = await fetch(storeApiUrl("/api/catalog/custom"),{cache:"no-store",signal:AbortSignal.timeout(10000)});
+        const response = await fetch(storeApiUrl("/api/catalog/custom"), {cache:"no-store", signal:AbortSignal.timeout(10000)});
         const data = response.ok ? await response.json() : null;
         if (!Array.isArray(data?.items)) throw new Error();
-        if (active) {
-          setDisplayOrder(data.displayOrder ?? {});
-          setCustomProducts(data.items);
-          setPriceOverrides(data.prices && typeof data.prices === "object" ? data.prices : {});
-          setPromotions(data.promotions ?? {});
-          setHolds(data.holds ?? {});
-          setCatalogError(false);
-        }
-      } catch { if (active) setCatalogError(true); }
-      finally { loading = false; }
+        setDisplayOrder(data.displayOrder ?? {});
+        setCustomProducts(data.items);
+        setPriceOverrides(data.prices && typeof data.prices === "object" ? data.prices : {});
+        setPromotions(data.promotions ?? {});
+        setHolds(data.holds ?? {});
+        setCatalogError(false);
+        if (!Number.isInteger(data.giftRemaining)) return false;
+        setGiftRemaining(current => Math.min(current ?? christmasGift.limit, data.giftRemaining));
+        return true;
+      } catch {
+        setCatalogError(true);
+        return false;
+      } finally { catalogRequest.current = null; }
     }
-    void load();
-    const timer = window.setInterval(load,15000);
-    document.addEventListener("visibilitychange",load);
-    return () => { active=false; window.clearInterval(timer); document.removeEventListener("visibilitychange",load); };
-  },[]);
+    catalogRequest.current = load();
+    return catalogRequest.current;
+  }, []);
+  useEffect(() => {
+    function refresh() { if (!document.hidden) void refreshCatalog(); }
+    refresh();
+    const timer = window.setInterval(refresh, 15000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [refreshCatalog]);
   const [stock, setStock] = useState<Record<string, boolean | null>>({});
   const [requestText, setRequestText] = useState("");
   const [requestBusy, setRequestBusy] = useState(false);
@@ -707,7 +720,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const isOld = product === "muse" && accountPlan === museOld.id;
   const isLimited = product === "muse" && accountPlan === muse310.id;
   const isToken = product === "muse-token";
-  const productTitle = isOld ? museOld.title : isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? (monthly?.title ?? geminiPro.title) : product === "gmail" ? gmailAccount.title : product === "mail" ? "Mail.com · 邮箱账号" : usesPlan ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
+  const gift = giftCheckout && product === "gpt" && !isPhone && gptPlanId === christmasGift.planId;
+  const productTitle = gift ? "ChatGPT Plus 成品账号 · 1 个月" : isOld ? museOld.title : isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? (monthly?.title ?? geminiPro.title) : product === "gmail" ? gmailAccount.title : product === "mail" ? "Mail.com · 邮箱账号" : usesPlan ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
   let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = isLimited ? [{ title: "绝版号 · 无封号记录超稳老号", body: muse310.guide }] : isOld ? [
     { title: "超稳老号", body: "已过风控期，零封号记录。封号可补，请保留订单号联系售后。" },
     { title: "商品内容", body: `每份包含 1 个自带 10 亿 Token 的老号。${oldInviteLimit}。充值卡需另购。` },
@@ -752,7 +766,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const phonePriceCents = priceFor(codexPhone.id, codexPhone.priceCents);
   const gmailPriceCents = priceFor("gmailAccount", gmailAccount.priceCents);
   const mailPriceCents = priceFor("mailCom", 500);
-  const amountCents = isOld ? oldPriceCents : isLimited ? limitedPriceCents : isPhone ? phonePriceCents : isGemini ? (monthly?.priceCents ?? geminiThreePrice) : product === "gmail" ? gmailPriceCents : product === "mail" ? mailPriceCents : usesPlan ? (customProduct?.priceCents ?? priceFor(gptPlan.id, gptPlan.amountCents)) : isToken ? priceFor("token:" + selectedTokenPlan.label, selectedTokenPlan.amountCents) : warrantyPriceCents;
+  const plusPrice = priceFor(christmasGift.planId, gptPlusPriceCents);
+  const amountCents = gift ? christmasGift.priceCents : isOld ? oldPriceCents : isLimited ? limitedPriceCents : isPhone ? phonePriceCents : isGemini ? (monthly?.priceCents ?? geminiThreePrice) : product === "gmail" ? gmailPriceCents : product === "mail" ? mailPriceCents : usesPlan ? (customProduct?.priceCents ?? priceFor(gptPlan.id, gptPlan.amountCents)) : isToken ? priceFor("token:" + selectedTokenPlan.label, selectedTokenPlan.amountCents) : warrantyPriceCents;
   const feeCents = 0;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("alipay");
   const [vibePayProduct, setVibePayProduct] = useState<VibePayProductStatus | null>(null);
@@ -764,7 +779,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     : "";
   const activeVibeEntry = selectedVibeKey ? vibePayProduct?.products[selectedVibeKey] : undefined;
   const isVibePayCheckout = Boolean(
-    activeVibeEntry?.enabled &&
+    !gift && activeVibeEntry?.enabled &&
     paymentMethod === "alipay" &&
     quantity === 1 &&
     (activeVibeEntry.priceCents === amountCents),
@@ -894,7 +909,18 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     dialogRef.current?.showModal();
   }, [dialog]);
 
+  function openGiftCheckout(discount: boolean) {
+    selectProduct("gpt");
+    setPrevProduct("gpt");
+    setOrderOverride("gpt");
+    setPhoneSelected(false);
+    setGptPlanId(christmasGift.planId);
+    openCheckout();
+    setGiftCheckout(discount);
+  }
+
   function openCheckout() {
+    setGiftCheckout(false);
     setQuantity(1);
     setAccepted(false);
     setError("");
@@ -920,6 +946,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     delete node.dataset.closing;
     node.close();
     setCheckoutOpen(false);
+    setGiftCheckout(false);
     if (step !== "details") selectProduct(product);
   }
 
@@ -935,6 +962,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   function selectProduct(next: Product) {
     const path = assetBase + productPaths[next];
     setOrderOverride(null);
+    setGiftCheckout(false);
     setStep("details");
     setActiveOrder(null);
     setError("");
@@ -1012,6 +1040,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         if (!referralCode) { try { referralCode = storedReferralCode(sessionStorage); } catch { /* Storage may be disabled. */ } }
         const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, referralCode, planId: isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
           expectedUnitPriceCents: quotedPrice,
+          christmasGift: gift || undefined,
           email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
@@ -1021,7 +1050,17 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         setSavedOrders(saveOrder(order));
         setStep("payment");
         window.history.replaceState(null, "", orderLink(order));
-      } catch (cause) { setError(cause instanceof Error ? cause.message : "创建订单失败，请联系支持。"); }
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : "创建订单失败，请联系支持。";
+        if (gift && message === christmasGift.soldOut) {
+          setGiftRemaining(0);
+          setStep("details");
+          setGiftCheckout(false);
+          setAccepted(false);
+          setError(message + "，请核对当前售价后再决定是否下单。");
+          void refreshCatalog();
+        } else setError(message);
+      }
       finally { setCreatingOrder(false); }
       return;
     }
@@ -1033,6 +1072,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     setActiveOrder(order);
     setFreshOrderId("");
     setPrevProduct(targetProduct);
+    setGiftCheckout(false);
     if (targetProduct === "gpt") setPhoneSelected(order.planId === codexPhone.id);
     if (targetProduct === "claude") setClaudeIndex(/kyc|门户验证/i.test(order.title) ? 0 : 1);
     setOrderOverride(targetProduct);
@@ -1181,6 +1221,9 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           <div className="muse-stage-halo" />
           <ServicePreview total={orderTotal} />
           <Snowfall />
+          {!servicePreview && giftRemaining !== null && holds && !holds[christmasGift.planId] &&
+            !checkoutOpen && step === "details" && !dialog &&
+            <ChristmasGift remaining={giftRemaining} price={plusPrice} refresh={refreshCatalog} onCheckout={openGiftCheckout}/>}
           <ProductLogo group={activeTopTab} secondary={isToken || isPhone} />
           <BrandPosition brand={isPhone ? "codex" : activeTopTab} />
           <div className="muse-pagination" aria-hidden="true" data-visible={isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
@@ -1435,7 +1478,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             {step === "details" ? <>
               <div className={isLimited ? "muse-buy-head is-limited" : "muse-buy-head"}>
                 <button type="button" aria-label="关闭下单窗口" onClick={closeCheckout}><X size={19}/></button>
-                <span>{isLimited ? "确认订单 · 无封号记录超稳老号" : "确认订单"}</span>
+                <span>{gift ? "确认订单 · 已享圣诞特价" : isLimited ? "确认订单 · 无封号记录超稳老号" : "确认订单"}</span>
                 <h2>{isLimited ? "Muse 310 亿 Token 成品号" : productTitle}{isLimited && <span className="muse-offer-badge is-scarce">绝版号</span>}</h2>
               </div>
               <form className="muse-checkout-viewport" onSubmit={submitDetails} noValidate>
@@ -1462,7 +1505,9 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                 </div>
                   <p className="muse-field-hint">{isLimited ? "绝版账号、30 次 CDK 和兑换链接将发到此邮箱" : monthly ? "确认收款后将卡密和兑换说明发至此邮箱" : isGemini ? "兑换码和兑换地址将发送至此邮箱" : "交付资料将发送至此邮箱，请仔细核对"}</p>
               </div>
-              <div className="muse-payment-row">
+              {gift ? <div className="muse-payment-row">
+                <span>圣诞礼物</span><strong>1 份 · 下单时确认名额</strong>
+              </div> : <div className="muse-payment-row">
                 <label htmlFor="muse-quantity">购买数量</label>
                 <div className="muse-qty-stepper">
                   <button
@@ -1490,7 +1535,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     <Plus size={14} strokeWidth={2.4} />
                   </button>
                 </div>
-              </div>
+              </div>}
               <div className="muse-payment-row">
                 <label id="muse-payment-label" htmlFor="muse-payment-method">支付方式</label>
                 <div className="muse-payment-method-wrap">
@@ -1539,12 +1584,12 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </div>
               {error && <p className="muse-error" role="alert">{error}</p>}
               <div className="muse-order-total">
-                <div><span>{isVibePayCheckout ? "商品合计" : "商品合计（另加 0～9 分订单尾数）"}</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || usesPlan ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : isLimited ? "绝版号 · 账号 + 30 次充值 CDK" : "含成品账号与 10亿 Token"}</small></div>
+                <div><span>{gift ? "圣诞到手价" : isVibePayCheckout ? "商品合计" : "商品合计（另加 0～9 分订单尾数）"}</span><small>{quantity > 1 ? `¥${formatMoney(amountCents)} × ${quantity} 份 · 一次付清` : isGemini || product === "gmail" || product === "mail" || usesPlan ? "核款后邮箱交付" : isToken ? "仅充值 Token，不含账号" : isLimited ? "绝版号 · 账号 + 30 次充值 CDK" : "含成品账号与 10亿 Token"}</small></div>
                 <strong><span>¥</span>{formatMoney(amountCents * quantity + feeCents)}</strong>
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-          </> : step === "notice" ? <PurchaseNotice support={refContact} vibePayDirect={isVibePayCheckout} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(quotedPrice * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} returnedFromAlipay={returnedOrderId === activeOrder.id} autoLaunchVibePay={freshOrderId === activeOrder.id} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </> : step === "notice" ? <PurchaseNotice support={refContact} gift={gift} vibePayDirect={isVibePayCheckout} title={gift ? productTitle + " · ¥" + formatMoney(quotedPrice) : isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(quotedPrice * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} returnedFromAlipay={returnedOrderId === activeOrder.id} autoLaunchVibePay={freshOrderId === activeOrder.id} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
           </dialog>
         </section>
       </main>

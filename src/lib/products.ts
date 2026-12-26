@@ -32,6 +32,12 @@ export const retiredTokenPlans = [
 ] as const;
 export const accountPriceCents = 800;
 export const gptPlusPriceCents = 9000;
+export const christmasGift = {
+  planId: "vietnamPlus30",
+  priceCents: 6900,
+  limit: 10,
+  soldOut: "10 份圣诞礼物已领完",
+} as const;
 export const gmailAccount = {
   id: "gmailAccount",
   title: "全新 Gmail 账号 · 100% 支持移动端登录",

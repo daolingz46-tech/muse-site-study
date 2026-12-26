@@ -30,6 +30,7 @@ const ProductEditor = dynamic(() => import("./ProductManager").then(mod => mod.P
 });
 
 type AdminOrder = {
+  christmasGift?: number | null;
   sourceNote?:string;
   upstreamEnabled?:boolean|null;
   id: string; code: string; product: "muse" | "muse-token" | "gpt"; title: string;
@@ -753,6 +754,7 @@ export function Workbench() {
           }}>
             <option value="">全部状态</option>
             {Object.entries(labels).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+            <option value="christmas">圣诞活动单 {result.summary.gifts ?? 0} / 10</option>
             <option value="delivery">待发货（排除异常）</option>
             <option value="attention">异常待处理</option>
           </select>
@@ -795,7 +797,7 @@ export function Workbench() {
                   <td className="owner-item">
                     <strong className="wb-code">{order.code}</strong>
                     {order.agentId && <span className="wb-agent-badge">代理订单 · {order.agentName || "代理待核实"}</span>}
-                    <span>{order.title}</span>
+                    <span>{order.title}{order.christmasGift === 1 && " · 圣诞特价（核对付款备注订单码）"}</span>
                     {order.sourceNote && <details className="order-supply-note">
                       <summary>查看货源</summary><SourceNote note={order.sourceNote}/>
                     </details>}

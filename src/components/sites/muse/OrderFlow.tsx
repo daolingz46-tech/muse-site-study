@@ -19,6 +19,7 @@ export type VibePayOrderInfo = {
 };
 
 export type StoreOrder = OrderDetails & {
+  christmasGift?: boolean;
   support?:Contact;
   id: string; token: string; code: string; createdAt: number; quantity?: number;
   method: "alipay" | "wechat"; expiresAt: number; status: OrderStatus;
@@ -94,10 +95,15 @@ async function generateAlipayBrandedQr(content: string): Promise<string> {
   return canvas.toDataURL("image/png");
 }
 
-export function PurchaseNotice({ support, onBack, onContinue, terms, title, paymentQrUrl, vibePayDirect = false, busy = false, error = "" }: {
+export function PurchaseNotice({ support, onBack, onContinue, terms, title, paymentQrUrl, gift = false, vibePayDirect = false, busy = false, error = "" }: {
   onBack: () => void; onContinue: () => void; terms: ReadonlyArray<{ title: string; body: string }>;
-  support?:Contact; title: string; paymentQrUrl: string; vibePayDirect?: boolean; busy?: boolean; error?: string;
+  support?:Contact; title: string; paymentQrUrl: string; gift?: boolean; vibePayDirect?: boolean; busy?: boolean; error?: string;
 }) {
+  const payment = gift
+    ? { title: "圣诞礼物 · 每个邮箱限一份", body: "成功下单即占用名额，取消或超时不会返还。扫码付款时请备注订单页的 4 位订单码，方便店主核款。" }
+    : vibePayDirect
+      ? { title: "支付宝自动核款", body: "使用支付宝完成付款后，系统将自动确认收款。" }
+      : { title: "按实付金额付款", body: "为区分订单，每单在商品合计上加 0～9 分。请先核对最终金额再扫码，无需备注。" };
   if (!vibePayDirect) preload(paymentQrUrl, { as: "image" });
   const [seconds, setSeconds] = useState(5), [accepted, setAccepted] = useState(false);
   useEffect(() => { const start = Date.now(); const timer = window.setInterval(() => setSeconds(Math.max(0, 5 - Math.floor((Date.now() - start) / 1000))), 200); return () => window.clearInterval(timer); }, []);
@@ -108,7 +114,7 @@ export function PurchaseNotice({ support, onBack, onContinue, terms, title, paym
       {seconds > 0 && <div className="muse-notice-progress" aria-hidden="true"><span style={{ width: `${((5 - seconds) / 5) * 100}%` }} /></div>}
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
-      <ul className="muse-terms-list"><li><strong>{vibePayDirect ? "支付宝自动核款" : "按实付金额付款"}</strong><p>{vibePayDirect ? "使用支付宝完成付款后，系统将自动确认收款。" : "为区分订单，每单在商品合计上加 0～9 分。请先核对最终金额再扫码，无需备注。"}</p></li>{terms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
+      <ul className="muse-terms-list"><li><strong>{payment.title}</strong><p>{payment.body}</p></li>{terms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
       {support && <SupportContact contact={support}/>}
       <div className="muse-notice-agreement muse-agreement"><label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)}/><span className="muse-checkbox-art">{accepted && <Check size={11}/>}</span><span>我已阅读并同意以上购买须知</span></label></div>
       {error && <p className="muse-error" role="alert">{error}</p>}
@@ -347,7 +353,12 @@ export function OrderPayment({ order, returnedFromAlipay = false, autoLaunchVibe
       <div className="muse-payment-summary"><h1 id="muse-checkout-title">{confirmingReturn ? "正在确认付款" : canPay ? "支付订单" : paid ? "已付款，处理中" : customerOrderStatus[order.status === "pending" ? "expired" : order.status]}</h1><p>{order.title}{quantity > 1 && ` × ${quantity} 份`}</p><div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div></div>
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
-      {canPay && !isVibePay && <div className="muse-remark-box">
+      {canPay && order.christmasGift && <div className="muse-remark-box">
+        <strong>付款备注请填订单码 {order.code}</strong>
+        <p>请支付 ¥{total}，超时后请勿付款。</p>
+        <button className="history-action" type="button" onClick={() => void copy(order.code)}>复制订单码</button>
+      </div>}
+      {canPay && !isVibePay && !order.christmasGift && <div className="muse-remark-box">
         <strong>商品合计 ¥{formatMoney(order.amountCents)} + 订单尾数 ¥{formatMoney(order.feeCents)}</strong>
         <p>请准确支付 ¥{total}，包括小数部分，无需备注。超时后请勿付款。</p>
       </div>}
@@ -416,7 +427,9 @@ export function OrderPayment({ order, returnedFromAlipay = false, autoLaunchVibe
         {qrStatus !== "error" && <Image key={qrSrc} unoptimized loading="eager" className="muse-collection-image" src={qrSrc} width={280} height={280} alt={`${label}收款码`}
           onLoad={() => setQrLoad({ src: qrSrc, status: "ready" })} onError={() => setQrLoad({ src: qrSrc, status: "error" })}/>}
       </>}
-      <p>请在{label}输入 <strong>¥{total}</strong>，不要抹零，无需备注。</p>
+      {order.christmasGift
+        ? <p>请在{label}付款备注里填写订单码 <strong>{order.code}</strong></p>
+        : <p>请在{label}输入 <strong>¥{total}</strong>，不要抹零，无需备注。</p>}
       <p>同一部手机可长按保存收款码，再使用{label}扫一扫从相册识别。</p>
       {qrUrl && qrStatus === "ready" && <a className="muse-save-qr" href={qrSrc} download={`${label}收款码.png`}>保存收款码</a>}
       <button className="muse-primary" type="button" disabled={reporting} onClick={() => void report()}>{reporting ? "提交中…" : "我已付款，提交确认"}</button>
