@@ -82,6 +82,15 @@ function pushKeyBytes(key: string) {
   const decoded = atob(key.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - key.length % 4) % 4));
   return Uint8Array.from(decoded, char => char.charCodeAt(0));
 }
+type ManualTemplate = Tutorial & {enabled:boolean};
+const starterTemplate: ManualTemplate = {
+  title:"GPT Plus 使用与售后说明", updatedAt:null, enabled:true,
+  blocks:[
+    {type:"text",content:"使用前请先核对订单商品和页面显示的优惠。如未显示约定优惠，或已有生效中的订阅，请暂停操作并联系客服。"},
+    {type:"text",content:"售后说明\n请提供订单号、能否正常登录及遇到问题的步骤。截图请遮挡个人信息、密码和验证码。"},
+  ]
+};
+
 function api(path: string, input?: unknown, timeoutMs?: number) {
   return adminRequest(storeApiUrl(`/api/admin/${path}`), path, input, timeoutMs);
 }
@@ -239,6 +248,9 @@ export function Workbench() {
   const [mailNote,setMailNote] = useState("");
   const [mailOrder, setMailOrder] = useState<AdminOrder | null>(null), [card, setCard] = useState(""), [includeTutorial, setIncludeTutorial] = useState(true);
   const [mailSources, setMailSources] = useState<{goodsNo: string; instructions: string}[]>([]);
+  const [quickGuide,setQuickGuide] = useState<ManualTemplate|null>(null);
+  const [useGuide,setUseGuide] = useState(false);
+  const [guideError,setGuideError] = useState(false);
   const [mailGoodsNo, setMailGoodsNo] = useState(""), [mailInstructions, setMailInstructions] = useState("");
   const [externalOrder, setExternalOrder] = useState<AdminOrder | null>(null), [externalNote, setExternalNote] = useState(""), [externalChecked, setExternalChecked] = useState(false), [externalBusy, setExternalBusy] = useState(false), [externalError, setExternalError] = useState("");
   const externalDialog = useRef<HTMLDialogElement>(null);
@@ -480,6 +492,11 @@ export function Workbench() {
     mailDialog.current?.showModal();
     // Discard responses for any dialog that was closed or replaced.
     let active = true;
+    if (mailOrder.product==="gpt" && mailOrder.status!=="complete") {
+      void api("manual-template").then(data=>{
+        if (active && data?.template?.enabled) setQuickGuide(data.template);
+      }).catch(()=>{ if(active) setGuideError(true); });
+    }
     void api("delivery-files?orderId=" + encodeURIComponent(mailOrder.id)).then((data: {
       sourceNote?:string; files: DeliveryFile[]; sources?: { goodsNo: string; instructions: string }[];
     }) => {
@@ -607,6 +624,7 @@ export function Workbench() {
   function open(order: AdminOrder) { setSelected(order); setChecked(false); setReference(""); setDelivery({ email: "", password: "", codeUrl: "" }); setActionError(""); }
   function openMail(order: AdminOrder) {
     setMailNote("");
+    setQuickGuide(null); setUseGuide(false); setGuideError(false);
     setDraggingFiles(false);setMailOrder(order); setConfirmFollowup(false); setCard(""); setIncludeTutorial(order.supplierPlan !== "muse310"); setMailError(""); setMailFiles([]); setSelectedFileIds([]);
     setMailSources([]); setMailGoodsNo(""); setMailInstructions("");
     setLoadingMailFiles(true);
@@ -694,7 +712,7 @@ export function Workbench() {
     if (mailOrder.status === "complete" && !confirmFollowup) { setMailError("请先勾选确认补发"); return; }
     setMailBusy(true); setMailError("");
     try {
-      const response = await api("send-delivery", { id: mailOrder.id, card, includeTutorial, fileIds: selectedFileIds, freeText: !mailGoodsNo && mailOrder.status !== "complete" && mailOrder.product !== "muse", goodsNo: mailGoodsNo, instructions: mailInstructions, confirmResend:mailOrder.status === "complete" && confirmFollowup });
+      const response = await api("send-delivery", { id: mailOrder.id, card, templateVersion: useGuide && !mailGoodsNo ? quickGuide?.updatedAt : undefined, includeTutorial, fileIds: selectedFileIds, freeText: !mailGoodsNo && mailOrder.status !== "complete" && mailOrder.product !== "muse", goodsNo: mailGoodsNo, instructions: mailInstructions, confirmResend:mailOrder.status === "complete" && confirmFollowup });
       if (!response?.ok) throw new Error("邮件发送失败");
       setMailSuccess({ code: mailOrder.code, to: mailRecipient });
       setAlert(`订单 ${mailOrder.code} 的邮件已发送到 ${mailRecipient}${mailOrder.status === "complete" ? "，可继续售后" : "，订单已交付"}`);
@@ -1043,6 +1061,7 @@ export function Workbench() {
       </section>
     <section hidden={settingsTab!=="bridge"} className="wb-visitors"><h2>核对邮件部署地址</h2><p>从 Apps Script 管理部署中复制网页应用网址，在这里核对是否为工作台当前使用的地址。</p><form onSubmit={async e => { e.preventDefault(); setBridgeBusy(true); setBridgeResult(""); try { const data = await api("email-bridge-match", {url:bridgeUrl.trim()}); setBridgeResult(data.matches ? "匹配：这是工作台正在使用的部署。" : "不匹配：请检查其他部署。 "); } catch (error) { setBridgeResult(error instanceof Error ? error.message : "核对失败"); } finally { setBridgeBusy(false); } }}><input aria-label="网页应用网址" value={bridgeUrl} onChange={e => setBridgeUrl(e.target.value)} placeholder="粘贴以 /exec 结尾的网址" className="owner-bridge"/><button className="wb-primary" disabled={bridgeBusy || !bridgeUrl.trim()}>{bridgeBusy ? "正在核对…" : "核对地址"}</button></form>{bridgeResult && <p role="status">{bridgeResult}</p>}</section>
     <WorkspaceView active={section==="settings" && settingsTab==="tutorial"}>
+      <ManualTemplateSettings/>
       {tutorial ? <TutorialEditor key={tutorial.updatedAt ?? "new"} tutorial={tutorial} onSaved={setTutorial}/> : !tutorialFailed && <p role="status">正在读取教程…</p>}
     </WorkspaceView>
     </div>
@@ -1080,8 +1099,18 @@ export function Workbench() {
       <form onSubmit={sendDelivery}><p className="wb-mail-stage">邮件交付 · 订单码 {mailOrder.code}</p><h2 id="wb-mail-title">{mailOrder.status === "complete" ? "再次发送邮件" : "手动发货"}</h2><p>收件人：<button type="button" className="wb-copy-value" onClick={() => void copyOrderText(mailOrder,mailRecipient,"收件邮箱")}>{mailRecipient} <Copy size={13}/></button>{copyFeedback?.orderId === mailOrder.id && <small role="status">{copyFeedback.message}</small>}</p><p>{mailOrder.status === "complete" ? "这笔订单保持已交付状态，可再次发送卡密、教程或附件。" : "发送成功后订单标记为已交付，之后仍可再次发送。"}</p>
         {mailNote && <SourceNote note={mailNote} />}
         {mailOrder.supplierPlan === "muse310" && mailOrder.status !== "complete" && <p>请核对 16688 采购记录，粘贴 {mailOrder.quantity ?? 1} 份完整的绝版老号、接码网址、30 次 CDK 和兑换链接。请勿使用新号。邮件自动附带绝版号兑换说明。</p>}
+        {mailOrder.product==="gpt" && mailOrder.status!=="complete" && !mailGoodsNo &&
+          (quickGuide ? <div className="wb-quick-guide">
+            <label>快捷发货模板<select disabled={mailBusy} value={useGuide?"manual":""} onChange={e=>setUseGuide(!!e.target.value)}>
+              <option value="">普通发货 · 不附带模板</option><option value="manual">{quickGuide.title}</option>
+            </select></label>
+            {useGuide && <details open><summary>随邮件附带的图文 · {quickGuide.blocks.length} 段</summary>
+              {quickGuide.blocks.map((block,i)=>block.type==="text"?<p key={i}>{block.content}</p>:
+                <figure key={i}><Image unoptimized src={block.url} width={500} height={300} alt={block.caption || "教程图"}/><figcaption>{block.caption}</figcaption></figure>)}
+            </details>}
+          </div> : <p className="wb-file-help">{guideError?"快捷模板读取失败，仍可普通发货。":"可在「设置 → 发货教程」创建或启用 GPT 快捷模板。"}</p>)}
         <label>{mailOrder.status === "complete" ? "补发内容（可填写教程）" : "交付内容（必填）"}<textarea required={mailOrder.status !== "complete"} value={card} maxLength={4000} rows={6} placeholder={mailOrder.status === "complete" ? "填写要补发的教程或说明，也可仅发送附件" : "填写账号、卡密、链接或交付说明"} onChange={e => setCard(e.target.value)}/></label>
-        {mailOrder.product === "gpt" && mailOrder.status !== "complete" && <><label>货源教程（选填）<select value={mailGoodsNo} onChange={e => { setMailGoodsNo(e.target.value); setMailInstructions(mailSources.find(source => source.goodsNo === e.target.value)?.instructions || ""); }}><option value="">自行填写，不使用货源模板</option>{mailSources.map(source => <option key={source.goodsNo} value={source.goodsNo}>{source.goodsNo}</option>)}</select></label><label>{mailGoodsNo ? "该货源使用说明" : "补充说明（选填）"}<textarea required={!!mailGoodsNo} rows={3} maxLength={2000} value={mailInstructions} readOnly={!!mailSources.find(source => source.goodsNo === mailGoodsNo)?.instructions} onChange={e => setMailInstructions(e.target.value)} placeholder="可填写使用方法或兑换步骤"/></label></>}{mailOrder.product === "muse" && mailOrder.supplierPlan !== "muse310" && <label className="wb-mail-tutorial wb-check"><input type="checkbox" checked={includeTutorial} onChange={e => setIncludeTutorial(e.target.checked)}/><span><strong>附带默认教程</strong><small>{tutorial?.blocks.length ? `${tutorial.title} · ${tutorial.blocks.length} 段图文` : "教程尚未设置，勾选也不会附带内容"}</small></span></label>}
+        {mailOrder.product === "gpt" && mailOrder.status !== "complete" && <><label>货源教程（选填）<select value={mailGoodsNo} onChange={e => { setUseGuide(false); setMailGoodsNo(e.target.value); setMailInstructions(mailSources.find(source => source.goodsNo === e.target.value)?.instructions || ""); }}><option value="">自行填写，不使用货源模板</option>{mailSources.map(source => <option key={source.goodsNo} value={source.goodsNo}>{source.goodsNo}</option>)}</select></label><label>{mailGoodsNo ? "该货源使用说明" : "补充说明（选填）"}<textarea required={!!mailGoodsNo} rows={3} maxLength={2000} value={mailInstructions} readOnly={!!mailSources.find(source => source.goodsNo === mailGoodsNo)?.instructions} onChange={e => setMailInstructions(e.target.value)} placeholder="可填写使用方法或兑换步骤"/></label></>}{mailOrder.product === "muse" && mailOrder.supplierPlan !== "muse310" && <label className="wb-mail-tutorial wb-check"><input type="checkbox" checked={includeTutorial} onChange={e => setIncludeTutorial(e.target.checked)}/><span><strong>附带默认教程</strong><small>{tutorial?.blocks.length ? `${tutorial.title} · ${tutorial.blocks.length} 段图文` : "教程尚未设置，勾选也不会附带内容"}</small></span></label>}
         <div className="wb-file-heading"><strong>订单专属附件</strong><span>支持粘贴截图 · 最多 4 个，单个 15 MB，合计 20 MB</span></div>
         {loadingMailFiles && <p className="wb-file-help" role="status">正在读取本单附件和使用说明…</p>}
         {mailFiles.map(file => <div className="wb-file-row" key={file.id}><label className="wb-check"><input type="checkbox" checked={selectedFileIds.includes(file.id)} onChange={event => setSelectedFileIds(current => event.target.checked ? [...current, file.id] : current.filter(id => id !== file.id))}/><span>{file.name} · {(file.size / 1_000_000).toFixed(1)} MB</span></label><button type="button" disabled={mailPending} aria-label={`删除附件 ${file.name}`} onClick={() => void removeMailFile(file.id)}><Trash2 size={15}/></button></div>)}
@@ -1122,7 +1151,36 @@ async function prepareTutorialImage(file: File): Promise<Blob> {
   } finally { bitmap.close(); }
 }
 
-function TutorialEditor({ tutorial, onSaved }: { tutorial: Tutorial; onSaved: (value: Tutorial) => void }) {
+function ManualTemplateSettings() {
+  const [saved,setSaved]=useState<ManualTemplate|null|undefined>();
+  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  const refresh=useCallback(async()=>{
+    setError("");
+    try {setSaved((await api("manual-template")).template ?? null);}
+    catch {setError("快捷模板读取失败");}
+  },[]);
+  useEffect(()=>{void refresh();},[refresh]);
+  async function update(action:"delete"|"toggle") {
+    if (!saved || busy || (action==="delete" && !window.confirm("删除快捷模板？已发送邮件及其中的图片链接不受影响。"))) return;
+    setBusy(true);setError("");
+    try {setSaved((await api("manual-template",{...saved,enabled:!saved.enabled,action})).template);}
+    catch(cause){setError(cause instanceof Error?cause.message:"操作失败");}
+    finally {setBusy(false);}
+  }
+  return <div className="wb-template-settings">
+    {error && <p role="alert" className="wb-error">{error} <button type="button" onClick={refresh}>重新读取</button></p>}
+    {saved!==undefined && <fieldset disabled={busy}>
+      <TutorialEditor key={saved?.updatedAt ?? "new"} manual tutorial={saved ?? starterTemplate}
+        onSaved={value=>{setSaved({...value,enabled:saved?.enabled ?? true});setError("");}}/>
+      {saved && <div className="wb-tutorial-tools"><strong>{saved.enabled?"已启用":"已停用"}</strong>
+        <button type="button" onClick={()=>void update("toggle")}>{saved.enabled?"停用模板":"启用模板"}</button>
+        <button type="button" onClick={()=>void update("delete")}>删除模板</button></div>}
+    </fieldset>}
+  </div>;
+}
+
+function TutorialEditor({ tutorial, onSaved, manual=false }: { manual?:boolean; tutorial: Tutorial & {enabled?:boolean}; onSaved: (value: Tutorial) => void }) {
   const [draft, setDraft] = useState(tutorial), [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false), [uploading, setUploading] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   function replaceBlock(index: number, block: TutorialBlock) { setDraft(current => ({ ...current, blocks: current.blocks.map((item, i) => i === index ? block : item) })); }
@@ -1147,18 +1205,22 @@ function TutorialEditor({ tutorial, onSaved }: { tutorial: Tutorial; onSaved: (v
     event.preventDefault(); if (saving || uploading) return;
     setSaving(true); setError(""); setNotice("");
     try {
+      if (manual) {
+        const result = await api("manual-template",draft);
+        onSaved(result.template); setEditing(false); return;
+      }
       const saved = await api("tutorial", { title: draft.title, blocks: draft.blocks }) as Tutorial;
       onSaved(saved); setNotice("教程已保存，之后发送卡密时会自动附上"); setEditing(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "教程保存失败"); }
     finally { setSaving(false); }
   }
-  return <section className="wb-tutorial"><div className="wb-tutorial-heading"><div><h2>成品账号图文教程</h2><p>保存一次，之后发送成品账号卡密时自动附在邮件中。</p></div><button type="button" onClick={() => { setEditing(!editing); setError(""); setNotice(""); }}>{editing ? "收起编辑" : draft.updatedAt ? "编辑教程" : "创建教程"}</button></div>
-    {!editing && <div className="wb-tutorial-summary">{draft.blocks.length ? `${draft.title} · ${draft.blocks.length} 段图文 · 最后更新 ${date(draft.updatedAt)}` : "还没有教程。可以添加文字和上传图片。"}</div>}
-    {editing && <form onSubmit={save}><label>教程标题<input required maxLength={100} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
+  return <section className="wb-tutorial"><div className="wb-tutorial-heading"><div><h2>{manual?"GPT 快捷发货模板":"成品账号图文教程"}</h2><p>{manual?"仅在首次手动发货时按需选择。只填通用说明，图片上传后可通过链接访问，请先脱敏。":"保存一次，之后发送成品账号卡密时自动附在邮件中。"}</p></div><button type="button" onClick={() => { setEditing(!editing); setError(""); setNotice(""); }}>{editing ? "收起编辑" : manual ? (draft.updatedAt?"编辑模板":"创建模板") : draft.updatedAt ? "编辑教程" : "创建教程"}</button></div>
+    {!editing && <div className="wb-tutorial-summary">{manual && !draft.updatedAt ? "尚未创建。可从使用提醒和售后说明开始编辑。" : draft.blocks.length ? `${draft.title} · ${draft.blocks.length} 段图文 · 最后更新 ${date(draft.updatedAt)}` : "还没有教程。可以添加文字和上传图片。"}</div>}
+    {editing && <form onSubmit={save}><label>{manual?"模板标题":"教程标题"}<input required maxLength={100} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
       {draft.blocks.map((block, index) => <div className="wb-tutorial-block" key={`${block.type}-${index}`}><div className="wb-tutorial-block-top"><strong>{block.type === "text" ? `文字 ${index + 1}` : `图片 ${index + 1}`}</strong><div><button type="button" aria-label="上移" disabled={index === 0} onClick={() => moveBlock(index, -1)}><ArrowUp size={15}/></button><button type="button" aria-label="下移" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)}><ArrowDown size={15}/></button><button type="button" aria-label="删除段落" onClick={() => removeBlock(index)}><Trash2 size={15}/></button></div></div>
         {block.type === "text" ? <textarea required rows={4} maxLength={2000} value={block.content} placeholder="输入操作步骤、注意事项…" onChange={event => replaceBlock(index, { type: "text", content: event.target.value })}/> : <><Image unoptimized src={block.url} width={500} height={300} alt={block.caption || `教程图片 ${index + 1}`}/><input aria-label={`图片 ${index + 1} 的说明`} maxLength={120} value={block.caption} placeholder="图片说明（选填）" onChange={event => replaceBlock(index, { ...block, caption: event.target.value })}/></>}
       </div>)}
-      <div className="wb-tutorial-tools"><button type="button" onClick={() => setDraft(current => ({ ...current, blocks: [...current.blocks, { type: "text", content: "" }] }))}>+ 添加文字</button><label><ImagePlus size={16}/>{uploading ? "上传中…" : "上传图片"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading} onChange={event => { void upload(event.target.files?.[0]); event.target.value = ""; }}/></label><button className="wb-primary" disabled={saving || uploading || !draft.title.trim()}>{saving ? "保存中…" : "保存教程"}</button></div>
+      <div className="wb-tutorial-tools"><button type="button" onClick={() => setDraft(current => ({ ...current, blocks: [...current.blocks, { type: "text", content: "" }] }))}>+ 添加文字</button><label><ImagePlus size={16}/>{uploading ? "上传中…" : "上传图片"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading} onChange={event => { void upload(event.target.files?.[0]); event.target.value = ""; }}/></label><button className="wb-primary" disabled={saving || uploading || !draft.title.trim()}>{saving ? "保存中…" : manual ? "保存模板" : "保存教程"}</button></div>
     </form>}
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-tutorial-notice" role="status">{notice}</p>}
   </section>;
