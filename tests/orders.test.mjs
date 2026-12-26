@@ -2852,6 +2852,63 @@ test("订单、收款核实和交付的数据库流程", async t => {
       await mf.setOptions(options());
     }
   });
+  await t.test("合作申请分流、二级开通、失败重发和首次登录",async()=>{
+    const list="/api/admin/partner-applications", submit="/api/partner-application";
+    await mf.setOptions(options("",{AGENT_SMS_ENABLED:"true",ADMIN_SMS_URL:"https://sms.test/send",ADMIN_SMS_TOKEN:randomUUID()}));
+    const database=await mf.getD1Database("DB");
+    try {
+      await database.prepare("DELETE FROM rate_limits").run();
+      const owner=(await call("/api/admin/login",{password})).cookie;
+      const review=data=>call(list,data,owner);
+      const id=randomUUID(), partnerId=randomUUID(), code=randomUUID().replaceAll("-","");
+      const entry={id,applicant:"小林",intro:"数码分享",channel:"社群",kind:"promotion",email:"apply@example.test"};
+      const api={...entry,id:randomUUID(),kind:"api",channel:"独立网站"};
+      assert.equal((await call(submit,{...entry,email:"a@a.test,b@b.test"})).status,400);
+      for(const item of [entry,entry,api]) assert.equal((await call(submit,item)).status,200);
+      assert.equal((await call(list)).status,401);
+      assert.equal((await review()).data.rows.length,2);
+      const create={action:"approve",id,name:"小林",code,password:randomUUID(),partnerId};
+      assert.equal((await review({...create,id:api.id})).status,400);
+      assert.equal((await review({action:"handle",id:api.id})).status,200);
+      assert.equal((await review(create)).status,409);
+      assert.equal((await database.prepare("SELECT COUNT(*) n FROM agents WHERE referralCode=?").bind(code).first()).n,0);
+      await database.prepare("INSERT INTO agents VALUES(?,?,?,'active',?)").bind(partnerId,"测试上级",randomUUID().replaceAll("-",""),Date.now()).run();
+      await database.prepare("INSERT INTO agent_partners VALUES(?,?)").bind(partnerId,Date.now()).run();
+      deliveryFailure=true;
+      const responses=await Promise.all([review(create),review({...create,code:randomUUID().replaceAll("-","")})]);
+      assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+      assert.equal(responses.find(r=>r.status===200).data.mailState,"failed");
+      deliveryFailure=false;
+      const queue=(await review()).data;
+      assert.equal(queue.rows.length,1);
+      assert.equal(queue.rows[0].canResend,1);
+      assert.equal(JSON.stringify(queue).includes(create.password),false);
+      assert.equal((await database.prepare("SELECT COUNT(*) n FROM agent_team WHERE partnerId=?").bind(partnerId).first()).n,1);
+      const resend={action:"resend",id,mailAt:queue.rows[0].mailAt,password:randomUUID()+"<&",email:"ignore@example.test"};
+      assert.equal((await review(resend)).data.mailState,"sent");
+      assert.equal((await review(resend)).status,409);
+      const message=sentMessages.findLast(m=>m.id?.startsWith("partner-login:"));
+      assert.equal(message.to,entry.email);
+      assert.ok(message.html.includes("&lt;&amp;") && message.text.includes("绑定") && message.text.includes(resend.password));
+      assert.equal((await review()).data.rows.length,0);
+      const loginCode=queue.rows[0].referralCode;
+      assert.equal((await call("/api/agent/login",{code:loginCode,password:create.password})).status,401);
+      const member=await call("/api/agent/login",{code:loginCode,password:resend.password});
+      assert.equal(member.status,200);
+      const me=(await call("/api/agent/me",undefined,member.cookie)).data;
+      assert.equal(me.role,"member");
+      assert.equal(me.bindingRequired,true);
+      assert.equal((await call(list,undefined,member.cookie)).status,401);
+      const history=(await call(list+"?filter=all&q=小林",undefined,owner)).data;
+      const row=history.rows.find(r=>r.id===id);
+      assert.equal(row.canResend,0);
+      assert.equal((await review({...resend,mailAt:row.mailAt})).status,409);
+    } finally {
+      deliveryFailure=false;
+      await database.prepare("DELETE FROM rate_limits").run();
+      await mf.setOptions(options());
+    }
+  });
   await t.test("代理、合作伙伴和团队成员独立绑定手机号，短信认证不改变权限",async()=>{
     assert.equal((await call("/api/agent/login-mode")).data.sms,false);
     await mf.setOptions(options("",{AGENT_SMS_ENABLED:"true",ADMIN_SMS_URL:"https://sms.test/send",ADMIN_SMS_TOKEN:randomUUID()}));

@@ -27,16 +27,17 @@ function applyFor(api, saved) {
   const options = api ? ['独立网站','移动应用','正在搭建'] : ['社群','内容平台','个人网站']
   openView(`<h2 id="title">申请${name}</h2>
     <p>资料仅供店主审核及联系你使用。提交后不会自动开通或扣费。</p>
-    <form><label>${api?'店铺类型':'推广渠道'}<select name="channel"></select></label>
+    <form><label>怎么称呼你<input name="applicant" maxlength="60" required pattern=".*\\S.*" autocomplete="name" placeholder="姓名或昵称"></label><label>${api?'店铺类型':'推广渠道'}<select name="channel"></select></label>
     <label>${api?'店铺名称或网址':'渠道名称或简介'}<input name="intro" required maxlength="120" pattern=".*\\S.*"></label>
     <label>联系邮箱<input type="email" name="email" required maxlength="160" autocomplete="email" pattern=".+@.+[.].+"></label>
     <button class="btn">核对申请信息 →</button></form>`)
   const form = pane.querySelector('form')
   for (const label of options) form.elements.channel.add(new Option(label,label))
-  if (saved) for (const key of ['channel','intro','email']) form.elements[key].value = saved[key]
+  if (saved) for (const key of ['applicant','channel','intro','email']) form.elements[key].value = saved[key]
   form.onsubmit = event => {
     event.preventDefault()
     const data = Object.fromEntries(new FormData(form))
+    data.applicant = data.applicant.trim()
     const id = saved && Object.keys(data).every(k => saved[k] === data[k]) ? saved.id : crypto.randomUUID()
     review(api, name, {...data,id,kind:api?'api':'promotion'})
   }
@@ -48,7 +49,7 @@ function review(api, name, data) {
   pane.querySelector('output').textContent = name + ' · ' + data.channel
   const lines = pane.querySelectorAll('p')
   lines[0].textContent = data.intro
-  lines[1].textContent = data.email
+  lines[1].textContent = data.applicant + ' · ' + data.email
   const edit = pane.querySelector('#edit'), send = pane.querySelector('#send')
   edit.onclick = () => applyFor(api, data)
   send.onclick = async () => {
@@ -60,7 +61,7 @@ function review(api, name, data) {
         method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(20000)
       })
       if (!response.ok || !(await response.json()).ok) throw Error()
-      if (send.isConnected && box.open) openView('<h2 id="title">申请已提交</h2><p>申请已发给店主，请留意联系邮箱。</p><button class="btn" data-action="close">完成</button>')
+      if (send.isConnected && box.open) openView('<h2 id="title">申请已提交</h2><p>申请已提交给店主。'+(api?'请留意联系邮箱。':'审核通过后，代理账号和初始密码会发到你的联系邮箱。')+'</p><button class="btn" data-action="close">完成</button>')
     } catch {
       if (!send.isConnected) return
       send.disabled = edit.disabled = false

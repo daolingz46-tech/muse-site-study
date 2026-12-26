@@ -1,3 +1,5 @@
+import { ApplicationError, listApplications, reviewApplication } from "./partner-applications";
+import { agentLoginUrl, partnerInstructions } from "../src/lib/partner-welcome";
 import { manageFactors, signInKey, signInOptions, verifyFactor } from "./admin-factors";
 import { aliyunReady, sendAliyunCode, type AliyunSms } from "./aliyun-sms";
 import { isSiteSkin, type SkinSetting } from "../src/lib/site-skin";
@@ -983,14 +985,15 @@ function cookieHeader(request: Request, value: string, age: number) { const secu
 async function requireAdmin(env: Env, request: Request) {
   const session = adminSession(request);
   if (!session) throw new HttpError(401,"请登录工作台");
-  const identity=await env.DB.prepare(`SELECT d.owner,d.method,f.owner AS enrolled FROM sessions
+  const identity=await env.DB.prepare(`SELECT sessions.telegramChatId,d.owner,d.method,f.owner AS enrolled FROM sessions
     LEFT JOIN admin_devices d ON d.sessionHash=sessions.hash
     LEFT JOIN admin_factors f ON f.owner=d.owner
     WHERE hash=? AND expiresAt>?
     AND (telegramChatId IS NULL OR EXISTS (SELECT 1 FROM telegram_delivery_partners WHERE chatId=telegramChatId AND role='admin'))`)
-    .bind(await hash(session), Date.now()).first<{owner:string|null;method:string;enrolled:string|null}>();
+    .bind(await hash(session), Date.now()).first<{telegramChatId:string|null;owner:string|null;method:string;enrolled:string|null}>();
   if (!identity || (identity.owner && (!await authorizedOwner(env,identity.owner) ||
     (identity.enrolled && identity.method==="sms")))) throw new HttpError(401, "请登录工作台");
+  return !identity.telegramChatId || identity.telegramChatId===env.TELEGRAM_OWNER_CHAT_ID;
 }
 
 async function telegramAdminLogin(env: Env, request: Request) {
@@ -2364,7 +2367,30 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
     }
     return ownerSession(env,request,"","password",miniLogin);
   }
-  await requireAdmin(env, request);
+  const owner=await requireAdmin(env, request);
+  if (path === "/api/admin/partner-applications") {
+    if (!owner) throw new HttpError(403,"仅店主可审核合伙人申请");
+    const sms=env.AGENT_SMS_ENABLED==="true";
+    if (request.method==="GET") return json({...await listApplications(env.DB,new URL(request.url)),sms});
+    if (request.method!=="POST") throw new HttpError(405,"请求方式无效");
+    await limit(env,request,"partner-review",60,3600);
+    const input=await body(request);
+    if (["approve","resend"].includes(String(input.action))) {
+      if (!hasEmailConfig(env)) throw new HttpError(503,"请先配置发信服务");
+      if (sms && !smsReady(env)) throw new HttpError(503,"请先检查手机号绑定服务");
+    }
+    return json(await reviewApplication(env.DB,input,async (attempt,email,code,password)=>{
+      const title="卡密大王 · 二级代理开通通知";
+      const instructions=partnerInstructions(sms);
+      const text=["你的二级代理已开通",instructions,"代理工作台："+agentLoginUrl,"代理编号："+code,"初始密码（卡密）："+password,"请妥善保管登录信息，不要转发本邮件。"].join("\n\n");
+      const html=`<div style="max-width:540px;margin:auto;padding:24px;font:16px/1.7 sans-serif;color:#233756">
+        <strong>卡密大王　·　推广合作</strong><h2>你的二级代理已开通</h2><p>${instructions}</p>
+        <div style="background:#f2f6fc;padding:18px;border-radius:12px;overflow-wrap:anywhere">
+        代理编号<br><code>${code}</code><br>初始密码（卡密）<br><code style="white-space:pre-wrap">${escapeHtml(password)}</code></div>
+        <p><a href="${agentLoginUrl}">进入代理工作台 →</a></p><small>请妥善保管登录信息，不要转发本邮件。</small></div>`;
+      await sendEmail(env,"partner-login:"+attempt,title,html,text,email,[],"buyer_delivery");
+    }));
+  }
   if(sms && path==="/api/admin/factors" && request.method==="POST") {
     if(!env.ADMIN_FACTOR_KEY) throw new HttpError(503,"尚未配置安全中心");
     const input=await body(request,32768);
@@ -2372,6 +2398,12 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
     const result=await manageFactors(env,await hash(adminSession(request)),input).catch(()=>null);
     if(!result || result.invalid) throw new HttpError(400,"验证失败或已过期，请重新开始");
     return json(result);
+  }
+  if (path==="/api/admin/withdrawal-count" && request.method==="GET") {
+    const row=await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM agent_withdrawals WHERE status='pending') AS count,
+      (SELECT COUNT(*) FROM partner_applications WHERE status='pending' OR mailState='failed' OR (mailState='sending' AND mailAt<=?)) AS applications`)
+      .bind(Date.now()-120000).first<{count:number;applications:number}>();
+    return json({count:row?.count||0,applications:owner ? row?.applications||0 : null});
   }
   const affectsDelivery = request.method === "POST" && [
     "/api/admin/update", "/api/admin/supplier-deliver", "/api/admin/send-delivery", "/api/admin/confirm-external-delivery", "/api/admin/vibe-pay/check",
@@ -2478,7 +2510,6 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     }
     throw new HttpError(404,"接口不存在");
   }
-  if (path === "/api/admin/withdrawal-count" && request.method === "GET") { const row=await env.DB.prepare("SELECT COUNT(*) AS count FROM agent_withdrawals WHERE status='pending'").first<{count:number}>(); return json({count:row?.count || 0},200,{"Cache-Control":"no-store"}); }
   if (path === "/api/admin/catalog-preferences" && request.method === "POST") {
     const input = await body(request, 32768);
     const products = (await agentProducts(env.DB)).map(item => {
@@ -3773,18 +3804,21 @@ const worker = {
       if (path === "/api/partner-application") {
         await limit(env, request, "partner-application", 5, 3600);
         const id = str(input.id, 36), email = str(input.email, 160), intro = str(input.intro, 120);
-        const channel = str(input.channel, 12), api = input.kind === "api";
+        const channel = str(input.channel, 12), api = input.kind === "api", applicant = str(input.applicant, 60);
         const choices = api ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"];
-        if ((!api && input.kind !== "promotion") || !choices.includes(channel) ||
+        if ((!api && input.kind !== "promotion") || !choices.includes(channel) || (input.applicant!==undefined && !applicant) ||
             !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
-            !/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(email) || !intro || /[\r\n]/.test(intro)) {
+            !/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(email) || !intro || /[\r\n]/.test(intro+applicant)) {
           throw new HttpError(400, "请核对申请资料");
         }
         const subject = api ? "合伙人申请 · API 接入" : "合伙人申请 · 推广合作";
-        const message = [subject, channel, intro, email].join("\n");
-        try {
-          await sendEmail(env, "partner:" + id, subject, "<p>" + escapeHtml(message).replaceAll("\n", "<br>") + "</p>", message);
-        } catch { throw new HttpError(502, "申请发送失败，请稍后重试"); }
+        const inserted = await env.DB.prepare(`INSERT INTO partner_applications(id,kind,applicant,channel,intro,email,createdAt)
+          VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(id,api?"api":"promotion",applicant,channel,intro,email,Date.now()).run();
+        if (inserted.meta.changes) {
+          const message = [subject, applicant, channel, intro, email, "https://musetoken.store/admin/?view=partner-applications"].filter(Boolean).join("\n");
+          ctx.waitUntil(sendEmail(env, "partner:" + id, subject, "<p>" + escapeHtml(message).replaceAll("\n", "<br>") + "</p>", message)
+            .catch(()=>console.error("partner_owner_notice_failed")));
+        }
         return withCors(json({ ok: true }));
       }
       if (path === "/api/product-request") {
@@ -3848,7 +3882,7 @@ const worker = {
       }
       throw new HttpError(404, "接口不存在");
     } catch (error) {
-      if (error instanceof HttpError) return withCors(json({ message: error.message }, error.status));
+      if (error instanceof HttpError || error instanceof ApplicationError) return withCors(json({ message: error.message }, error.status));
       console.error("store_request_failed", error instanceof Error ? error.name : "UnknownError");
       return withCors(json({ message: "订单服务暂时不可用，请稍后重试" }, 500));
     }
