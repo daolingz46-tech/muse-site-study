@@ -6,7 +6,7 @@ function request(path, data) {
 }
 function modal(title, content) { return new Promise(resolve => wx.showModal({ title, content, success: res => resolve(res.confirm), fail: () => resolve(false) })); }
 Page({
-  data: { loggedIn: false, modeReady: false, sms: false, phone: '', code: '', cooldown: 0, password: '', showPassword: false, busy: false, orders: [], summary: {}, message: '', sound: false, filter: '', history: null, contactId: '', contactText: '' },
+  data: { loggedIn: false, factor:'', factors:false, modeReady: false, sms: false, phone: '', code: '', cooldown: 0, password: '', showPassword: false, busy: false, orders: [], summary: {}, message: '', sound: false, filter: '', history: null, contactId: '', contactText: '' },
   onLoad() { this.loadMode(); this.audio = wx.createInnerAudioContext(); this.audio.src = '/assets/new-order.mp3'; this.audio.onError(() => this.setData({ message: '提醒声音播放失败，请检查手机音量。' })); },
   onShow() { if (session) { this.refresh(); this.startTimer(); } },
   onHide() { this.stopTimer(); },
@@ -16,9 +16,9 @@ Page({
   stopTimer() { if (this.timer) clearInterval(this.timer); this.timer = null; },
   async loadMode() {
     try {
-      const { sms } = await request('login-mode');
+      const { sms, factors } = await request('login-mode');
       if (typeof sms !== 'boolean') throw new Error();
-      if (!this.closed) this.setData({ sms, modeReady: true, message: '' });
+      if (!this.closed) this.setData({ sms, factors:!!factors, modeReady: true, message: '' });
     } catch {
       if (this.closed) return;
       this.setData({ message: '正在重新连接工作台' });
@@ -41,9 +41,10 @@ Page({
     } catch (e) { this.setData({ message: e.message }); }
     finally { if (!this.closed) this.setData({ busy: false }); }
   },
+  factorInput(e) { this.setData({factor:e.detail.value.trim()}); },
   passwordInput(e) { this.setData({ password: e.detail.value, message: '' }); },
   togglePassword() { this.setData({ showPassword: !this.data.showPassword }); },
-  async login() { if (this.data.busy || !this.data.modeReady || (this.data.sms ? !this.data.phone || !this.data.code : !this.data.password)) return; this.setData({ busy: true, message: '' }); try { const result = await request('mini-login', this.data.sms ? { phone: this.data.phone, code: this.data.code } : { password: this.data.password }); session = result.session; this.known = null; this.setData({ loggedIn: true, phone: '', code: '', password: '' }); await this.refresh(); this.startTimer(); } catch (e) { this.setData({ message: e.message }); } finally { this.setData({ busy: false }); } },
+  async login() { if (this.data.busy || !this.data.modeReady || (this.data.sms ? !this.data.phone || !this.data.code : !this.data.password)) return; this.setData({ busy: true, message: '' }); try { const result = await request('mini-login', this.data.sms ? { phone: this.data.phone, code: this.data.code, factor:this.data.factor } : { password: this.data.password }); session = result.session; this.known = null; this.setData({ loggedIn: true, factor:'', phone: '', code: '', password: '' }); await this.refresh(); this.startTimer(); } catch (e) { this.setData({ message: e.message }); } finally { this.setData({ busy: false }); } },
   async logout() { try { await request('logout', {}); } catch (_) {} session = ''; this.stopTimer(); this.known = null; this.setData({ loggedIn: false, orders: [], summary: {}, history: null, message: '' }); },
   enableSound() { this.setData({ sound: true, message: '声音提醒已开启；小程序在前台时生效。' }); this.audio.stop(); this.audio.play(); },
   async refresh() { if (!session || this.loading) return; this.loading = true; try { const data = await request('orders?page=0'); const current = {}; let fresh = false; data.orders.forEach(o => { current[o.id] = o.status; if (this.known && (!this.known[o.id] || (o.status === 'reported' && this.known[o.id] !== 'reported'))) fresh = true; }); this.known = current; if (fresh && this.data.sound) { this.audio.stop(); this.audio.play(); } const orders = data.orders.map(o => ({ ...o, statusLabel: labels[o.status] || o.status, amount: (o.amountCents / 100).toFixed(2), date: new Date(o.createdAt).toLocaleString() })); this.setData({ orders, summary: data.summary, message: fresh ? '有新订单或新的付款反馈，请核实。' : '' }); } catch (e) { if (e.message === '请登录工作台') { session = ''; this.stopTimer(); this.setData({ loggedIn: false }); } this.setData({ message: e.message }); } finally { this.loading = false; } },

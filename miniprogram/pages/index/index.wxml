@@ -8,6 +8,7 @@
         <view class="field-label">短信验证码</view>
         <view class="password-field"><input type="number" maxlength="6" value="{{code}}" bindinput="codeInput" bindconfirm="login" placeholder="6 位验证码"/></view>
         <button disabled="{{busy || !phone || cooldown > 0}}" bindtap="sendCode">{{cooldown ? cooldown + ' 秒后重发' : '获取验证码'}}</button>
+        <input wx:if="{{factors}}" password maxlength="32" value="{{factor}}" bindinput="factorInput" placeholder="动态码或恢复码（未绑定留空）"/>
       </block>
       <block wx:else><view class="login-card-description">使用你现有的店主工作台密码</view><view class="field-label">工作台密码</view><view class="password-field"><input password="{{!showPassword}}" maxlength="256" value="{{password}}" bindinput="passwordInput" bindconfirm="login" placeholder="请输入工作台密码" placeholder-class="password-placeholder"/><button class="password-toggle" bindtap="togglePassword">{{showPassword ? '隐藏' : '显示'}}</button></view></block><view wx:if="{{message}}" class="login-error" role="alert"><text class="error-icon">!</text><text>{{message}}</text></view><button class="login-submit" loading="{{busy}}" disabled="{{busy || !modeReady || (sms ? !phone || !code : !password)}}" bindtap="login">{{busy ? '正在登录…' : '登录工作台'}}</button><view wx:if="{{modeReady && !sms}}" class="login-hint"><text class="hint-dot"></text>密码与电脑工作台相同</view></view>
     <view class="login-footer">安全登录 · 仅限店主使用</view>

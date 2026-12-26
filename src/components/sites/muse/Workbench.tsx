@@ -1,4 +1,5 @@
 "use client";
+import { AdminSecurity, passkeyLogin } from "./AdminSecurity";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import "./goods-panel.css";
 import { sendCustomerReply } from "./customer-reply";
@@ -132,6 +133,8 @@ export function Workbench() {
   const [syncing,setSyncing]=useState(false);
   const [updated,setUpdated]=useState("");
   const [auth, setAuth] = useState<"loading" | "login" | "ready">("loading");
+  const [factor,setFactor]=useState("");
+  const [factors,setFactors]=useState(false);
   const [sms, setSms] = useState<boolean | null>(null);
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
@@ -205,7 +208,7 @@ export function Workbench() {
   const [alert, setAlert] = useState(""), [desktopAlerts, setDesktopAlerts] = useState(false), [soundEnabled, setSoundEnabled] = useState(false);
   const [settingsTab,setSettingsTab] = useState(() => {
     const tab = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
-    return tab === "alerts" || tab === "skin" ? tab : "announcement";
+    return tab === "security" || tab === "alerts" || tab === "skin" ? tab : "announcement";
   });
   const [settingsRetry,setSettingsRetry]=useState(0);
   const [tutorialFailed,setTutorialFailed]=useState(false);
@@ -483,7 +486,7 @@ export function Workbench() {
       try {
         const mode = await api("login-mode");
         if (typeof mode.sms !== "boolean") throw new Error();
-        if (active) { setSms(mode.sms); setError(""); }
+        if (active) { setFactors(mode.factors===true); setSms(mode.sms); setError(""); }
       } catch {
         if (!active) return;
         setError("暂时无法读取登录方式，正在重连…");
@@ -502,7 +505,7 @@ export function Workbench() {
   }
   async function login(event: FormEvent) {
     event.preventDefault(); if (busy) return; setBusy(true); setError("");
-    try { await api("login", sms ? { phone, code } : { password }); setCode(""); setPhone(""); setSms(null); setPassword(""); setShowPassword(false); setAuth("loading"); }
+    try { await api("login", sms ? { phone, code, factor } : { password }); setFactor(""); setCode(""); setPhone(""); setSms(null); setPassword(""); setShowPassword(false); setAuth("loading"); }
     catch (e) { setError(e instanceof Error ? e.message : "登录失败"); }
     finally { setBusy(false); }
   }
@@ -651,7 +654,12 @@ export function Workbench() {
     catch (e) { setActionError(e instanceof Error ? e.message : "操作失败"); }
     finally { setBusy(false); }
   }
-  function exportCsv() {
+  async function exportCsv() {
+    try {
+      if ((await api("login-mode")).factors && !(await api("factors",{action:"export"})).ok) {
+        setError("请重新登录后在 5 分钟内导出订单。"); return;
+      }
+    } catch {setError("无法验证登录状态，请重新登录后导出。");return}
     const cell = (value: unknown) => { const text = String(value ?? ""); return `"${(/^[=+@\-\t\r]/.test(text) ? "'" : "") + text.replaceAll('"', '""')}"`; };
     const rows = [["订单码", "订单号", "商品", "金额", "邮箱/邀请码", "支付方式", "状态", "下单时间", "支付交易单号"], ...(result?.orders || []).map(o => [o.code, o.id, o.title, formatMoney(o.amountCents), o.target, o.method === "wechat" ? "微信" : "支付宝", labels[o.status], date(o.createdAt), o.reference])];
     const url = URL.createObjectURL(new Blob(["\ufeff" + rows.map(r => r.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
@@ -666,13 +674,21 @@ export function Workbench() {
         <p>登录后可核实收款、处理发货和管理商品。</p>
         {auth === "loading" ? (error ? <button type="button" className="wb-primary" disabled={syncing} onClick={() => void load()}>{syncing ? "正在重连…" : "重新连接"}</button> : <p>正在连接工作台…</p>) : <>
           {sms === null ? <p>正在读取登录方式…</p> : sms ? <>
-            <label htmlFor="admin-phone">管理员手机号</label>
+            {factors && <button type="button" disabled={busy} className="wb-action" onClick={async ()=>{
+            setBusy(true);
+            try { await passkeyLogin(api); setFactor(""); setCode(""); setPhone(""); setAuth("loading"); }
+            catch { setError("通行密钥未验证，请重试或使用短信登录"); }
+            finally { setBusy(false); }
+          }}>使用通行密钥登录</button>}
+          <label htmlFor="admin-phone">管理员手机号</label>
             <input id="admin-phone" type="tel" autoComplete="tel" required maxLength={24} value={phone} onChange={e => setPhone(e.target.value)}/>
             <label htmlFor="admin-code">短信验证码</label>
             <input id="admin-code" inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" maxLength={6} value={code} onChange={e => setCode(e.target.value)}/>
             <button type="button" className="wb-action" disabled={busy || sending || !!cooldown || !phone} onClick={sendCode}>
               {sending ? "发送中…" : cooldown ? cooldown + " 秒后重新获取" : "获取验证码"}
             </button>
+          {factors && <><label htmlFor="admin-factor">动态码或恢复码（已绑定时必填）</label>
+          <input id="admin-factor" type="password" autoComplete="off" maxLength={32} placeholder="未绑定请留空" value={factor} onChange={e=>setFactor(e.target.value.trim())}/></>}
           </> : <>
           <label htmlFor="admin-password">管理密码</label>
           <div className="desk-password">
@@ -755,7 +771,7 @@ export function Workbench() {
           }}>
             <option value="">全部状态</option>
             {Object.entries(labels).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
-            <option value="christmas">圣诞活动单 {result.summary.gifts ?? 0} / 10</option>
+            <option value="christmas">圣诞已核款 {result.summary.gifts ?? 0} / 10</option>
             <option value="delivery">待发货（排除异常）</option>
             <option value="attention">异常待处理</option>
           </select>
@@ -925,9 +941,10 @@ export function Workbench() {
     </div>
     <div hidden={section !== "settings"}>
       <nav className="desk-settings-nav" aria-label="设置分类">
-        {[["announcement","商店公告"],["skin","全站皮肤"],["alerts","订单提醒"],["tutorial","发货教程"],["bridge","邮件核对"]].map(([id,label])=>
+        {[["announcement","商店公告"],["skin","全站皮肤"],["alerts","订单提醒"],["security","安全中心"],["tutorial","发货教程"],["bridge","邮件核对"]].map(([id,label])=>
           <button key={id} type="button" aria-pressed={settingsTab===id} onClick={()=>setSettingsTab(id)}>{label}</button>)}
       </nav>
+      {section === "settings" && settingsTab === "security" && <AdminSecurity api={api}/>}
       {section === "settings" && settingsTab === "skin" && <SkinEditor save={setting => api("skin", setting)} />}
       {((settingsTab==="announcement" && announcementFailed) || (settingsTab==="tutorial" && tutorialFailed)) &&
         <p className="wb-error" role="alert">读取失败，已保留原设置。 <button type="button" className="desk-reset" onClick={()=>setSettingsRetry(v=>v+1)}>重新读取</button></p>}

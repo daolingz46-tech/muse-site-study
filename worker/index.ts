@@ -1,3 +1,4 @@
+import { manageFactors, signInKey, signInOptions, verifyFactor } from "./admin-factors";
 import { aliyunReady, sendAliyunCode, type AliyunSms } from "./aliyun-sms";
 import { isSiteSkin, type SkinSetting } from "../src/lib/site-skin";
 import { hongyun, HongyunError } from "./hongyun";
@@ -37,7 +38,7 @@ import {
 } from "./vibepay";
 
 type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
-type Env = TelegramOrderEnv & AliyunSms & VibePayEnv & { ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type Env = TelegramOrderEnv & AliyunSms & VibePayEnv & { ADMIN_FACTOR_KEY?: string; ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   christmasGift: number | null;
@@ -306,6 +307,8 @@ async function expire(env: Env) {
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare("UPDATE orders SET status='expired',updatedAt=? WHERE status='pending' AND expiresAt<=?").bind(now, now),
+    env.DB.prepare("DELETE FROM admin_login_history WHERE created<?").bind(now-30*86400000),
+    env.DB.prepare("DELETE FROM admin_challenges WHERE expires<?").bind(now),
     env.DB.prepare("DELETE FROM sessions WHERE expiresAt<?").bind(now),
     env.DB.prepare("DELETE FROM order_email_challenges WHERE issuedAt<?").bind(now-600000),
     env.DB.prepare("DELETE FROM rate_limits WHERE expiresAt<?").bind(now),
@@ -736,12 +739,23 @@ const newInventory = "owner:museWarranty";
 const stockAlias = (product:string) => product===newInventory ? "muse-7day" : product;
 const oldInventory = "owner:" + museOld.id;
 
-// Count every issued gift, including expired and cancelled orders.
-const giftCountSql = "SELECT COUNT(*) AS used FROM orders WHERE christmasGift = 1";
+// An unpaid checkout holds capacity only until expiry. A reported payment awaits owner review.
+const activeGift = "christmasGift=1 AND (paidAt IS NOT NULL OR status='reported' OR (status='pending' AND expiresAt>?))";
+const giftSlot = `(SELECT COUNT(*) FROM orders WHERE ${activeGift} AND id<>?) < ?
+  AND NOT EXISTS (SELECT 1 FROM orders WHERE ${activeGift} AND id<>? AND lower(target)=lower(?))`;
 
-async function giftsRemaining(db: Env["DB"]) {
-  const used = await db.prepare(giftCountSql).first<number>("used");
-  return Math.max(0, christmasGift.limit - (used ?? 0));
+function slotArgs(now: number, id: string, email: string) {
+  return [now, id, christmasGift.limit, now, id, email];
+}
+
+async function giftAvailability(db: Env["DB"]) {
+  const counts = await db.prepare(`SELECT COUNT(paidAt) AS paid, COUNT(*) AS active FROM orders WHERE ${activeGift}`)
+    .bind(Date.now()).first<{paid: number; active: number}>();
+  if (!counts) throw new HttpError(503, "暂时无法查询礼物名额");
+  return {
+    giftRemaining: Math.max(0, christmasGift.limit - counts.paid),
+    giftBusy: counts.active >= christmasGift.limit && counts.paid < christmasGift.limit,
+  };
 }
 
 async function createOrder(env: Env, request: Request, input: Record<string, unknown>, ctx: ExecutionContextLike) {
@@ -910,9 +924,9 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const saleArgs = [key,key,Date.now(),priceOverride?.promo ?? null];
     if (gift) {
       // D1 serializes this conditional write. No separate reservation can outlive a failed order.
-      saleOpen += ` AND (${giftCountSql}) < ?
+      saleOpen += ` AND ${giftSlot}
         AND COALESCE(?, (SELECT priceCents FROM product_price_overrides WHERE productKey=?), ?) > ?`;
-      saleArgs.push(christmasGift.limit, priceOverride?.promo ?? null, key, GPT_SUPPLIER_PRODUCTS.vietnamPlus30.priceCents, unitAmount);
+      saleArgs.push(...slotArgs(Date.now(), id, target), priceOverride?.promo ?? null, key, GPT_SUPPLIER_PRODUCTS.vietnamPlus30.priceCents, unitAmount);
     }
     const orderInsert = gemini && !priceOverride
       ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer CROSS JOIN " + candidates + " WHERE (places>=?)=? AND " + saleOpen + " AND " + available).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), ...saleArgs, ...matchArgs)
@@ -942,9 +956,11 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     if (hold) throw new HttpError(409,hold === "soldOut" ? "该商品已售罄" : "该商品暂停销售");
 
     if (gift) {
-      if (await giftsRemaining(env.DB) === 0) throw new HttpError(409, christmasGift.soldOut);
-      const duplicate = await env.DB.prepare("SELECT 1 FROM orders WHERE christmasGift = 1 AND lower(target)=lower(?)")
-        .bind(target).first();
+      const availability = await giftAvailability(env.DB);
+      if (availability.giftRemaining === 0) throw new HttpError(409, christmasGift.soldOut);
+      if (availability.giftBusy) throw new HttpError(409, "名额正在支付或核款中，请稍后重试。");
+      const duplicate = await env.DB.prepare(`SELECT 1 FROM orders WHERE ${activeGift} AND lower(target)=lower(?)`)
+        .bind(Date.now(),target).first();
       if (duplicate) throw new HttpError(409, "此邮箱已经下过圣诞特价单，请在订单中查看。");
       if (((await checkoutPrice(env.DB,key))?.priceCents ?? Infinity) <= unitAmount)
         throw new HttpError(409, "商品价格已更新，请重新打开礼物。");
@@ -966,9 +982,15 @@ function adminSession(request: Request) { return cookie(request) || request.head
 function cookieHeader(request: Request, value: string, age: number) { const secure = new URL(request.url).protocol === "https:"; return `muse_admin=${value}; HttpOnly; SameSite=Lax; Path=/api/admin; Max-Age=${age}${secure ? "; Secure" : ""}`; }
 async function requireAdmin(env: Env, request: Request) {
   const session = adminSession(request);
-  if (!session || !await env.DB.prepare(`SELECT hash FROM sessions WHERE hash=? AND expiresAt>?
+  if (!session) throw new HttpError(401,"请登录工作台");
+  const identity=await env.DB.prepare(`SELECT d.owner,d.method,f.owner AS enrolled FROM sessions
+    LEFT JOIN admin_devices d ON d.sessionHash=sessions.hash
+    LEFT JOIN admin_factors f ON f.owner=d.owner
+    WHERE hash=? AND expiresAt>?
     AND (telegramChatId IS NULL OR EXISTS (SELECT 1 FROM telegram_delivery_partners WHERE chatId=telegramChatId AND role='admin'))`)
-    .bind(await hash(session), Date.now()).first()) throw new HttpError(401, "请登录工作台");
+    .bind(await hash(session), Date.now()).first<{owner:string|null;method:string;enrolled:string|null}>();
+  if (!identity || (identity.owner && (!await authorizedOwner(env,identity.owner) ||
+    (identity.enrolled && identity.method==="sms")))) throw new HttpError(401, "请登录工作台");
 }
 
 async function telegramAdminLogin(env: Env, request: Request) {
@@ -977,6 +999,7 @@ async function telegramAdminLogin(env: Env, request: Request) {
   const invite = await consumeTelegramAdminTicket(env.DB, (await body(request)).ticket);
   if (!invite) throw new HttpError(401, "登录链接已失效，请回到 Bot 重新打开");
   const session = await hash(crypto.randomUUID() + crypto.randomUUID());
+  if (await env.DB.prepare("SELECT 1 FROM admin_factors LIMIT 1").first()) return json({destination:invite.destination});
   const sessionHash = await hash(session);
   const inserted = await env.DB.prepare(`INSERT INTO sessions(hash,expiresAt,telegramChatId)
     SELECT ?,?,chatId FROM telegram_delivery_partners WHERE chatId=? AND role='admin'`)
@@ -1687,6 +1710,11 @@ async function updateAdminOrder(env: Env, input: Record<string, unknown>, requir
     const reference = input.reference ? str(input.reference, 100) : null; if (reference && reference.length < 6) throw new HttpError(400, "支付交易单号格式不正确");
     sql = "UPDATE orders SET status='processing',paidAt=?,reference=?,updatedAt=? WHERE id=? AND status=? AND paidAt IS NULL";
     args = [now, reference, now, row.id, row.status];
+    // A late receipt must compete for a free slot without displacing a newer checkout.
+    if (row.christmasGift) {
+      sql += " AND " + giftSlot;
+      args.push(...slotArgs(now, row.id, row.target));
+    }
     if (row.supplierPlan === geminiPro.id && row.amountCents - (row.paymentTailCents ?? 0) === geminiPro.earlyPriceCents * row.quantity) {
       sql = geminiOfferQuery + sql + " AND EXISTS (SELECT 1 FROM gemini_offer WHERE places>=?)";
       args = [now, row.id, ...args, row.quantity];
@@ -1707,6 +1735,8 @@ async function updateAdminOrder(env: Env, input: Record<string, unknown>, requir
       env.DB.prepare(sql).bind(...args),
       env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,?,? WHERE changes()=1").bind(row.id, String(input.action), now),
     ]);
+    if (!result[0].meta.changes && row.christmasGift && input.action === "confirm")
+      throw new HttpError(409, "订单或圣诞名额已变化，请刷新核对。若为超时到账，请联系买家处理。");
     if (!result[0].meta.changes) throw new HttpError(409, row.supplierPlan === geminiPro.id && input.action === "confirm"
       ? "订单状态或早鸟名额已变化。若确已收款，请联系买家处理。"
       : "订单状态已更新，请刷新");
@@ -2271,9 +2301,40 @@ async function loginSms(env: Env, request: Request, input: Record<string, unknow
   throw new HttpError(401, "手机号或验证码不正确，或验证码已失效");
 }
 
+async function authorizedOwner(env:Env,owner:string) {
+  if (env.ADMIN_PHONE_HASHES?.split(",").includes(owner)) return true;
+  for (const item of env.ADMIN_PHONES?.split(",") ?? []) {
+    const phone=adminPhone(item);
+    if (phone && same(owner,await hash("owner-sms:"+phone))) return true;
+  }
+  return false;
+}
+
+async function ownerSession(env:Env,request:Request,owner:string,method:string,mini=false) {
+  const session=await hash(crypto.randomUUID()+crypto.randomUUID());
+  const id=await hash(session),now=Date.now();
+  const device=mini?"小程序":/iPhone|iPad/.test(request.headers.get("User-Agent")||"")?"苹果移动设备":/Android/.test(request.headers.get("User-Agent")||"")?"安卓设备":"电脑或浏览器";
+  const writes=[env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(id,now+28800000)];
+  if(owner) writes.push(env.DB.prepare("INSERT INTO admin_login_history VALUES(?,?,?,?)").bind(owner,now,method,device),
+    env.DB.prepare("INSERT INTO admin_devices VALUES(?,?,?,?,?)").bind(id,owner,now,method,device));
+  await env.DB.batch(writes);
+  return mini ? json({ok:true,session}) : json({ok:true},200,{"Set-Cookie":cookieHeader(request,session,28800)});
+}
+
 async function admin(env: Env, request: Request, path: string, syncTelegram: () => void) {
   const sms = env.ADMIN_LOGIN_MODE === "sms";
-  if (path === "/api/admin/login-mode" && request.method === "GET") return json({ sms });
+  if (path === "/api/admin/login-mode" && request.method === "GET") return json({sms,factors:sms && !!env.ADMIN_FACTOR_KEY});
+  if (sms && path==="/api/admin/passkey" && request.method==="POST") {
+    await limit(env,request,"passkey",20,900);
+    const input=await body(request,32768);
+    if(input.action==="start") return json(await signInOptions(env.DB));
+    const owner=await signInKey(env.DB,input).catch(()=>null);
+    if(!owner || !await authorizedOwner(env,owner)) {
+      await noteIncident(env,"login");
+      throw new HttpError(401,"通行密钥验证失败");
+    }
+    return ownerSession(env,request,owner,"passkey");
+  }
   if (sms && path === "/api/admin/login-code" && request.method === "POST") {
     await loginSms(env, request, await body(request), true);
     return json({ ok: true });
@@ -2283,7 +2344,16 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
     if (miniLogin && request.headers.has("Origin")) throw new HttpError(403, "请求来源无效");
     await limit(env, request, "login", 8, 900);
     const input = await body(request);
-    if (sms) await loginSms(env, request, input, false);
+    if (sms) {
+      await loginSms(env,request,input,false);
+      const owner=await hash("owner-sms:"+adminPhone(input.phone));
+      const method=await verifyFactor(env,owner,str(input.factor,40));
+      if(!method) {
+        await noteIncident(env,"login");
+        throw new HttpError(401,"请重新获取短信，并输入最新验证器动态码或恢复码");
+      }
+      return ownerSession(env,request,owner,method,miniLogin);
+    }
     else {
       if (!/^[a-f0-9]{64}$/.test(env.ADMIN_PASSWORD_HASH || "")) throw new HttpError(503, "工作台尚未配置登录密码");
       const password = str(input.password, 256);
@@ -2292,11 +2362,17 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
         throw new HttpError(401, "密码不正确");
       }
     }
-    const session = await hash(crypto.randomUUID() + crypto.randomUUID());
-    await env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(await hash(session), Date.now() + 8 * 3600000).run();
-    return miniLogin ? json({ ok: true, session }) : json({ ok: true }, 200, { "Set-Cookie": cookieHeader(request, session, 28800) });
+    return ownerSession(env,request,"","password",miniLogin);
   }
   await requireAdmin(env, request);
+  if(sms && path==="/api/admin/factors" && request.method==="POST") {
+    if(!env.ADMIN_FACTOR_KEY) throw new HttpError(503,"尚未配置安全中心");
+    const input=await body(request,32768);
+    if(input.action!=="status") await limit(env,request,"factor-change",20,900);
+    const result=await manageFactors(env,await hash(adminSession(request)),input).catch(()=>null);
+    if(!result || result.invalid) throw new HttpError(400,"验证失败或已过期，请重新开始");
+    return json(result);
+  }
   const affectsDelivery = request.method === "POST" && [
     "/api/admin/update", "/api/admin/supplier-deliver", "/api/admin/send-delivery", "/api/admin/confirm-external-delivery", "/api/admin/vibe-pay/check",
   ].includes(path);
@@ -2879,7 +2955,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const specialStage = status === "attention" || status === "delivery" || status === "christmas";
     const where = "WHERE (?='' OR code=? OR id=? OR target LIKE ? ESCAPE '\\') AND (?='' OR status=?)";
     const filters = where +
-      (status === "christmas" ? " AND christmasGift=1" : "") +
+      (status === "christmas" ? " AND christmasGift=1 AND paidAt IS NOT NULL" : "") +
       (telegramRef === null ? "" : " AND id=(SELECT orderId FROM telegram_order_messages WHERE ref=?)") +
       (status === "attention" ? " AND id IN (SELECT id FROM telegram_order_status WHERE stage IN ('purchase_unknown','mail_unknown','stock_issue'))" : "") +
       (status === "delivery" ? " AND id IN (SELECT id FROM telegram_order_status WHERE status='processing' AND stage NOT IN ('purchase_unknown','mail_unknown','stock_issue'))" : "");
@@ -2888,7 +2964,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const [rows, counts, summaries, supply, notes] = await env.DB.batch<Record<string, string | number | null>>([
       env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
       env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values),
-      env.DB.prepare("SELECT COUNT(*) AS total, COUNT(christmasGift) AS gifts, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
+      env.DB.prepare("SELECT COUNT(*) AS total, COUNT(CASE WHEN christmasGift=1 THEN paidAt END) AS gifts, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
       env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply"),
       env.DB.prepare("SELECT productKey,note FROM owner_supply_notes WHERE note<>''"),
     ]);
@@ -3647,11 +3723,11 @@ const worker = {
         notifySecurity: () => ctx.waitUntil(sendSecurityPushes(env).catch(() => console.error("security_queue_failed"))),
       }, request, path, syncTelegram));
       if (path === "/api/catalog/custom" && request.method === "GET") {
-        const [rows, holds, order, overrides, promotions, giftRemaining] = await Promise.all([
+        const [rows, holds, order, overrides, promotions, availability] = await Promise.all([
           env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(),
-          saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB), activePromotions(env.DB), giftsRemaining(env.DB),
+          saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB), activePromotions(env.DB), giftAvailability(env.DB),
         ]);
-        return withCors(json({items:rows.results, holds, promotions, displayOrder:order, prices:Object.fromEntries(overrides), giftRemaining}));
+        return withCors(json({items:rows.results, holds, promotions, displayOrder:order, prices:Object.fromEntries(overrides), ...availability}));
       }
       if (path.startsWith("/api/agent/")) return withCors(await agentApi(env, request, path, ctx));
       if (path === "/api/traffic" && request.method === "POST") {
@@ -3751,7 +3827,14 @@ const worker = {
           }
           if (row.status === "pending" || row.status === "expired" || row.status === "cancelled") {
             const now = Date.now();
-            const changed = await env.DB.prepare("UPDATE orders SET status='reported',reportedAt=?,updatedAt=? WHERE id=? AND status IN ('pending','expired','cancelled') AND paidAt IS NULL").bind(now, now, row.id).run();
+            const reportSql = "UPDATE orders SET status='reported',reportedAt=?,updatedAt=? WHERE id=? AND status IN ('pending','expired','cancelled') AND paidAt IS NULL";
+            const changed = await env.DB.prepare(reportSql + (row.christmasGift ? " AND " + giftSlot : ""))
+              .bind(now, now, row.id, ...(row.christmasGift ? slotArgs(now, row.id, row.target) : [])).run();
+            if (!changed.meta.changes && row.christmasGift) {
+              const latest = await env.DB.prepare("SELECT status, paidAt FROM orders WHERE id=?").bind(row.id).first<Row>();
+              if (!latest?.paidAt && latest?.status !== "reported")
+                throw new HttpError(409, "该笔特价订单已失效，请联系售后核查到账，切勿重复付款。");
+            }
             if (changed.meta.changes) {
               syncTelegram();
               await queueOrderPush(env, row, "reported", ctx);

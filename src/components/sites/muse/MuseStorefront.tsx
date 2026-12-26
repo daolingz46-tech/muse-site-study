@@ -515,6 +515,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const checkoutRef = useRef<HTMLDialogElement>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [giftCheckout, setGiftCheckout] = useState(false);
+  const [giftBusy, setGiftBusy] = useState(false);
   const [giftRemaining, setGiftRemaining] = useState<number | null>(null);
   const [step, setStep] = useState<Step>("details");
   const [email, setEmail] = useState("");
@@ -634,7 +635,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         setHolds(data.holds ?? {});
         setCatalogError(false);
         if (!Number.isInteger(data.giftRemaining)) return false;
-        setGiftRemaining(current => Math.min(current ?? christmasGift.limit, data.giftRemaining));
+        setGiftRemaining(data.giftRemaining);
+        setGiftBusy(data.giftBusy === true);
         return true;
       } catch {
         setCatalogError(true);
@@ -1223,7 +1225,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           <Snowfall />
           {!servicePreview && giftRemaining !== null && holds && !holds[christmasGift.planId] &&
             !checkoutOpen && step === "details" && !dialog &&
-            <ChristmasGift remaining={giftRemaining} price={plusPrice} refresh={refreshCatalog} onCheckout={openGiftCheckout}/>}
+            <ChristmasGift busy={giftBusy} remaining={giftRemaining} price={plusPrice} refresh={refreshCatalog} onCheckout={openGiftCheckout}/>}
           <ProductLogo group={activeTopTab} secondary={isToken || isPhone} />
           <BrandPosition brand={isPhone ? "codex" : activeTopTab} />
           <div className="muse-pagination" aria-hidden="true" data-visible={isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>
@@ -1506,7 +1508,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   <p className="muse-field-hint">{isLimited ? "绝版账号、30 次 CDK 和兑换链接将发到此邮箱" : monthly ? "确认收款后将卡密和兑换说明发至此邮箱" : isGemini ? "兑换码和兑换地址将发送至此邮箱" : "交付资料将发送至此邮箱，请仔细核对"}</p>
               </div>
               {gift ? <div className="muse-payment-row">
-                <span>圣诞礼物</span><strong>1 份 · 下单时确认名额</strong>
+                <span>圣诞礼物</span><strong>1 份 · 核实收款后计入</strong>
               </div> : <div className="muse-payment-row">
                 <label htmlFor="muse-quantity">购买数量</label>
                 <div className="muse-qty-stepper">
