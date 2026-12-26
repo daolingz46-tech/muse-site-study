@@ -1376,7 +1376,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
       const id=crypto.randomUUID(), code=crypto.randomUUID().replaceAll("-",""), salt=crypto.randomUUID().replaceAll("-","");
       const digest=await deriveAgentPassword(password,salt);
       const sent=await emailCreation(env,email,id,salt,[
-        env.DB.prepare("INSERT INTO agents(id,name,referralCode,status,createdAt) VALUES(?,?,?,'active',?)").bind(id,name,code,now),
+        env.DB.prepare("INSERT INTO agents(id,name,referralCode,status,createdAt) SELECT ?,?,?,'active',? WHERE EXISTS(SELECT 1 FROM active_agent_links WHERE id=? AND isPartner=1)").bind(id,name,code,now,agent.id),
         env.DB.prepare("INSERT INTO agent_team(memberId,partnerId) VALUES(?,?)").bind(id,agent.id),
         env.DB.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)").bind(id,salt,digest,now),
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('team_create',?,?)").bind(id,now),
@@ -1416,7 +1416,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     }
     if (data.action === "status" && (data.status === "active" || data.status === "disabled")) {
       await env.DB.batch([
-        env.DB.prepare("UPDATE agents SET status=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id)").bind(data.status,id),
+        env.DB.prepare("UPDATE agents SET status=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id) AND NOT EXISTS (SELECT 1 FROM agent_removals WHERE agentId=agents.id)").bind(data.status,id),
         env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES(?,?,?)").bind("team_"+data.status,id,now),
       ]);
@@ -2667,17 +2667,17 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
   if (path === "/api/admin/agents" && request.method === "GET") {
     const personal=owner ? `(SELECT email FROM agent_self_email WHERE agentId=a.id) AS selfEmail,
       COALESCE((SELECT email FROM agent_email WHERE agentId=a.id),(SELECT email FROM partner_applications WHERE status='approved' AND memberId=a.id)) AS applicationEmail,` : "";
-    const agents = await env.DB.prepare(`SELECT ${personal}a.id,a.name,a.referralCode,a.status,a.createdAt,${phoneBoundSql},EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC`).all();
+    const agents = await env.DB.prepare(`SELECT ${personal}a.id,a.name,a.referralCode,a.status,a.createdAt,${phoneBoundSql},EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) AND NOT EXISTS(SELECT 1 FROM agent_removals WHERE agentId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC`).all();
     const members=await env.DB.prepare(`SELECT ${personal}a.id,a.name,a.referralCode,a.status,t.partnerId,${phoneBoundSql},
       EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin
       FROM agents a JOIN agent_team t ON t.memberId=a.id WHERE NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId) ORDER BY a.createdAt DESC`).all();
     const rules = await env.DB.prepare("SELECT productKey,amountCents,updatedAt FROM agent_commission_rules ORDER BY productKey").all();
-    const rates = await env.DB.prepare("SELECT agentId,productKey,rateBps FROM agent_product_rates").all();
+    const rates = await env.DB.prepare("SELECT agentId,productKey,rateBps FROM agent_product_rates WHERE agentId NOT IN (SELECT agentId FROM agent_removals)").all();
     const policies=await supplyMap(env);
     const products=(await agentProducts(env.DB)).map(p=>({
       ...p, provisionalUnitCents: policies.get(agentSupplyKey(p.productKey,p.name))?.unitCents,
     }));
-    return json({smsEnabled:env.AGENT_SMS_ENABLED==="true" && smsReady(env),agents:agents.results,members:members.results,rules:rules.results,rates:rates.results,products},200,{"Cache-Control":"private, no-store"});
+    return json({canDelete:owner,smsEnabled:env.AGENT_SMS_ENABLED==="true" && smsReady(env),agents:agents.results,members:members.results,rules:rules.results,rates:rates.results,products},200,{"Cache-Control":"private, no-store"});
   }
   if (path === "/api/admin/refunded-agent-orders" && request.method === "GET") {
     const params=new URL(request.url).searchParams, page=Number(params.get("page") || 0); if(!Number.isSafeInteger(page)||page<0||page>10000) throw new HttpError(400,"页码无效");
@@ -2707,24 +2707,67 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     await limit(env,request,"owner-agent-reset",20,3600);
     const input=await body(request), id=str(input.id,64), password=input.password;
     if (typeof password!=="string" || password.trim().length<12 || password.length>256) throw new HttpError(400,"密码需为 12 至 256 位");
-    if (!await env.DB.prepare("SELECT 1 FROM agents WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id)").bind(id).first()) throw new HttpError(404,"代理不存在");
+    if (!await env.DB.prepare("SELECT 1 FROM agents WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id) AND NOT EXISTS (SELECT 1 FROM agent_removals WHERE agentId=agents.id)").bind(id).first()) throw new HttpError(404,"代理不存在");
     const salt=crypto.randomUUID().replaceAll("-",""), digest=await deriveAgentPassword(password,salt),now=Date.now();
     await env.DB.batch([
       ...clearAccess(env,id),env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
-      env.DB.prepare(`INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)
-        ON CONFLICT(agentId) DO UPDATE SET salt=excluded.salt,passwordHash=excluded.passwordHash,iterations=excluded.iterations`).bind(id,salt,digest,now),
+      env.DB.prepare(`INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) SELECT ?,?,?,100000,? WHERE NOT EXISTS(SELECT 1 FROM agent_removals WHERE agentId=?)
+        ON CONFLICT(agentId) DO UPDATE SET salt=excluded.salt,passwordHash=excluded.passwordHash,iterations=excluded.iterations`).bind(id,salt,digest,now,id),
       env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
       env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('owner_password_reset',?,?)").bind(id,now),
     ]);
     return json({ok:true},200,{"Cache-Control":"no-store"});
   }
+  if (path === "/api/admin/agent-delete" && request.method === "POST") {
+    if (!owner) throw new HttpError(403,"仅店主可删除代理");
+    const input=await body(request), id=str(input.id,64);
+    if (!id || input.confirmed!==true) throw new HttpError(400,"请确认删除代理");
+    const current=await env.DB.prepare(`SELECT a.status,t.partnerId FROM agents a
+      LEFT JOIN agent_team t ON t.memberId=a.id WHERE a.id=?
+      AND NOT EXISTS(SELECT 1 FROM agent_removals WHERE agentId=a.id)
+      AND NOT EXISTS(SELECT 1 FROM agent_team_removals WHERE memberId=a.id)`).bind(id)
+      .first<{status:string;partnerId:string|null}>();
+    if(!current) throw new HttpError(404,"代理不存在或已删除");
+    if(input.status!==current.status) throw new HttpError(409,"代理状态已变化，请刷新后重新确认");
+    const now=Date.now(), operation=crypto.randomUUID();
+    // Claim and revoke in one transaction. A failed claim must not affect login or balances.
+    const claimed="EXISTS(SELECT 1 FROM agent_removals WHERE agentId=? AND operation=?)";
+    const [,removed]=await env.DB.batch([
+      commissionReconciliation(env.DB,id,now),
+      env.DB.prepare(`INSERT OR IGNORE INTO agent_removals(agentId,operation,removedAt)
+        SELECT a.id,?,? FROM agents a WHERE a.id=? AND a.status=?
+        AND NOT EXISTS(SELECT 1 FROM agent_team_removals WHERE memberId=a.id)
+        AND NOT EXISTS(SELECT 1 FROM agent_team t LEFT JOIN agent_team_removals r ON r.memberId=t.memberId
+          WHERE t.partnerId=a.id AND r.memberId IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM agent_order_attribution x JOIN orders o ON o.id=x.orderId
+          LEFT JOIN commission_controls c ON c.orderId=o.id
+          LEFT JOIN agent_order_commissions v ON v.orderId=x.orderId
+          WHERE (x.agentId=a.id OR x.memberId=a.id) AND (c.state='hold'
+            OR (COALESCE(c.state,'active')!='refunded' AND (
+              o.status IN ('reported','processing') OR (o.status='pending' AND o.expiresAt>?)
+              OR (o.status='complete' AND (v.commissionCents IS NULL OR v.commissionCents>o.amountCents))))))
+        AND NOT EXISTS(SELECT 1 FROM agent_withdrawals WHERE agentId=a.id AND status IN ('pending','approved','paying','unknown'))
+        AND NOT EXISTS(SELECT 1 FROM agent_ledger WHERE agentId=a.id AND availableAt>? AND amountCents!=0)
+        AND COALESCE((SELECT SUM(amountCents) FROM agent_ledger WHERE agentId=a.id AND kind IN ('commission','adjustment')),0)
+          =COALESCE((SELECT SUM(amountCents) FROM agent_withdrawals WHERE agentId=a.id AND status='paid'),0)`)
+        .bind(operation,now,id,current.status,now,now),
+      env.DB.prepare("UPDATE agents SET status='disabled' WHERE id=? AND "+claimed).bind(id,id,operation),
+      env.DB.prepare("INSERT INTO agent_team_removals(memberId,removedAt) SELECT memberId,? FROM agent_team WHERE memberId=? AND "+claimed).bind(now,id,id,operation),
+      ...["agent_sessions","agent_push_subscriptions","agent_self_email","agent_phones","agent_credentials"].map(table=>
+        env.DB.prepare("DELETE FROM "+table+" WHERE agentId=? AND "+claimed).bind(id,id,operation)),
+      env.DB.prepare("UPDATE partner_applications SET removedAt=?,attempt=NULL,credentialSalt=NULL,mailState=NULL WHERE memberId=? AND "+claimed).bind(now,id,id,operation),
+      env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT 'owner_delete',?,? WHERE "+claimed).bind(id,now,id,operation),
+    ]);
+    if(!removed.meta.changes) throw new HttpError(409,"无法删除。请刷新并检查下级代理、未完成订单、佣金余额和提现记录。");
+    return json({ok:true});
+  }
   if (path === "/api/admin/agent-status" && request.method === "POST") {
     const input=await body(request), id=str(input.id,64), status=input.status;
     if (status !== "active" && status !== "disabled") throw new HttpError(400,"状态无效");
     const result=await env.DB.batch([
-      env.DB.prepare("UPDATE agents SET status=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id)").bind(status,id),
+      env.DB.prepare("UPDATE agents SET status=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id) AND NOT EXISTS (SELECT 1 FROM agent_removals WHERE agentId=agents.id)").bind(status,id),
       env.DB.prepare("DELETE FROM agent_sessions WHERE (agentId=? OR agentId IN (SELECT memberId FROM agent_team WHERE partnerId=?)) AND ?='disabled'").bind(id,id,status),
-      env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT ?,id,? FROM agents WHERE id=?").bind(status,Date.now(),id),
+      env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT ?,id,? FROM agents WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_removals WHERE agentId=agents.id)").bind(status,Date.now(),id),
     ]);
     if (!result[0].meta.changes) throw new HttpError(404,"代理不存在");
     return json({ok:true});
@@ -2732,6 +2775,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
   if (path === "/api/admin/agent-rate" && request.method === "POST") {
     const input = await body(request);
     const id = str(input.id,64), rate = input.rateBps;
+    if(await env.DB.prepare("SELECT 1 FROM agent_removals WHERE agentId=?").bind(id).first())throw new HttpError(404,"代理已删除");
     const targets = await rateTargets(env.DB,input,rate !== null);
     if (await env.DB.prepare("SELECT 1 FROM agent_team WHERE memberId=?").bind(id).first())
       throw new HttpError(403,"二级佣金由一级代理设置");

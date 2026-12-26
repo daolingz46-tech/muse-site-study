@@ -12,7 +12,7 @@ type Rule = { productKey: string; amountCents: number; updatedAt: number };
 type Product = { provisionalUnitCents?: number; productKey: string; name: string; priceCents: number; category: string };
 type ProductRate = { agentId: string; productKey: string; rateBps: number };
 type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin"|"phoneBound"|"applicationEmail"|"selfEmail">;
-type AgentData = { smsEnabled?:boolean; members?:(LoginAccount & {partnerId:string})[]; rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
+type AgentData = { canDelete?:boolean; smsEnabled?:boolean; members?:(LoginAccount & {partnerId:string})[]; rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
 type Api = (path: string, input?: unknown) => Promise<unknown>;
 type Withdrawal = { id: string; agentId: string; agentName: string; amountCents: number; status: string; requestedAt: number; approvedAt: number | null; dueAt: number | null; paidAt: number | null; payoutMethod: "alipay" | "wechat" | null; payoutCodeId:string|null };
 type Commission = { orderId: string; code: string; title: string; saleCents: number; agentName: string; amountCents: number | null; payoutInFlight: boolean; state: "active" | "held" | "refunded" | "unconfigured" | "unpaid" | "review" };
@@ -356,6 +356,27 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
     } catch (cause) { await load(); setError(agentActionError(cause, "创建结果未确认，请先检查上方代理列表，再决定是否重试。")); }
     finally { setBusy(false); }
   }
+  async function removeAgent(account:LoginAccount) {
+    if(busy || !data?.canDelete)return;
+    const children=childrenOf(account.id);
+    if(children.length){
+      setNotice("");
+      setError("「"+account.name+"」还有 "+children.length+" 位二级代理，请先在该代理下方的二级账号管理中处理。");
+      return;
+    }
+    if(!window.confirm("确定删除「"+account.name+"」（编号尾号 "+account.referralCode.slice(-6)+"）？\n\n删除后无法重新启用，登录、已绑定的验证方式和推广链接将失效。历史订单、佣金和提现记录保留。"))return;
+    setBusy(true);setError("");setNotice("");
+    try {
+      await api("agent-delete",{id:account.id,status:account.status,confirmed:true});
+      setNotice("已删除「"+account.name+"」，历史交易记录已保留。");
+      await load();
+    } catch(cause) {
+      await load();
+      setError(cause instanceof Error && "status" in cause ? cause.message : "删除结果未确认，请刷新后核对。");
+    } finally {setBusy(false)}
+  }
+  const deleteButton=(account:LoginAccount)=>data?.canDelete&&<button className="wb-action" style={{color:"#af2335",borderColor:"#efb8bd"}} type="button" disabled={busy}
+    aria-label={"删除代理 "+account.name} onClick={()=>void removeAgent(account)}>删除代理</button>;
   async function toggle(agent: Agent) {
     if (busy || !window.confirm(agent.status === "active" ? `确定停用“${agent.name}”？停用后其推广链接和登录将无法使用。` : `确定启用“${agent.name}”？`)) return;
     setBusy(true); setError(""); setNotice("");
@@ -429,12 +450,12 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
       {agents.length > 0 && !visibleAgents.length && <p role="status">没有匹配的代理</p>}
       {!agents.length ? <p className="wb-agent-help">还没有代理，点击“创建代理”开始。</p> : <div className="wb-agent-list">{visibleAgents.map(agent => {
         const link = `https://musetoken.store/?ref=${encodeURIComponent(agent.referralCode)}`;
-        return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><button className="wb-action" type="button" disabled={busy} data-toggle={agent.status} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用代理" : "重新启用"}</button></div>
+        return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><div className="wb-agent-card-actions"><button className="wb-action" type="button" disabled={busy} data-toggle={agent.status} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用代理" : "重新启用"}</button>{deleteButton(agent)}</div></div>
           <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p>{agent.status==="active" ? <><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button></div></> : <p>登录与推广已暂停，重新启用后可复制链接。</p>}
           <LoginDetails reload={load} account={agent} api={api}/>
           {childrenOf(agent.id).length>0 && <details className="wb-agent-orders" open={!!search.trim()}>
             <summary>二级账号管理 · 共 {childrenOf(agent.id).length} 位</summary>
-            {childrenOf(agent.id).filter(m=>matches(agent) || matches(m)).map(m=><LoginDetails reload={load} key={m.id} account={m} member api={api}/>)}
+            {childrenOf(agent.id).filter(m=>matches(agent) || matches(m)).map(m=><div key={m.id}><LoginDetails reload={load} account={m} member api={api}/>{deleteButton(m)}</div>)}
           </details>}
           <AgentRate data={data} agent={agent} busy={busy} save={saveRate}/><AgentOrders agent={agent} api={api}/></article>;
       })}</div>}
