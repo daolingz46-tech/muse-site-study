@@ -1,5 +1,5 @@
 import { ApplicationError, listApplications, reviewApplication } from "./partner-applications";
-import { agentLoginUrl, partnerInstructions } from "../src/lib/partner-welcome";
+import {access as agentAccess,address,invite} from "./agent-access";
 import { manageFactors, signInKey, signInOptions, verifyFactor } from "./admin-factors";
 import { aliyunReady, sendAliyunCode, type AliyunSms } from "./aliyun-sms";
 import { isSiteSkin, type SkinSetting } from "../src/lib/site-skin";
@@ -1203,6 +1203,26 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
 }
 
 // The directory only needs binding status. Never return the phone hash.
+function agentMail(env:Env, key="agent-access:"+crypto.randomUUID()){
+  return async(email:string,title:string,html:string,text:string)=>{
+    try {await sendEmail(env,key,title,html,text,email,[],"buyer_delivery");}
+    catch {throw new HttpError(503,"邮件发送失败，请稍后再试");}
+  };
+}
+function clearAccess(env:Env,id:string){
+  return ["agent_email","agent_keys","agent_totp"].map(table=>env.DB.prepare("DELETE FROM "+table+" WHERE agentId=?").bind(id));
+}
+async function emailCreation(env:Env,email:string,id:string,salt:string,statements:Parameters<Env["DB"]["batch"]>[0]){
+  if(email){
+    if(!hasEmailConfig(env))throw new HttpError(503,"请先配置邮件服务");
+    statements.push(env.DB.prepare("INSERT INTO agent_email(agentId,email,salt) VALUES(?,?,?)").bind(id,email,salt));
+  }
+  try {await env.DB.batch(statements);}
+  catch(error){if(String(error).includes("agent_email.email"))throw new HttpError(409,"该邮箱已关联代理账号");throw error;}
+  if(!email)return false;
+  try {await invite(env.DB,id,salt,email,agentMail(env));return true;}
+  catch {return false;}
+}
 const phoneBoundSql = "EXISTS(SELECT 1 FROM agent_phones ph JOIN agent_credentials ac ON ac.agentId=ph.agentId AND ac.salt=ph.salt WHERE ph.agentId=a.id) AS phoneBound";
 async function agentApi(env: Env, request: Request, path: string, ctx: ExecutionContextLike) {
   const smsEnabled = env.AGENT_SMS_ENABLED === "true" && smsReady(env);
@@ -1210,6 +1230,18 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   function signedIn(session: string) {
     const secure=new URL(request.url).protocol === "https:";
     return json({ok:true},200,{"Set-Cookie":`agent_session=${session}; HttpOnly; SameSite=${secure?"None":"Lax"}; Path=/api/agent; Max-Age=28800${secure?"; Secure":""}`});
+  }
+  if(path==="/api/agent/access" && request.method==="POST"){
+    if(request.headers.get("Origin")!==new URL(request.url).origin)throw new HttpError(403,"请从正式代理工作台登录");
+    const input=await body(request,32768);
+    await limit(env,request,input.send===true?"agent-access-send":"agent-access-check",input.send===true?8:30,900);
+    const cookie=request.headers.get("Cookie")?.match(/(?:^|;\s*)agent_session=([a-f0-9]{64})(?:;|$)/)?.[1]||"";
+    const sessionHash=await hash(cookie);
+    const result=await agentAccess(env,input,agentMail(env),sessionHash,signedIn,hash,async phoneHash=>{
+      if(!smsEnabled||await hash("agent-phone:"+adminPhone(input.phone))!==phoneHash)throw new HttpError(400,"请填写已绑定的手机号");
+      await loginSms(env,request,input,input.send===true,"agent-pay:"+sessionHash);
+    });
+    return result instanceof Response?result:json(result,200,{"Cache-Control":"no-store"});
   }
   if (smsEnabled && (path === "/api/agent/login-code" || path === "/api/agent/phone-login") && request.method === "POST") {
     const send = path.endsWith("login-code");
@@ -1223,11 +1255,11 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     if (send) return json({ok:true});
     if (!account) throw new HttpError(401,"手机号或验证码无效");
     const session = await hash(crypto.randomUUID()+crypto.randomUUID());
-    const created = await env.DB.prepare(`INSERT INTO agent_sessions(hash,agentId,expiresAt)
-      SELECT ?,a.id,? FROM active_agent_links a JOIN agent_phones p ON p.agentId=a.id
+    const created = await env.DB.prepare(`INSERT INTO agent_sessions(hash,agentId,expiresAt,authenticatedAt)
+      SELECT ?,a.id,?,? FROM active_agent_links a JOIN agent_phones p ON p.agentId=a.id
       JOIN agent_credentials c ON c.agentId=a.id AND c.salt=p.salt
       WHERE p.agentId=? AND p.revision=? AND p.phoneHash=?`)
-      .bind(await hash(session),Date.now()+28800000,account.agentId,account.revision,key).run();
+      .bind(await hash(session),Date.now()+28800000,Date.now(),account.agentId,account.revision,key).run();
     if (!created.meta.changes) throw new HttpError(401,"账号状态已变更，请重新登录");
     return signedIn(session);
   }
@@ -1239,17 +1271,20 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     const candidate=await deriveAgentPassword(password,agent?.salt || "0".repeat(32),agent?.iterations || 100000);
     if (!agent || !same(candidate,agent.passwordHash)) throw new HttpError(401,"代理账号或密码不正确");
     const session=await hash(crypto.randomUUID()+crypto.randomUUID());
-    const inserted=await env.DB.prepare("INSERT INTO agent_sessions(hash,agentId,expiresAt) SELECT ?,id,? FROM agents WHERE id=? AND status='active' AND EXISTS(SELECT 1 FROM agent_credentials WHERE agentId=agents.id AND salt=?)").bind(await hash(session),Date.now()+8*3600000,agent.id,agent.salt).run();
+    const inserted=await env.DB.prepare("INSERT INTO agent_sessions(hash,agentId,expiresAt,authenticatedAt) SELECT ?,id,?,? FROM agents WHERE id=? AND status='active' AND EXISTS(SELECT 1 FROM agent_credentials WHERE agentId=agents.id AND salt=?)").bind(await hash(session),Date.now()+8*3600000,Date.now(),agent.id,agent.salt).run();
     if (!inserted.meta.changes) throw new HttpError(401,"代理账号或密码不正确");
     return signedIn(session);
   }
   const session=request.headers.get("Cookie")?.match(/(?:^|;\s*)agent_session=([a-f0-9]{64})(?:;|$)/)?.[1] || "";
-  const agent=session && await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.partnerId,a.isPartner,${phoneBoundSql} FROM agent_sessions s JOIN active_agent_links a ON a.id=s.agentId WHERE s.hash=? AND s.expiresAt>?`).bind(await hash(session),Date.now()).first<{id:string;name:string;referralCode:string;partnerId:string|null;isPartner:number;phoneBound:number}>();
+  const agent=session && await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.partnerId,a.isPartner,${phoneBoundSql},s.authenticatedAt,
+    EXISTS(SELECT 1 FROM agent_email e JOIN agent_credentials c ON c.agentId=e.agentId AND c.salt=e.salt WHERE e.agentId=a.id AND e.verified=1) emailBound,
+    EXISTS(SELECT 1 FROM agent_totp f WHERE f.agentId=a.id) totp,
+    (SELECT COUNT(*) FROM agent_keys k WHERE k.agentId=a.id) keyCount FROM agent_sessions s JOIN active_agent_links a ON a.id=s.agentId WHERE s.hash=? AND s.expiresAt>?`).bind(await hash(session),Date.now()).first<{id:string;name:string;referralCode:string;partnerId:string|null;isPartner:number;phoneBound:number;emailBound:number;authenticatedAt:number;totp:number;keyCount:number}>();
   if (!agent) throw new HttpError(401,"请登录代理工作台");
-  const bindingRequired = env.AGENT_SMS_ENABLED === "true" && !agent.phoneBound;
+  const bindingRequired = env.AGENT_SMS_ENABLED === "true" && !agent.phoneBound && !agent.emailBound;
   if (path === "/api/agent/me" && request.method === "GET") {
     const support = bindingRequired ? null : await env.DB.prepare("SELECT wechat,qq,qrKey FROM agent_support WHERE agentId=?").bind(agent.id).first();
-    return json({bindingRequired,phoneBound:!!agent.phoneBound,smsEnabled,support,id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"},200,{"Cache-Control":"no-store"});
+    return json({emailBound:!!agent.emailBound,keyCount:agent.keyCount,totp:!!agent.totp,canTotp:!!env.ADMIN_FACTOR_KEY,stepUp:true,bindingRequired,phoneBound:!!agent.phoneBound,smsEnabled,support,id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"},200,{"Cache-Control":"no-store"});
   }
   if (bindingRequired && !(request.method === "POST" && ["/api/agent/phone-code","/api/agent/bind-phone","/api/agent/logout"].includes(path))) {
     throw new HttpError(403,"请先绑定手机号再进入代理工作台");
@@ -1264,7 +1299,8 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     const credentials = await env.DB.prepare("SELECT salt,passwordHash,iterations FROM agent_credentials WHERE agentId=?")
       .bind(agent.id).first<{salt:string;passwordHash:string;iterations:number}>();
     if (!credentials) throw new HttpError(401,"请重新登录");
-    if (!send) {
+    if(agent.emailBound && agent.authenticatedAt<Date.now()-300000)throw new HttpError(403,"请重新登录，在 5 分钟内绑定手机");
+    if (!send && !agent.emailBound) {
       const password = typeof input.password === "string" ? input.password : "";
       if (password.length<12 || password.length>256 || !same(await deriveAgentPassword(password,credentials.salt,credentials.iterations),credentials.passwordHash))
         throw new HttpError(400,"当前账号密码不正确");
@@ -1328,17 +1364,18 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     if (data.expectedAgentId !== agent.id) throw new HttpError(409,"账号已切换，请刷新");
     if (data.action === "create") {
       await limit(env,request,"team-create",20,3600);
-      const name=str(data.name,80), password=typeof data.password === "string" ? data.password : "";
+      const email=data.email!=null?address(data.email):"";
+      const name=str(data.name,80), password=email?crypto.randomUUID()+crypto.randomUUID():typeof data.password === "string" ? data.password : "";
       if (!name || password.length<12 || password.length>256) throw new HttpError(400,"请填写名称和至少 12 位密码");
       const id=crypto.randomUUID(), code=crypto.randomUUID().replaceAll("-",""), salt=crypto.randomUUID().replaceAll("-","");
       const digest=await deriveAgentPassword(password,salt);
-      await env.DB.batch([
+      const sent=await emailCreation(env,email,id,salt,[
         env.DB.prepare("INSERT INTO agents(id,name,referralCode,status,createdAt) VALUES(?,?,?,'active',?)").bind(id,name,code,now),
         env.DB.prepare("INSERT INTO agent_team(memberId,partnerId) VALUES(?,?)").bind(id,agent.id),
         env.DB.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)").bind(id,salt,digest,now),
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('team_create',?,?)").bind(id,now),
       ]);
-      return json({id,member:{id,name,referralCode:code,status:"active",phoneBound:0}},201,{"Cache-Control":"no-store"});
+      return json({id,sent,member:{id,name,referralCode:code,status:"active",phoneBound:0}},201,{"Cache-Control":"no-store"});
     }
     const id=str(data.memberId,64);
     if (!await env.DB.prepare("SELECT 1 FROM agent_team t WHERE memberId=? AND partnerId=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId)").bind(id,agent.id).first()) throw new HttpError(403,"无权管理该账号");
@@ -1350,7 +1387,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) SELECT 'team_remove',?,? WHERE changes()=1").bind(id,now),
         env.DB.prepare("UPDATE agents SET status='disabled' WHERE id=?").bind(id),
         env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
-        env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
+        ...clearAccess(env,id),env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
         env.DB.prepare("DELETE FROM agent_credentials WHERE agentId=?").bind(id),
       ]);
       if (!removed.meta.changes) throw new HttpError(409,"该代理已删除，请刷新");
@@ -1364,7 +1401,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
       const salt=crypto.randomUUID().replaceAll("-","");
       const digest=await deriveAgentPassword(password,salt);
       await env.DB.batch([
-        env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
+        ...clearAccess(env,id),env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
         env.DB.prepare("UPDATE agent_credentials SET salt=?,passwordHash=?,iterations=100000 WHERE agentId=?").bind(salt,digest,id),
         env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),
         env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('team_password_reset',?,?)").bind(id,now),
@@ -1454,6 +1491,11 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     return json({agentId:agent.id,orders:rows.results},200,{"Cache-Control":"no-store"});
   }
   if (path === "/api/agent/balance" && request.method === "GET") return json({agentId:agent.id,...await agentBalance(env.DB,agent.id,Date.now())});
+  if(request.method==="POST" && (path==="/api/agent/payout-code"||path==="/api/agent/withdrawals")){
+    const field=path.endsWith("payout-code")?"uploadUntil":"payoutUntil";
+    const verified=await env.DB.prepare("UPDATE agent_sessions SET "+field+"=0 WHERE hash=? AND "+field+">?").bind(await hash(session),Date.now()).run();
+    if(!verified.meta.changes)throw new HttpError(403,"请重新进行提现身份验证");
+  }
   if (path === "/api/agent/payout-code" && request.method === "POST") {
     await limit(env,request,"agent-payout-code",15,3600);
     if (Number(request.headers.get("Content-Length")) > 550000) throw new HttpError(413,"图片过大，请上传 500 KB 以内的图片");
@@ -2377,18 +2419,9 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
     const input=await body(request);
     if (["approve","resend"].includes(String(input.action))) {
       if (!hasEmailConfig(env)) throw new HttpError(503,"请先配置发信服务");
-      if (sms && !smsReady(env)) throw new HttpError(503,"请先检查手机号绑定服务");
     }
-    return json(await reviewApplication(env.DB,input,async (attempt,email,code,password)=>{
-      const title="卡密大王 · 推广代理开通通知";
-      const instructions=partnerInstructions(sms);
-      const text=["你的推广代理账号已开通",instructions,"代理工作台："+agentLoginUrl,"代理编号："+code,"初始密码（卡密）："+password,"请妥善保管登录信息，不要转发本邮件。"].join("\n\n");
-      const html=`<div style="max-width:540px;margin:auto;padding:24px;font:16px/1.7 sans-serif;color:#233756">
-        <strong>卡密大王　·　推广合作</strong><h2>你的推广代理账号已开通</h2><p>${instructions}</p>
-        <div style="background:#f2f6fc;padding:18px;border-radius:12px;overflow-wrap:anywhere">
-        代理编号<br><code>${code}</code><br>初始密码（卡密）<br><code style="white-space:pre-wrap">${escapeHtml(password)}</code></div>
-        <p><a href="${agentLoginUrl}">进入代理工作台 →</a></p><small>请妥善保管登录信息，不要转发本邮件。</small></div>`;
-      await sendEmail(env,"partner-login:"+attempt,title,html,text,email,[],"buyer_delivery");
+    return json(await reviewApplication(env.DB,input,async (attempt,email,member,salt)=>{
+      await invite(env.DB,member,salt,email,agentMail(env,"partner-login:"+attempt));
     }));
   }
   if(sms && path==="/api/admin/factors" && request.method==="POST") {
@@ -2639,12 +2672,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
   }
 
   if (path === "/api/admin/agent-create" && request.method === "POST") {
-    const input=await body(request), name=str(input.name,80), password=typeof input.password === "string" ? input.password : "";
+    const input=await body(request),email=input.email!=null?address(input.email):"",name=str(input.name,80), password=email?crypto.randomUUID()+crypto.randomUUID():typeof input.password === "string" ? input.password : "";
     if (!name || password.length < 12 || password.length > 256) throw new HttpError(400,"请填写代理名称和至少 12 位密码");
     const id=crypto.randomUUID(), referralCode=crypto.randomUUID().replaceAll("-", ""), salt=crypto.randomUUID().replaceAll("-", ""), now=Date.now();
     const passwordHash=await deriveAgentPassword(password,salt);
-    await env.DB.batch([env.DB.prepare("INSERT INTO agents(id,name,referralCode,status,createdAt) VALUES(?,?,?,'active',?)").bind(id,name,referralCode,now),env.DB.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)").bind(id,salt,passwordHash,now),env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('create',?,?)").bind(id,now)]);
-    return json({id,name,referralCode},201);
+    const sent=await emailCreation(env,email,id,salt,[env.DB.prepare("INSERT INTO agents(id,name,referralCode,status,createdAt) VALUES(?,?,?,'active',?)").bind(id,name,referralCode,now),env.DB.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)").bind(id,salt,passwordHash,now),env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('create',?,?)").bind(id,now)]);
+    return json({id,name,referralCode,sent},201);
   }
   if (path === "/api/admin/agent-reset" && request.method === "POST") {
     await limit(env,request,"owner-agent-reset",20,3600);
@@ -2653,7 +2686,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     if (!await env.DB.prepare("SELECT 1 FROM agents WHERE id=? AND NOT EXISTS (SELECT 1 FROM agent_team_removals WHERE memberId=agents.id)").bind(id).first()) throw new HttpError(404,"代理不存在");
     const salt=crypto.randomUUID().replaceAll("-",""), digest=await deriveAgentPassword(password,salt),now=Date.now();
     await env.DB.batch([
-      env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
+      ...clearAccess(env,id),env.DB.prepare("DELETE FROM agent_phones WHERE agentId=?").bind(id),
       env.DB.prepare(`INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)
         ON CONFLICT(agentId) DO UPDATE SET salt=excluded.salt,passwordHash=excluded.passwordHash,iterations=excluded.iterations`).bind(id,salt,digest,now),
       env.DB.prepare("DELETE FROM agent_sessions WHERE agentId=?").bind(id),

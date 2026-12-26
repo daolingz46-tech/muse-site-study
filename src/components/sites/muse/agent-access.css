@@ -1,0 +1,14 @@
+.agent-page .ax-methods {display:flex;gap:4px;padding:4px;background:#eef2f7;border-radius:13px;margin:18px 0}
+.agent-page .ax-methods button {flex:1;cursor:pointer;border:0;border-radius:10px;min-height:38px;color:#465675;background:transparent;font:inherit;font-size:14px}
+.agent-page .ax-methods [aria-pressed=true] {background:white;box-shadow:0 2px 6px #20325714;color:#182846;font-weight:650}
+.agent-page .ax-entry,.agent-page .ax-form,.agent-page .ax-form label {display:grid;gap:12px;min-width:0}
+.agent-page .ax-entry small,.agent-page .ax-settings p {font-size:13px;line-height:1.7;color:#526580}
+.agent-page .ax-settings {background:white;border:1px solid #dae2ee;border-radius:14px;padding:14px;margin:12px 0;font-size:14px;color:#182846;overflow-wrap:anywhere}
+.agent-page .ax-settings summary {cursor:pointer;font-weight:600;line-height:1.6}
+.agent-page .ax-settings summary svg {vertical-align:middle}
+.agent-page .ax-settings button {margin:6px 4px 0 0}
+.agent-page .ax-form {max-width:440px;margin:10px 0;text-align:left}
+.agent-page .ax-form input {display:block;box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:10px 12px;border-radius:10px;border:1px solid #ccd7e5;background:#fff;color:#182846;font-size:16px}
+.agent-page .ax-line {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
+.agent-page .ax-line button {width:auto;margin:0;white-space:nowrap;font-size:13px;padding:8px 10px}
+.agent-page .ax-settings code {user-select:all}

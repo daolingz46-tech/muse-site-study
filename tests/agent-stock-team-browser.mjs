@@ -71,12 +71,7 @@ try {
     assert.equal(members.length,4);
     await click("＋ 新建代理");
     await page.getByLabel("二级代理名称").fill("新成员");
-    const field=page.getByLabel("二级登录密码");
-    await field.fill(crypto.randomUUID());
-    await click("显示密码");
-    assert.equal(await field.getAttribute("type"),"text");
-    await click("隐藏密码");
-    assert.equal(await field.getAttribute("type"),"password");
+    await page.getByLabel("二级代理邮箱").fill("member@example.test");
     await click("创建二级账号");
     await page.getByText("新成员 · 分佣设置").waitFor();
     const bulk=page.getByLabel("全部商品分佣比例");

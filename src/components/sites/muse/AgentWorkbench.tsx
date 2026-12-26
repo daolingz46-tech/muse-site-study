@@ -1,5 +1,6 @@
 "use client";
 
+import {CodeForm,Entry,AccessSettings} from "./AgentAccess";
 import { WorkspaceTools, DeskFeedback, useWorkspaceView, WorkspaceView } from "./WorkspaceView";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -16,7 +17,7 @@ import { storeApiUrl } from "./store-api";
 import { readWithdrawals, withdrawalKey, recoverWithdrawal, checkLegacyWithdrawal, type Withdrawal, type PendingWithdrawal } from "./withdrawal-recovery";
 import "./agent-workbench.css";
 
-type Agent = { bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
+type Agent = { emailBound?:boolean;stepUp?:boolean;totp?:boolean;canTotp?:boolean;keyCount?:number;bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
 type AgentOrder = { memberId?:string;amountCents?:number; memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 
@@ -44,7 +45,8 @@ async function agentRequest(path: string, body?: object): Promise<unknown> {
 
 function readAgent(value: unknown): Agent {
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !("name" in value) || typeof value.name !== "string" || !("referralCode" in value) || typeof value.referralCode !== "string" || !/^[a-f0-9]{32}$/.test(value.referralCode)) throw new Error("代理资料读取失败，请稍后重试");
-  return { bindingRequired:(value as Agent).bindingRequired===true, phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
+  const security=value as Agent;
+  return {emailBound:security.emailBound,keyCount:security.keyCount,totp:security.totp,canTotp:security.canTotp,stepUp:security.stepUp,bindingRequired:(value as Agent).bindingRequired===true, phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
 }
 function readOrders(value: unknown, agentId: string): AgentOrder[] {
   if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("orders" in value) || !Array.isArray(value.orders)) throw new Error("代理账号状态已变化，请重新登录");
@@ -321,7 +323,7 @@ function TeamManager({agentId}:{agentId:string}) {
   const confirmRef=useRef<HTMLDialogElement>(null);
   const [removing,setRemoving]=useState(false);
   const [bulk,setBulk]=useState<string|null>(null);
-  const [showInitial,setShowInitial]=useState(false);
+
   const [pending,setPending]=useState("");
   const [savedKey,setSavedKey]=useState("");
   const version=useRef(0);
@@ -371,16 +373,16 @@ function TeamManager({agentId}:{agentId:string}) {
     setPending(target);
     try {
       const result=await agentRequest("/api/agent/team",{...input,expectedAgentId:agentId}) as {
-        member?:TeamData["members"][number];rules?:TeamRule[];
+        sent?:boolean;member?:TeamData["members"][number];rules?:TeamRule[];
       };
       version.current++;
       if (input.action==="create") {
         const created=result.member;
-        if (!created || !newPassword) throw new Error("创建结果不完整");
+        if (!created) throw new Error("创建结果不完整");
         setData({...data,members:[created,...data.members]});
-        setIssued({id:created.id,password:newPassword});
-        setSearch("");setRuleQuery("");setSelected(created.id);setCreating(false);setShowInitial(false);form?.reset();
-        setNotice("已创建「"+created.name+"」，请将登录信息私下发给本人。");
+        setIssued(null);
+        setSearch("");setRuleQuery("");setSelected(created.id);setCreating(false);form?.reset();
+        setNotice("已创建「"+created.name+"」。"+(result.sent?"激活链接已发送至本人邮箱。":"邮件发送未确认，可用开通邮箱验证码登录。"));
       } else if(input.action==="rule"){
         const rules=result.rules;
         if(!rules?.length) throw new Error("未收到分佣结果");
@@ -407,22 +409,16 @@ function TeamManager({agentId}:{agentId:string}) {
   return <section id="agent-team" className="agent-card team-panel">
     <div className="team-item">
       <h2>二级代理 <small>{data ? data.members.length+" 人" : ""}</small></h2>
-      {!!data?.members.length && <button className="agent-primary" disabled={busy} aria-expanded={creating} onClick={()=>{setCreating(!creating);setShowInitial(false);setNotice("");setError("");setBulk(null);setSavedKey("");setIssued(null);}}>{creating?"取消创建":"＋ 新建代理"}</button>}
+      {!!data?.members.length && <button className="agent-primary" disabled={busy} aria-expanded={creating} onClick={()=>{setCreating(!creating);setNotice("");setError("");setBulk(null);setSavedKey("");setIssued(null);}}>{creating?"取消创建":"＋ 新建代理"}</button>}
     </div>
     {!data && !error && <p role="status">正在加载代理列表…</p>}
     {data && (!data.members.length || creating) && <form onSubmit={e=>{
       e.preventDefault();
       const fields=new FormData(e.currentTarget);
-      const initial=String(fields.get("password") || crypto.randomUUID().replaceAll("-","").slice(0,18));
-      void save({action:"create",name:fields.get("name"),password:initial},e.currentTarget,initial);
+      void save({action:"create",name:fields.get("name"),email:fields.get("email")},e.currentTarget);
     }}>
       <input disabled={busy} name="name" aria-label="二级代理名称" placeholder="代理名称" maxLength={80} required/>
-      <div className="team-password">
-        <input disabled={busy} name="password" aria-label="二级登录密码" placeholder="留空自动生成，或自设至少 12 位" type={showInitial?"text":"password"} autoComplete="new-password" minLength={12} maxLength={256}/>
-        <button type="button" aria-label={showInitial?"隐藏密码":"显示密码"} onClick={()=>setShowInitial(v=>!v)}>
-          {showInitial?<EyeOff size={19}/>:<Eye size={19}/>}
-        </button>
-      </div>
+      <input disabled={busy} name="email" type="email" aria-label="二级代理邮箱" required maxLength={254} placeholder="本人邮箱 · 用于接收激活链接"/>
       <button className="agent-primary" disabled={busy}>{busy?"正在创建…":"创建二级账号"}</button>
     </form>}
     {!data && error ? <p role="alert" className="agent-error">{error} <button type="button" className="desk-reset" onClick={()=>{setError("");setRetry(v=>v+1);}}>重新加载</button></p> :
@@ -475,7 +471,7 @@ function TeamManager({agentId}:{agentId:string}) {
             <Copy size={16}/>{password?"复制后台、账号和密码":"复制后台和账号"}
           </button>
           <button className="agent-secondary" disabled={busy} onClick={()=>{
-            if (!confirm("确定为「"+member.name+"」生成新密码？旧密码和手机号绑定将失效，该代理需要重新登录并绑定。")) return;
+            if (!confirm("确定为「"+member.name+"」生成新密码？旧密码、已绑定的邮箱、手机、验证器和通行密钥将失效，该代理需要重新登录并绑定。")) return;
             const next=crypto.randomUUID().replaceAll("-","").slice(0,18);
             void save({action:"resetPassword",memberId:member.id,password:next},undefined,next);
           }}><KeyRound size={16}/>重置密码</button>
@@ -811,7 +807,7 @@ function AgentPhoneForm({account, onLogin, onBound, onBusy}: {account?: Agent; o
     finally { setBusy(false); onBusy?.(false); }
   }
   return <form onSubmit={e=>{e.preventDefault(); void submit(false);}}>
-    <p className="agent-hint">{account ? "请用中国大陆手机号。每个号码只能绑定一个账号，绑定后其他设备会退出。" : "已绑定用户请填写中国大陆手机号。首次使用请切换到账号密码登录并绑定。"}</p>
+    <p className="agent-hint">{account ? "请用中国大陆手机号。每个号码只能绑定一个账号，绑定后其他设备会退出。" : "已绑定用户请填写中国大陆手机号。首次使用请通过邮箱激活。"}</p>
     <label htmlFor="agent-phone">手机号</label>
     <div className="agent-sms-number">
     <input id="agent-phone" type="tel" autoComplete="tel" maxLength={24} required value={phone} onChange={e=>setPhone(e.target.value)} />
@@ -819,7 +815,7 @@ function AgentPhoneForm({account, onLogin, onBound, onBusy}: {account?: Agent; o
     </div>
     <label htmlFor="agent-otp">短信验证码</label>
     <input id="agent-otp" autoComplete="one-time-code" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={e=>setCode(e.target.value)} />
-    {account && <><label htmlFor="agent-confirm-password">当前账号密码</label>
+    {account && !account.emailBound && <><label htmlFor="agent-confirm-password">当前账号密码</label>
       <input id="agent-confirm-password" type="password" autoComplete="current-password" required maxLength={256} value={password} onChange={e=>setPassword(e.target.value)}/></>}
     {error && <p className="agent-error" role="alert">{error}</p>}
     {message && <p className="agent-notice" role="status">{message}</p>}
@@ -843,17 +839,18 @@ function AgentPhonePrompt({account, onBound, onLogout, busy, error}: {
   },[open]);
   return <>
     {!required && <button type="button" className="agent-secondary agent-phone-settings" onClick={()=>setChanging(true)}>
-      <Smartphone size={17}/>手机号已绑定 · 更换号码
+      <Smartphone size={17}/>{account.phoneBound?"手机号已绑定 · 更换号码":"绑定手机 · 可选"}
     </button>}
     {open && <dialog ref={dialog} aria-labelledby="agent-bind-title" className="agent-login agent-bind-dialog"
       onCancel={event=>{event.preventDefault(); if(!required && !pending) setChanging(false);}}>
       <div className="agent-bind-heading">
         <span className="agent-auth-icon"><Smartphone size={24}/></span>
         <div><h2 id="agent-bind-title">{account.phoneBound ? "更换登录手机号" : "绑定手机号"}</h2>
-          <p>{required ? "绑定手机号后才能进入工作台。下次可用短信验证码登录。" : "更换后，请使用新号码接收登录验证码。"}</p>
+          <p>{required ? "验证邮箱或手机号，任选一种即可进入。" : "更换后，请使用新号码接收登录验证码。"}</p>
         </div>
       </div>
       {error && <p className="agent-error" role="alert">{error}</p>}
+      {required&&<details className="ax-settings"><summary>改用邮箱验证</summary><CodeForm account={account} done={onBound}/></details>}
       {account.smsEnabled ? <AgentPhoneForm account={account} onBusy={setPending} onBound={()=>{
         setChanging(false);
         onBound();
@@ -868,7 +865,18 @@ function AgentPhonePrompt({account, onBound, onLogout, busy, error}: {
 
 export function AgentWorkbench() {
   const [smsEnabled,setSmsEnabled] = useState(false);
-  const [byPhone,setByPhone] = useState(false);
+  const [method,setMethod]=useState("email");
+  const [token,setToken]=useState("");
+  const [proofUntil,setProofUntil]=useState(0);
+  useEffect(()=>{
+    const match=location.hash.match(/^#activate=([a-f0-9-]{72})$/);
+    if(match){queueMicrotask(()=>setToken(match[1]));history.replaceState(history.state,"",location.pathname+location.search)}
+  },[]);
+  useEffect(()=>{
+    if(!proofUntil)return;
+    const timer=setTimeout(()=>setProofUntil(0),Math.max(0,proofUntil-Date.now()));
+    return()=>clearTimeout(timer);
+  },[proofUntil]);
   useEffect(()=>{
     let active = true;
     let timer: number | undefined;
@@ -957,7 +965,7 @@ export function AgentWorkbench() {
   async function logout() {
     if (busy) return;
     setBusy(true); setError("");
-    try { if(pushEndpoint && !agent?.bindingRequired){await agentRequest("/api/agent/push-unsubscribe",{endpoint:pushEndpoint});const reg=await navigator.serviceWorker.getRegistration("/agent/");const sub=await reg?.pushManager.getSubscription();await sub?.unsubscribe();setPushEndpoint("");} await agentRequest("/api/agent/logout", {}); setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
+    try { if(pushEndpoint && !agent?.bindingRequired){await agentRequest("/api/agent/push-unsubscribe",{endpoint:pushEndpoint});const reg=await navigator.serviceWorker.getRegistration("/agent/");const sub=await reg?.pushManager.getSubscription();await sub?.unsubscribe();setPushEndpoint("");} await agentRequest("/api/agent/logout", {}); setProofUntil(0);setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
     catch (cause) {
       if (cause instanceof AgentRequestError && cause.status === 401) { setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
       else setError(errorMessage(cause));
@@ -1008,7 +1016,7 @@ export function AgentWorkbench() {
         const result=await response.json() as {id?:string;message?:string};
         if (!response.ok || !result.id) throw new Error(result.message || "收款码上传失败");
         attempt = { requestId: attempt?.requestId ?? crypto.randomUUID(), amountCents, uncertain: false, payoutCodeId:result.id };
-      } catch (cause) { setError(errorMessage(cause));return; } finally { withdrawalInFlight.current=false;setBusy(false); }
+      } catch (cause) { setProofUntil(0);setError(errorMessage(cause));return; } finally { withdrawalInFlight.current=false;setBusy(false); }
     }
     const previous = attempt;
     const pending = { ...attempt, uncertain: true };
@@ -1028,7 +1036,7 @@ export function AgentWorkbench() {
       const definitiveRejection = !previous.uncertain && cause instanceof AgentRequestError && cause.status >= 400 && cause.status < 500 && cause.status !== 429;
       if (definitiveRejection) { try { sessionStorage.removeItem(withdrawalKey(agent.id)); } catch { /* Ignore storage errors. */ } setPendingWithdrawal(null); setError(errorMessage(cause)); }
       else setError("申请结果暂未确认。请不要重复提交新申请，可使用下方按钮重试同一申请，或联系店主核实。");
-    } finally { withdrawalInFlight.current = false; setBusy(false); }
+    } finally { setProofUntil(0); withdrawalInFlight.current = false; setBusy(false); }
   }
 
 
@@ -1036,15 +1044,15 @@ export function AgentWorkbench() {
   if (agent?.role !== "member") pages.push("agent-settlement");
   if (agent?.role === "partner") pages.push("agent-team");
   const { view, link } = useWorkspaceView(pages);
-  if (!agent) return <main className="agent-page agent-auth">
+  if (!agent||token) return <main className="agent-page agent-auth">
     <section className="agent-card agent-login">
       <div className="agent-auth-icon"><ShieldCheck size={29}/></div>
       <span className="agent-brand">卡密大王</span>
-      <h1>登录代理工作台</h1>
+      <h1>{token?"激活代理工作台":"登录代理工作台"}</h1>
       {loading ? <p className="agent-hint" role="status">正在连接工作台…</p> : <>
-        {smsEnabled && <button type="button" className="agent-secondary" disabled={busy} onClick={()=>{setByPhone(!byPhone);setError("");setPassword("");}}>{byPhone ? "使用账号密码登录" : "使用手机验证码登录"}</button>}
-        {byPhone ? <AgentPhoneForm onLogin={refresh}/> : <>
-        <p className="agent-hint">{smsEnabled ? "首次登录请使用代理编号和密码。登录后按提示绑定手机号，即可开通短信登录。" : "请输入店主或一级代理提供的账号和密码。"}</p>
+        {!token&&<div className="ax-methods">{[["email","邮箱"],...(smsEnabled?[["phone","手机"]]:[]),["password","账号密码"]].map(([value,label])=><button key={value} type="button" aria-pressed={method===value} disabled={busy} onClick={()=>{setMethod(value);setError("");setPassword("")}}>{label}</button>)}</div>}
+        {method==="email"||token?<Entry done={refresh} token={token} dismiss={()=>setToken("")}/>:method==="phone"?<AgentPhoneForm onLogin={refresh}/> : <>
+        <p className="agent-hint">已有密码的代理可以继续使用原账号登录。</p>
         <form onSubmit={login}>
           <label htmlFor="agent-code">登录账号（代理编号）</label>
           <input id="agent-code" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={code}
@@ -1068,7 +1076,7 @@ export function AgentWorkbench() {
     <AgentPhonePrompt key={agent.id} account={agent} busy={busy} error={error} onLogout={logout} onBound={()=>{
       setBusy(true);
       setError("");
-      void refresh().then(()=>setNotice("手机号绑定成功，下次可用短信验证码登录。"))
+      void refresh().then(()=>setNotice("验证成功，已进入代理工作台。"))
         .catch(cause=>setError(errorMessage(cause))).finally(()=>setBusy(false));
     }}/>
   </main>;
@@ -1086,7 +1094,8 @@ export function AgentWorkbench() {
           <button type="button" className="agent-secondary" disabled={busy} onClick={() => void logout()}><LogOut/>退出登录</button>
         </div>
       </header>
-      {agent.phoneBound && agent.smsEnabled && <AgentPhonePrompt key={agent.id} account={agent} onBound={()=>{
+      <AccessSettings key={"access"+agent.id} account={agent} done={refresh}/>
+      {agent.smsEnabled && <AgentPhonePrompt key={agent.id} account={agent} onBound={()=>{
         setAgent(previous=>previous?.id===agent.id ? {...previous,phoneBound:true} : previous);
         setNotice("绑定成功，下次可以用手机号和验证码登录。");
       }}/>}
@@ -1119,7 +1128,9 @@ export function AgentWorkbench() {
         <h2><HandCoins/>佣金提现</h2>
         <p className="agent-hint">可申请 {money(balance.availableCents)}，店主审核通过后次日安排人工打款。请确认收款码与所选方式一致。</p>
         <div className="agent-settlement-layout">
-          <form className="agent-withdraw" onSubmit={submitWithdrawal}>
+          {agent.stepUp&&<div className="ax-settings"><strong>提现身份验证</strong>
+            {proofUntil?<p role="status">已验证，请在 5 分钟内上传收款码并提交本次提现。</p>:<CodeForm key={agent.id} account={agent} payout done={()=>setProofUntil(Date.now()+295000)}/>}</div>}
+          <form className="agent-withdraw" onSubmit={e=>{if(agent.stepUp&&!proofUntil&&!pendingWithdrawal?.uncertain){e.preventDefault();setError("请先完成提现身份验证");return}void submitWithdrawal(e)}}>
             {pendingWithdrawal ? <p className="agent-error" role="alert">上一笔 {money(pendingWithdrawal.amountCents)} 申请结果尚未确认。请重试同一申请或联系店主核实，避免重复申请。</p> : null}
             {(!pendingWithdrawal || (!pendingWithdrawal.payoutCodeId && verifiedMissing === pendingWithdrawal.requestId)) && <>
               <fieldset className="agent-payout-methods" disabled={busy}>

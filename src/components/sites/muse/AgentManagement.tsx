@@ -3,7 +3,7 @@ import { DeskFeedback, WorkspaceView } from "./WorkspaceView";
 import Image from "next/image";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Eye, EyeOff } from "lucide-react";
+
 import { formatMoney } from "./catalog";
 import { storeApiUrl } from "./store-api";
 
@@ -258,7 +258,7 @@ function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<bool
     return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",clear);};
   },[issued]);
   async function reset() {
-    if (busy || !window.confirm("确定为 "+account.name+" 生成新密码？旧密码、手机号绑定和现有登录会立即失效，新密码仅在本次显示。")) return;
+    if (busy || !window.confirm("确定为 "+account.name+" 生成新密码？旧密码、手机、邮箱、通行密钥、验证器和现有登录会立即失效，新密码仅在本次显示。")) return;
     const password=crypto.randomUUID().replaceAll("-","");
     setBusy(true);setMessage("");
     try {await api("agent-reset",{id:account.id,password});setIssued(password);setConfigured(true);void reload();}
@@ -270,13 +270,13 @@ function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<bool
     catch {setMessage("请手动选择并复制");}
   }
   return <div className="wb-login-detail">
-    <label>{member?"二级 · "+account.name+(account.status==="disabled"?"（停用）":""):"一级代理"} · 登录账号
+    <label>{member?"二级 · "+account.name+(account.status==="disabled"?"（停用）":""):"代理"} · 代理编号
       <input readOnly value={account.referralCode} onFocus={e=>e.currentTarget.select()}/>
     </label>
     <div className="wb-agent-card-actions">
       <button type="button" className="wb-action" onClick={()=>void copy(account.referralCode,"账号")}>复制账号</button>
       <span>{account.phoneBound && !issued ? "手机号已绑定" : "手机号未绑定"}</span>
-      {!issued && <><span>{configured || account.hasLogin?"密码已设置":"密码未设置"}</span>
+      {!issued && <><span>{configured || account.hasLogin?"登录已开通":"未开通登录"}</span>
         <button type="button" disabled={busy} className="wb-action" onClick={()=>void reset()}>{busy?"保存中…":configured || account.hasLogin?"重置密码":"生成密码"}</button></>}
     </div>
     {issued && <><label>新密码 · 两分钟后隐藏<input readOnly autoComplete="off" value={issued} onFocus={e=>e.currentTarget.select()}/></label>
@@ -288,8 +288,8 @@ function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<bool
 
 export function AgentManagement({ api, view }: { api: Api; view: string }) {
   const [data, setData] = useState<AgentData | null>(null);
-  const [name, setName] = useState(""), [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [name, setName] = useState(""), [email, setEmail] = useState("");
+
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const isDirectory=view==="agent-list" || view==="agent-rules";
   const [noticeView, setNoticeView] = useState(view);
@@ -308,12 +308,12 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
   async function create(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (!name.trim() || password.length < 12 || password.length > 256) { setError("请输入代理名称和至少 12 位密码。"); return; }
+    if (!name.trim() || !email.trim()) { setError("请输入代理名称和本人邮箱。"); return; }
     setBusy(true); setError(""); setNotice("");
     try {
-      const created = await api("agent-create", { name: name.trim(), password }) as { name: string; referralCode: string };
-      setPassword(""); setShowPassword(false); setName(""); setCreateOpen(false);setSearch("");setFilter("");
-      setNotice(`已创建 ${created.name}。请在下方复制推广链接；代理登录账号为推广码，密码由你安全告知代理。`);
+      const created = await api("agent-create", { name: name.trim(), email:email.trim() }) as { name: string; referralCode: string;sent:boolean };
+      setEmail(""); setName(""); setCreateOpen(false);setSearch("");setFilter("");
+      setNotice(`已创建 ${created.name}。${created.sent?"激活链接已发送至本人邮箱。":"邮件发送未确认，可用开通邮箱验证码登录。"}`);
       await load();
     } catch (cause) { await load(); setError(agentActionError(cause, "创建结果未确认，请先检查上方代理列表，再决定是否重试。")); }
     finally { setBusy(false); }
@@ -374,13 +374,13 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
     {data && <>
       <WorkspaceView active={view==="agent-list"}>
       <div className="wb-agent-summary"><div><span>一级代理</span><strong>{agents.length}</strong></div><div><span>二级代理</span><strong>{data.members?.length ?? 0}</strong></div><div><span>一级启用中</span><strong>{agents.filter(a => a.status === "active").length}</strong></div><div><span>代理订单</span><strong>{agents.reduce((sum,a) => sum + (a.orderCount || 0), 0)}</strong></div><div><span>已完成</span><strong>{agents.reduce((sum,a) => sum + (a.completedOrderCount || 0), 0)}</strong></div><div><span>已冲正</span><strong>{agents.reduce((sum,a)=>sum+(a.refundedOrderCount || 0),0)}</strong></div></div>
-      {data.smsEnabled && <p className="wb-agent-help">短信登录已开放 · 有效账号已绑定 {activeAccounts.filter(a=>a.phoneBound).length} / {activeAccounts.length}。首次请用代理编号和密码登录并绑定本人手机号。 <button type="button" className="wb-action" onClick={()=>void copy("https://musetoken.store/agent/")}>复制登录入口</button></p>}
+      {data.smsEnabled && <p className="wb-agent-help">短信登录已开放 · 有效账号已绑定 {activeAccounts.filter(a=>a.phoneBound).length} / {activeAccounts.length}。新账号通过邮件激活，可选绑手机或通行密钥。 <button type="button" className="wb-action" onClick={()=>void copy("https://musetoken.store/agent/")}>复制登录入口</button></p>}
       <p className="wb-agent-help">一级代理最多显示 200 位。已完成笔数不含冲正订单。</p>
-      <div className="wb-agent-section-title"><h3 id="agent-list">代理列表 · {visibleAgents.length} 位</h3><button className="wb-primary" type="button" onClick={() => { setCreateOpen(!createOpen); setShowPassword(false); setError(""); }} disabled={busy}>{createOpen ? "取消创建" : "创建代理"}</button></div>
+      <div className="wb-agent-section-title"><h3 id="agent-list">代理列表 · {visibleAgents.length} 位</h3><button className="wb-primary" type="button" onClick={() => { setCreateOpen(!createOpen); setEmail(""); setError(""); }} disabled={busy}>{createOpen ? "取消创建" : "创建代理"}</button></div>
       {createOpen && <form className="wb-agent-create" onSubmit={create}>
         <label>代理名称<input value={name} onChange={e => setName(e.target.value)} maxLength={80} required autoComplete="off"/></label>
-        <div><label htmlFor="new-agent-password">设置登录密码</label><div className="wb-agent-password"><input id="new-agent-password" type={showPassword ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)} minLength={12} maxLength={256} required autoComplete="new-password"/><button type="button" aria-label={showPassword ? "隐藏密码" : "显示密码"} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={18}/> : <Eye size={18}/>}</button></div></div>
-        <p>密码至少 12 位。代理登录账号为创建后显示的推广码；密码不会再次显示，请安全交给代理。</p>
+        <label>登录邮箱<input type="email" required autoComplete="off" maxLength={254} placeholder="请填写代理本人邮箱" value={email} onChange={e=>setEmail(e.target.value)}/></label>
+        <p>创建后自动发送激活链接，无需分配密码。</p>
         <button className="wb-primary" disabled={busy}>{busy ? "处理中…" : "确认创建"}</button>
       </form>}
       {agents.length > 0 && <div className="desk-filter-result">
