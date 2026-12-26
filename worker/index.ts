@@ -1,3 +1,4 @@
+import { manageFactors, signInKey, signInOptions, verifyFactor } from "./admin-factors";
 import { aliyunReady, sendAliyunCode, type AliyunSms } from "./aliyun-sms";
 import { isSiteSkin, type SkinSetting } from "../src/lib/site-skin";
 import { hongyun, HongyunError } from "./hongyun";
@@ -37,7 +38,7 @@ import {
 } from "./vibepay";
 
 type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
-type Env = TelegramOrderEnv & AliyunSms & VibePayEnv & { ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type Env = TelegramOrderEnv & AliyunSms & VibePayEnv & { ADMIN_FACTOR_KEY?: string; ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   id: string; paymentTailCents: number | null; requestHash: string; inputHash: string; tokenHash: string; code: string;
@@ -305,6 +306,8 @@ async function expire(env: Env) {
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare("UPDATE orders SET status='expired',updatedAt=? WHERE status='pending' AND expiresAt<=?").bind(now, now),
+    env.DB.prepare("DELETE FROM admin_login_history WHERE created<?").bind(now-30*86400000),
+    env.DB.prepare("DELETE FROM admin_challenges WHERE expires<?").bind(now),
     env.DB.prepare("DELETE FROM sessions WHERE expiresAt<?").bind(now),
     env.DB.prepare("DELETE FROM order_email_challenges WHERE issuedAt<?").bind(now-600000),
     env.DB.prepare("DELETE FROM rate_limits WHERE expiresAt<?").bind(now),
@@ -933,9 +936,15 @@ function adminSession(request: Request) { return cookie(request) || request.head
 function cookieHeader(request: Request, value: string, age: number) { const secure = new URL(request.url).protocol === "https:"; return `muse_admin=${value}; HttpOnly; SameSite=Lax; Path=/api/admin; Max-Age=${age}${secure ? "; Secure" : ""}`; }
 async function requireAdmin(env: Env, request: Request) {
   const session = adminSession(request);
-  if (!session || !await env.DB.prepare(`SELECT hash FROM sessions WHERE hash=? AND expiresAt>?
+  if (!session) throw new HttpError(401,"请登录工作台");
+  const identity=await env.DB.prepare(`SELECT d.owner,d.method,f.owner AS enrolled FROM sessions
+    LEFT JOIN admin_devices d ON d.sessionHash=sessions.hash
+    LEFT JOIN admin_factors f ON f.owner=d.owner
+    WHERE hash=? AND expiresAt>?
     AND (telegramChatId IS NULL OR EXISTS (SELECT 1 FROM telegram_delivery_partners WHERE chatId=telegramChatId AND role='admin'))`)
-    .bind(await hash(session), Date.now()).first()) throw new HttpError(401, "请登录工作台");
+    .bind(await hash(session), Date.now()).first<{owner:string|null;method:string;enrolled:string|null}>();
+  if (!identity || (identity.owner && (!await authorizedOwner(env,identity.owner) ||
+    (identity.enrolled && identity.method==="sms")))) throw new HttpError(401, "请登录工作台");
 }
 
 async function telegramAdminLogin(env: Env, request: Request) {
@@ -944,6 +953,7 @@ async function telegramAdminLogin(env: Env, request: Request) {
   const invite = await consumeTelegramAdminTicket(env.DB, (await body(request)).ticket);
   if (!invite) throw new HttpError(401, "登录链接已失效，请回到 Bot 重新打开");
   const session = await hash(crypto.randomUUID() + crypto.randomUUID());
+  if (await env.DB.prepare("SELECT 1 FROM admin_factors LIMIT 1").first()) return json({destination:invite.destination});
   const sessionHash = await hash(session);
   const inserted = await env.DB.prepare(`INSERT INTO sessions(hash,expiresAt,telegramChatId)
     SELECT ?,?,chatId FROM telegram_delivery_partners WHERE chatId=? AND role='admin'`)
@@ -2213,9 +2223,40 @@ async function loginSms(env: Env, request: Request, input: Record<string, unknow
   throw new HttpError(401, "手机号或验证码不正确，或验证码已失效");
 }
 
+async function authorizedOwner(env:Env,owner:string) {
+  if (env.ADMIN_PHONE_HASHES?.split(",").includes(owner)) return true;
+  for (const item of env.ADMIN_PHONES?.split(",") ?? []) {
+    const phone=adminPhone(item);
+    if (phone && same(owner,await hash("owner-sms:"+phone))) return true;
+  }
+  return false;
+}
+
+async function ownerSession(env:Env,request:Request,owner:string,method:string,mini=false) {
+  const session=await hash(crypto.randomUUID()+crypto.randomUUID());
+  const id=await hash(session),now=Date.now();
+  const device=mini?"小程序":/iPhone|iPad/.test(request.headers.get("User-Agent")||"")?"苹果移动设备":/Android/.test(request.headers.get("User-Agent")||"")?"安卓设备":"电脑或浏览器";
+  const writes=[env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(id,now+28800000)];
+  if(owner) writes.push(env.DB.prepare("INSERT INTO admin_login_history VALUES(?,?,?,?)").bind(owner,now,method,device),
+    env.DB.prepare("INSERT INTO admin_devices VALUES(?,?,?,?,?)").bind(id,owner,now,method,device));
+  await env.DB.batch(writes);
+  return mini ? json({ok:true,session}) : json({ok:true},200,{"Set-Cookie":cookieHeader(request,session,28800)});
+}
+
 async function admin(env: Env, request: Request, path: string, syncTelegram: () => void) {
   const sms = env.ADMIN_LOGIN_MODE === "sms";
-  if (path === "/api/admin/login-mode" && request.method === "GET") return json({ sms });
+  if (path === "/api/admin/login-mode" && request.method === "GET") return json({sms,factors:sms && !!env.ADMIN_FACTOR_KEY});
+  if (sms && path==="/api/admin/passkey" && request.method==="POST") {
+    await limit(env,request,"passkey",20,900);
+    const input=await body(request,32768);
+    if(input.action==="start") return json(await signInOptions(env.DB));
+    const owner=await signInKey(env.DB,input).catch(()=>null);
+    if(!owner || !await authorizedOwner(env,owner)) {
+      await noteIncident(env,"login");
+      throw new HttpError(401,"通行密钥验证失败");
+    }
+    return ownerSession(env,request,owner,"passkey");
+  }
   if (sms && path === "/api/admin/login-code" && request.method === "POST") {
     await loginSms(env, request, await body(request), true);
     return json({ ok: true });
@@ -2225,7 +2266,16 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
     if (miniLogin && request.headers.has("Origin")) throw new HttpError(403, "请求来源无效");
     await limit(env, request, "login", 8, 900);
     const input = await body(request);
-    if (sms) await loginSms(env, request, input, false);
+    if (sms) {
+      await loginSms(env,request,input,false);
+      const owner=await hash("owner-sms:"+adminPhone(input.phone));
+      const method=await verifyFactor(env,owner,str(input.factor,40));
+      if(!method) {
+        await noteIncident(env,"login");
+        throw new HttpError(401,"请重新获取短信，并输入最新验证器动态码或恢复码");
+      }
+      return ownerSession(env,request,owner,method,miniLogin);
+    }
     else {
       if (!/^[a-f0-9]{64}$/.test(env.ADMIN_PASSWORD_HASH || "")) throw new HttpError(503, "工作台尚未配置登录密码");
       const password = str(input.password, 256);
@@ -2234,11 +2284,17 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
         throw new HttpError(401, "密码不正确");
       }
     }
-    const session = await hash(crypto.randomUUID() + crypto.randomUUID());
-    await env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(await hash(session), Date.now() + 8 * 3600000).run();
-    return miniLogin ? json({ ok: true, session }) : json({ ok: true }, 200, { "Set-Cookie": cookieHeader(request, session, 28800) });
+    return ownerSession(env,request,"","password",miniLogin);
   }
   await requireAdmin(env, request);
+  if(sms && path==="/api/admin/factors" && request.method==="POST") {
+    if(!env.ADMIN_FACTOR_KEY) throw new HttpError(503,"尚未配置安全中心");
+    const input=await body(request,32768);
+    if(input.action!=="status") await limit(env,request,"factor-change",20,900);
+    const result=await manageFactors(env,await hash(adminSession(request)),input).catch(()=>null);
+    if(!result || result.invalid) throw new HttpError(400,"验证失败或已过期，请重新开始");
+    return json(result);
+  }
   const affectsDelivery = request.method === "POST" && [
     "/api/admin/update", "/api/admin/supplier-deliver", "/api/admin/send-delivery", "/api/admin/confirm-external-delivery", "/api/admin/vibe-pay/check",
   ].includes(path);

@@ -2761,6 +2761,57 @@ test("订单、收款核实和交付的数据库流程", async t => {
     await database.prepare("UPDATE admin_sms SET issued=0").run();
     assert.equal((await verify(a,smsOutbox.get(a))).status,401);
   });
+  await t.test("两位店主分别绑定，短信、动态码、恢复码和设备按本人隔离",async()=>{
+    const {TOTP}=await import("otpauth");
+    const a="+12025550111",b="+12025550112";
+    await mf.setOptions(options("",{ADMIN_LOGIN_MODE:"sms",ADMIN_PHONES:a+","+b,
+      ADMIN_SMS_URL:"https://sms.test/send",ADMIN_SMS_TOKEN:randomUUID(),
+      ADMIN_FACTOR_KEY:Buffer.from(randomUUID().replaceAll("-","")).toString("base64")}));
+    const db=await mf.getD1Database("DB");
+    const request=async(path,payload,cookie="")=>{
+      const response=await mf.dispatchFetch("https://shop.example/api/admin/"+path,{method:"POST",
+        headers:{"CF-Connecting-IP":"192.0.2.83",Origin:"https://shop.example","Content-Type":"application/json",Cookie:cookie},
+        body:JSON.stringify(payload)});
+      return {status:response.status,data:await response.json(),cookie:response.headers.get("set-cookie")?.split(";")[0]};
+    };
+    const login=async(phone,factor)=>{
+      await db.prepare("DELETE FROM rate_limits").run();
+      await db.prepare("UPDATE admin_sms SET issued=0").run();
+      assert.equal((await request("login-code",{phone})).status,200);
+      return request("login",{phone,code:smsOutbox.get(phone),factor});
+    };
+    const settings=(cookie,action="status",extra={})=>request("factors",{action,...extra},cookie);
+    try {
+      const old=(await login(a)).cookie, other=(await login(b)).cookie, current=(await login(a)).cookie;
+      const setup=(await settings(current,"begin")).data;
+      assert.equal(setup.codes?.length,8);
+      const token=new TOTP({secret:setup.secret}).generate();
+      assert.equal((await settings(current,"confirm",{token,id:setup.id})).status,200);
+      assert.equal((await settings(old)).status,401);
+      assert.equal((await settings(other)).data.enabled,false);
+      assert.equal((await settings(current)).data.devices.length,1);
+      assert.equal((await login(a)).status,401);
+      assert.equal((await login(a,token)).status,401);
+      const restored=await login(a,setup.codes[0]);
+      assert.equal(restored.status,200);
+      assert.equal((await settings(restored.cookie)).data.remaining,7);
+      assert.equal((await login(a,setup.codes[0])).status,401);
+      assert.equal((await settings(current,"others")).status,200);
+      assert.equal((await settings(restored.cookie)).status,401);
+      assert.equal((await settings(other)).status,200);
+      assert.equal((await login(b)).status,200);
+      assert.equal((await settings(current)).data.history.length,3);
+      await db.prepare("UPDATE admin_devices SET created=created-301000").run();
+      assert.equal((await settings(current,"export")).data.reauth,true);
+      assert.equal((await settings(current,"register")).data.reauth,true);
+      await db.prepare("UPDATE admin_devices SET created=created+301000").run();
+      assert.equal((await settings(current,"register")).data.options.rp.id,"musetoken.store");
+    } finally {
+      await db.prepare("DELETE FROM admin_factors").run();
+      await db.prepare("DELETE FROM rate_limits").run();
+      await mf.setOptions(options());
+    }
+  });
   await t.test("代理、合作伙伴和团队成员独立绑定手机号，短信认证不改变权限",async()=>{
     assert.equal((await call("/api/agent/login-mode")).data.sms,false);
     await mf.setOptions(options("",{AGENT_SMS_ENABLED:"true",ADMIN_SMS_URL:"https://sms.test/send",ADMIN_SMS_TOKEN:randomUUID()}));
