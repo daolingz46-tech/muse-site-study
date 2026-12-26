@@ -3179,15 +3179,31 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     return json({ sourceNote, files: rows.results, sources: goods.map(goodsNo => ({ goodsNo, instructions: order.supplierPlan?.startsWith("custom:") ? (order.customInstructions || "请填写交付说明") : goodsNo === "G88230690" ? gmailBackupGuide : goodsNo === "G30430004" ? gmailAccountGuide : goodsNo === "G82369242" ? vietnamPlusGuide : goodsNo === "G94215456" ? plus15NewGuide : goodsNo === "G39595340" ? plusAccountGuide : goodsNo === "G42078548" ? freeAccountGuide : goodsNo === "G95786160" ? newQualificationGuide : goodsNo === "G63757710" ? supplier637Guide : goodsNo === "G88655555" ? qualificationGuide : "" })) });
   }
   if (path === "/api/admin/delivery-file/start" && request.method === "POST") {
-    const input = await body(request), orderId = str(input.orderId, 64), name = str(input.name, 120).replace(/[\\/\x00-\x1f]/g, "_");
+    const metadata=request.headers.get("X-Delivery-File");
+    let input:Record<string,unknown>;
+    if(metadata!==null){
+      try {
+        input=JSON.parse(decodeURIComponent(metadata));
+        if(!input || typeof input!=="object")throw new Error();
+      } catch {throw new HttpError(400,"附件信息无效");}
+    }else input=await body(request);
+    const orderId = str(input.orderId, 64), name = str(input.name, 120).replace(/[\\/\x00-\x1f]/g, "_");
     const mime = str(input.mime, 50), size = Number(input.size);
     if (!name || !fileTypes.has(mime) || !Number.isInteger(size) || size < 1 || size > maxFileBytes) throw new HttpError(400, "请选择 15 MB 以内的图片或视频");
     const order = await env.DB.prepare("SELECT product,status,paidAt,contactEmail FROM orders WHERE id=?").bind(orderId).first<{ product: string; contactEmail:string|null; status: string; paidAt:number|null }>();
     if (!order || (order.product === "muse-token" && !order.contactEmail) || !order.paidAt || !["processing", "complete"].includes(order.status)) throw new HttpError(409, "请先核实收款");
-    const quota = await env.DB.prepare("SELECT COUNT(*) AS count,COALESCE(SUM(size),0) AS bytes FROM delivery_files WHERE orderId=?").bind(orderId).first<{ count: number; bytes: number }>();
-    if ((quota?.count || 0) >= 4 || (quota?.bytes || 0) + size > maxMailBytes) throw new HttpError(413, "这笔订单的附件储存已满，请删除不用的附件");
-    const id = crypto.randomUUID();
-    await env.DB.prepare("INSERT INTO delivery_files(id,orderId,name,mime,size,createdAt) VALUES(?,?,?,?,?,?)").bind(id, orderId, name, mime, size, Date.now()).run();
+    // A small image can be persisted in one round trip. Reserve quota atomically across parallel uploads.
+    const first=metadata===null?null:await readFileChunk(request);
+    if(first && first.length!==Math.min(size,chunkBytes))throw new HttpError(400,"附件分片长度错误");
+    const id=crypto.randomUUID();
+    const [created]=await env.DB.batch([
+      env.DB.prepare(`INSERT INTO delivery_files(id,orderId,name,mime,size,createdAt,uploadedBytes)
+        SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*)<4 AND COALESCE(SUM(size),0)+?<=? FROM delivery_files WHERE orderId=?)`)
+        .bind(id,orderId,name,mime,size,Date.now(),first?.length??0,size,maxMailBytes,orderId),
+      ...(first?[env.DB.prepare("INSERT INTO delivery_file_chunks(fileId,part,data) SELECT id,0,? FROM delivery_files WHERE id=?")
+        .bind(base64(first),id)]:[]),
+    ]);
+    if(!created.meta.changes) throw new HttpError(413,"这笔订单的附件储存已满，请删除不用的附件");
     return json({ id, chunkBytes }, 201);
   }
   const chunkMatch = path.match(/^\/api\/admin\/delivery-file\/([a-f0-9-]{36})\/(\d+)$/);

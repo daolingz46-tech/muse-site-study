@@ -1,0 +1,62 @@
+import {chromium,expect} from "@playwright/test";
+import {existsSync} from "node:fs";
+const browser=await chromium.launch({channel:"msedge"});
+try {
+  for(const width of [390,1280]){
+    const page=await browser.newPage({viewport:{width,height:850},serviceWorkers:"block"});
+    const requests=[];
+    let release;
+    const gate=new Promise(resolve=>{release=resolve});
+    let sent;
+    await page.route("**/*",async route=>{
+      const req=route.request(),path=new URL(req.url()).pathname;
+      if(!path.startsWith("/api/")){
+        const file="out"+path+(path.endsWith("/")?"index.html":"");
+        return existsSync(file)?route.fulfill({path:file}):route.abort();
+      }
+      let json={};
+      if(path.endsWith("/orders")){
+        const summary={total:1,awaiting:0,processing:1,completed:0,revenueCents:1500,todayCents:1500};
+        json={orders:[{id:"mock-order",code:"0123",product:"gpt",title:"测试",amountCents:1500,target:"buyer@example.test",method:"alipay",status:"processing",paidAt:Date.now(),createdAt:Date.now()}],count:{total:1},page:0,summary,business:summary};
+      }
+      if(path.endsWith("/delivery-files")){await gate;json={files:[]}}
+      if(path.endsWith("/delivery-file/start")){
+        const info=JSON.parse(decodeURIComponent(req.headers()["x-delivery-file"]));
+        expect(info.orderId).toBe("mock-order");
+        requests.push(info.name);
+        await gate;
+        json={id:info.name,chunkBytes:1000000};
+      }
+      if(path.endsWith("/send-delivery")){sent=req.postDataJSON();json={ok:true}}
+      return route.fulfill({json});
+    });
+    await page.goto("https://store.test/admin/");
+    await page.getByRole("button",{name:"手动发货",exact:true}).first().click();
+    const dialog=page.locator(".wb-mail-dialog");
+    await dialog.locator("textarea").first().fill("test");
+    const drop=dialog.locator(".wb-drop-files");
+    await expect(drop).toBeVisible();
+    await drop.evaluate(el=>{
+      const dataTransfer=new DataTransfer();
+      for(const name of ["图一.png","图二.png"])dataTransfer.items.add(new File(["png"],name,{type:"image/png"}));
+      el.dispatchEvent(new DragEvent("drop",{dataTransfer,bubbles:true,cancelable:true}));
+    });
+    await expect(dialog.locator(".wb-upload-preview")).toHaveCount(2);
+    await expect.poll(()=>requests.length).toBe(2);
+    await expect(dialog.locator(".wb-mail-submit")).toBeDisabled();
+    release();
+    await expect(dialog.locator(".wb-file-row")).toHaveCount(2);
+    await dialog.locator("textarea").first().evaluate(el=>{
+      const clipboardData=new DataTransfer();
+      clipboardData.items.add(new File(["png"],"粘贴.png",{type:"image/png"}));
+      el.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+    });
+    await expect(dialog.locator(".wb-file-row")).toHaveCount(3);
+    await dialog.locator('input[type=file]').setInputFiles({name:"选取.png",mimeType:"image/png",buffer:Buffer.from("png")});
+    await expect(dialog.locator(".wb-file-row")).toHaveCount(4);
+    await dialog.locator(".wb-mail-submit").click();
+    await expect.poll(()=>sent?.fileIds).toEqual(["图一.png","图二.png","粘贴.png","选取.png"]);
+    console.log(width,"OK");
+    await page.close();
+  }
+} finally {await browser.close()}

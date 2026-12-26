@@ -251,7 +251,7 @@ export function Workbench() {
   const [confirmFollowup,setConfirmFollowup]=useState(false);
   const [loadingMailFiles, setLoadingMailFiles] = useState(false);
   const [removingFile, setRemovingFile] = useState(false);
-  const [mailBusy, setMailBusy] = useState(false), [uploadingFile, setUploadingFile] = useState(false), [mailError, setMailError] = useState("");
+  const [mailBusy, setMailBusy] = useState(false), [mailError, setMailError] = useState("");
   const [supplierBusy, setSupplierBusy] = useState("");
   const [supplierFeedback, setSupplierFeedback] = useState<{ orderId: string; message: string; kind: "success" | "error" } | null>(null);
   const [contactOrder, setContactOrder] = useState<AdminOrder | null>(null), [contactMessage, setContactMessage] = useState(""), [contactError, setContactError] = useState(""), [contactBusy, setContactBusy] = useState(false);
@@ -339,7 +339,11 @@ export function Workbench() {
   function closeCatalog() { setChoiceKey(""); }
 
   const contactDialog = useRef<HTMLDialogElement>(null);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const mailPicker=useRef<HTMLInputElement>(null);
+  const [draggingFiles,setDraggingFiles]=useState(false);
+  const uploads=useRef<{file:File;url:string;progress:number}[]>([]);
+  const [uploadRows,setUploadRows]=useState<typeof uploads.current>([]);
+  const uploadingFile=uploadRows.length>0;
   const [mailSuccess, setMailSuccess] = useState<{code: string; to: string} | null>(null);
   const [pushEndpoint, setPushEndpoint] = useState("");
   const [securityPush,setSecurityPush] = useState<boolean|null>(null);
@@ -482,8 +486,8 @@ export function Workbench() {
       if (!active) return;
       if (!Array.isArray(data?.files)) throw new Error("附件列表加载失败");
       setMailNote(data.sourceNote ?? "");
-      setMailFiles(data.files);
-      setSelectedFileIds(data.files.map(file => file.id));
+      setMailFiles(current=>[...data.files.filter(f=>!current.some(x=>x.id===f.id)),...current]);
+      setSelectedFileIds(current=>Array.from(new Set([...data.files.map(f=>f.id),...current])));
       setMailSources(Array.isArray(data.sources) ? data.sources : []);
     }).catch(cause => {
       if (active) setMailError(cause instanceof Error ? cause.message : "附件列表加载失败");
@@ -603,7 +607,7 @@ export function Workbench() {
   function open(order: AdminOrder) { setSelected(order); setChecked(false); setReference(""); setDelivery({ email: "", password: "", codeUrl: "" }); setActionError(""); }
   function openMail(order: AdminOrder) {
     setMailNote("");
-    setMailOrder(order); setConfirmFollowup(false); setCard(""); setIncludeTutorial(order.supplierPlan !== "muse310"); setMailError(""); setMailFiles([]); setSelectedFileIds([]);
+    setDraggingFiles(false);setMailOrder(order); setConfirmFollowup(false); setCard(""); setIncludeTutorial(order.supplierPlan !== "muse310"); setMailError(""); setMailFiles([]); setSelectedFileIds([]);
     setMailSources([]); setMailGoodsNo(""); setMailInstructions("");
     setLoadingMailFiles(true);
   }
@@ -619,27 +623,63 @@ export function Workbench() {
   }
   const changingMail = mailBusy || uploadingFile || removingFile;
   const mailPending = changingMail || loadingMailFiles;
-  async function addMailFiles(fileList: FileList | null) {
-    if (!mailOrder || !fileList?.length || mailPending) return;
-    setUploadingFile(true); setUploadProgress(0); setMailError("");
-    try {
-      for (const file of Array.from(fileList)) {
-        if (file.size > 15_000_000) throw new Error(`${file.name} 超过 15 MB`);
-        if (!/^(image\/(png|jpeg|webp|gif)|video\/(mp4|quicktime|webm))$/.test(file.type)) throw new Error(`${file.name} 格式不支持`);
-        const started = await api("delivery-file/start", { orderId: mailOrder.id, name: file.name, mime: file.type, size: file.size }) as { id: string; chunkBytes: number };
-        try {
-          for (let part = 0; part * started.chunkBytes < file.size; part++) {
-            const chunk = file.slice(part * started.chunkBytes, Math.min(file.size, (part + 1) * started.chunkBytes));
-            const response = await fetch(storeApiUrl(`/api/admin/delivery-file/${started.id}/${part}`), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: chunk, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(60000) });
-            if (!response.ok) { const data = await response.json().catch(() => null); throw new Error(data?.message || "附件上传失败"); }
-            setUploadProgress(Math.min(100, Math.round(Math.min(file.size, (part + 1) * started.chunkBytes) / file.size * 100)));
-          }
-        } catch (cause) { await api("delivery-file/remove", { id: started.id }).catch(() => {}); throw cause; }
-        const uploaded = { id: started.id, name: file.name, mime: file.type, size: file.size, uploadedBytes: file.size };
-        setMailFiles(current => [...current, uploaded]); setSelectedFileIds(current => [...current, uploaded.id]);
-      }
-    } catch (cause) { setMailError(cause instanceof Error ? cause.message : "附件上传失败"); }
-    finally { setUploadingFile(false); }
+  function addMailFiles(fileList: FileList | null) {
+    if (!mailOrder || !fileList?.length || mailBusy || removingFile) return;
+    const files=Array.from(fileList);
+    const pending=uploads.current;
+    const invalid=files.find(file=>!file.size || file.size>15_000_000 || !/^(image\/(png|jpeg|webp|gif)|video\/(mp4|quicktime|webm))$/.test(file.type));
+    if(invalid){setMailError(invalid.name+" 请选择非空、15 MB 以内的图片或短视频");return;}
+    if(mailFiles.length+pending.length+files.length>4 ||
+      [...mailFiles,...pending.map(p=>p.file),...files].reduce((n,f)=>n+f.size,0)>20_000_000){
+      setMailError("每单最多 4 个附件，合计不超过 20 MB。请减少文件后重试。");return;
+    }
+    setMailError("");
+    const batch=files.map(file=>({file,url:URL.createObjectURL(file),progress:0}));
+    pending.push(...batch);
+    setUploadRows([...pending]);
+    const orderId=mailOrder.id;
+    async function upload(item:typeof batch[number]):Promise<DeliveryFile>{
+      const {file}=item;
+      const metadata=encodeURIComponent(JSON.stringify({orderId,name:file.name,mime:file.type,size:file.size}));
+      const post=async(path:string,chunk:Blob,extra:Record<string,string>={})=>{
+        const response=await fetch(storeApiUrl("/api/admin/delivery-file/"+path),{
+          method:"POST",headers:{"Content-Type":"application/octet-stream",...extra},body:chunk,
+          credentials:"include",cache:"no-store",signal:AbortSignal.timeout(60000)
+        });
+        const data=await response.json().catch(()=>null);
+        if(!response.ok||!data)throw new Error(data?.message||"附件上传失败");
+        return data;
+      };
+      const first=file.slice(0,1_000_000);
+      const started=await post("start",first,{"X-Delivery-File":metadata});
+      const progress=(bytes:number)=>{
+        item.progress=Math.round(bytes*100/file.size);
+        setUploadRows([...pending]);
+      };
+      try {
+        progress(first.size);
+        for(let offset=first.size,part=1;offset<file.size;offset+=started.chunkBytes,part++){
+          const chunk=file.slice(offset,offset+started.chunkBytes);
+          await post(started.id+"/"+part,chunk);
+          progress(offset+chunk.size);
+        }
+      } catch(cause){void api("delivery-file/remove",{id:started.id}).catch(()=>{});throw cause;}
+      return {id:started.id,name:file.name,mime:file.type,size:file.size,uploadedBytes:file.size};
+    }
+    void Promise.allSettled(batch.map(upload)).then(results=>{
+      const done:DeliveryFile[]=[],errors:string[]=[];
+      results.forEach((result,i)=>{
+        const item=batch[i];
+        pending.splice(pending.indexOf(item),1);
+        URL.revokeObjectURL(item.url);
+        if(result.status==="fulfilled")done.push(result.value);
+        else errors.push(item.file.name+"："+(result.reason?.message||"上传失败"));
+      });
+      setUploadRows([...pending]);
+      setMailFiles(current=>[...current,...done.filter(f=>!current.some(x=>x.id===f.id))]);
+      setSelectedFileIds(current=>Array.from(new Set([...current,...done.map(f=>f.id)])));
+      if(errors.length)setMailError(errors.join("；"));
+    });
   }
   async function removeMailFile(id: string) {
     if (mailPending) return;
@@ -650,7 +690,7 @@ export function Workbench() {
   }
   const mailRecipient = mailOrder?.product === "muse-token" ? mailOrder.contactEmail || "" : mailOrder?.target || "";
   async function sendDelivery(event: FormEvent) {
-    event.preventDefault(); if (!mailOrder || mailPending) return;
+    event.preventDefault(); if (!mailOrder || mailPending || uploads.current.length) return;
     if (mailOrder.status === "complete" && !confirmFollowup) { setMailError("请先勾选确认补发"); return; }
     setMailBusy(true); setMailError("");
     try {
@@ -1031,16 +1071,30 @@ export function Workbench() {
         {externalError && <p className="wb-error" role="alert">{externalError}</p>}<button className="wb-primary" disabled={externalBusy || !externalChecked || externalNote.trim().length < 6}>{externalBusy ? "确认中…" : "确认完成，不重复发货"}</button>
       </form>
     </dialog>}
-    {mailOrder && <dialog ref={mailDialog} className="wb-dialog wb-mail-dialog" onCancel={e => { if (changingMail) e.preventDefault(); else setMailOrder(null); }} aria-labelledby="wb-mail-title"><button className="wb-close" aria-label="关闭" disabled={changingMail} onClick={() => setMailOrder(null)}><X size={18}/></button>
+    {mailOrder && <dialog ref={mailDialog} className="wb-dialog wb-mail-dialog"
+      onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect="copy";setDraggingFiles(true);}}}
+      onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDraggingFiles(false);}}
+      onDrop={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();setDraggingFiles(false);addMailFiles(e.dataTransfer.files);}}}
+      onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();addMailFiles(e.clipboardData.files);}}}
+       onCancel={e => { if (changingMail) e.preventDefault(); else setMailOrder(null); }} aria-labelledby="wb-mail-title"><button className="wb-close" aria-label="关闭" disabled={changingMail} onClick={() => setMailOrder(null)}><X size={18}/></button>
       <form onSubmit={sendDelivery}><p className="wb-mail-stage">邮件交付 · 订单码 {mailOrder.code}</p><h2 id="wb-mail-title">{mailOrder.status === "complete" ? "再次发送邮件" : "手动发货"}</h2><p>收件人：<button type="button" className="wb-copy-value" onClick={() => void copyOrderText(mailOrder,mailRecipient,"收件邮箱")}>{mailRecipient} <Copy size={13}/></button>{copyFeedback?.orderId === mailOrder.id && <small role="status">{copyFeedback.message}</small>}</p><p>{mailOrder.status === "complete" ? "这笔订单保持已交付状态，可再次发送卡密、教程或附件。" : "发送成功后订单标记为已交付，之后仍可再次发送。"}</p>
         {mailNote && <SourceNote note={mailNote} />}
         {mailOrder.supplierPlan === "muse310" && mailOrder.status !== "complete" && <p>请核对 16688 采购记录，粘贴 {mailOrder.quantity ?? 1} 份完整的绝版老号、接码网址、30 次 CDK 和兑换链接。请勿使用新号。邮件自动附带绝版号兑换说明。</p>}
         <label>{mailOrder.status === "complete" ? "补发内容（可填写教程）" : "交付内容（必填）"}<textarea required={mailOrder.status !== "complete"} value={card} maxLength={4000} rows={6} placeholder={mailOrder.status === "complete" ? "填写要补发的教程或说明，也可仅发送附件" : "填写账号、卡密、链接或交付说明"} onChange={e => setCard(e.target.value)}/></label>
         {mailOrder.product === "gpt" && mailOrder.status !== "complete" && <><label>货源教程（选填）<select value={mailGoodsNo} onChange={e => { setMailGoodsNo(e.target.value); setMailInstructions(mailSources.find(source => source.goodsNo === e.target.value)?.instructions || ""); }}><option value="">自行填写，不使用货源模板</option>{mailSources.map(source => <option key={source.goodsNo} value={source.goodsNo}>{source.goodsNo}</option>)}</select></label><label>{mailGoodsNo ? "该货源使用说明" : "补充说明（选填）"}<textarea required={!!mailGoodsNo} rows={3} maxLength={2000} value={mailInstructions} readOnly={!!mailSources.find(source => source.goodsNo === mailGoodsNo)?.instructions} onChange={e => setMailInstructions(e.target.value)} placeholder="可填写使用方法或兑换步骤"/></label></>}{mailOrder.product === "muse" && mailOrder.supplierPlan !== "muse310" && <label className="wb-mail-tutorial wb-check"><input type="checkbox" checked={includeTutorial} onChange={e => setIncludeTutorial(e.target.checked)}/><span><strong>附带默认教程</strong><small>{tutorial?.blocks.length ? `${tutorial.title} · ${tutorial.blocks.length} 段图文` : "教程尚未设置，勾选也不会附带内容"}</small></span></label>}
-        <div className="wb-file-heading"><strong>订单专属附件</strong><span>可选图片或短视频，最多 4 个，合计 20 MB</span></div>
+        <div className="wb-file-heading"><strong>订单专属附件</strong><span>支持粘贴截图 · 最多 4 个，单个 15 MB，合计 20 MB</span></div>
         {loadingMailFiles && <p className="wb-file-help" role="status">正在读取本单附件和使用说明…</p>}
         {mailFiles.map(file => <div className="wb-file-row" key={file.id}><label className="wb-check"><input type="checkbox" checked={selectedFileIds.includes(file.id)} onChange={event => setSelectedFileIds(current => event.target.checked ? [...current, file.id] : current.filter(id => id !== file.id))}/><span>{file.name} · {(file.size / 1_000_000).toFixed(1)} MB</span></label><button type="button" disabled={mailPending} aria-label={`删除附件 ${file.name}`} onClick={() => void removeMailFile(file.id)}><Trash2 size={15}/></button></div>)}
-        <label className="wb-add-file"><Plus size={17}/>{uploadingFile ? `正在上传 ${uploadProgress}%` : "添加附件"}<input type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm" disabled={mailPending} onChange={event => { void addMailFiles(event.target.files); event.target.value = ""; }}/></label>
+        <button type="button" className="wb-add-file wb-drop-files" data-drag={draggingFiles}
+          disabled={mailBusy||removingFile} onClick={()=>mailPicker.current?.click()}>
+          <Plus size={18}/>{draggingFiles?"松开即可上传":"拖入图片或短视频，或点击添加附件"}
+        </button>
+        <input hidden style={{display:"none"}} ref={mailPicker} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
+          onChange={event=>{addMailFiles(event.target.files);event.target.value="";}}/>
+        {uploadRows.map(({file,url,progress})=><div className="wb-upload-item" key={url} role="status">
+          {file.type.startsWith("image/")?<span className="wb-upload-preview" style={{backgroundImage:`url("${url}")`}}/>:<span>视频</span>}
+          <div>{file.name}<progress max={100} value={progress}/></div><span>{progress?progress+"%":"上传中…"}</span>
+        </div>)}
         {attachmentReady === false && <p className="wb-file-help">暂未确认附件发信状态；可尝试发送，若失败会显示具体原因。</p>}
         {mailOrder.status === "complete" && <label className="wb-mail-tutorial wb-check"><input type="checkbox" checked={confirmFollowup} onChange={e=>setConfirmFollowup(e.target.checked)}/><span><strong>我确认向该客户补发以上内容</strong><small>本次只发送填写的内容、勾选的教程和附件，不会自动补发卡密或采购。</small></span></label>}
         {mailError && <p className="wb-error" role="alert">{mailError}</p>}{mailOrder.status !== "complete" && !card.trim() && <p className="wb-file-help">填写交付内容后即可发送。</p>}<button className="wb-primary wb-mail-submit" disabled={mailPending || (mailOrder.status === "complete" && !confirmFollowup) || (mailOrder.status === "complete" ? !card.trim() && !selectedFileIds.length && !(mailOrder.product === "muse" && includeTutorial && tutorial?.blocks.length) : !card.trim() || (mailOrder.product === "gpt" && !!mailGoodsNo && !mailInstructions.trim()))}>{mailBusy ? "发送中…" : mailOrder.status === "complete" ? "再次发送到买家邮箱" : "发送邮件并标记已交付"}</button>

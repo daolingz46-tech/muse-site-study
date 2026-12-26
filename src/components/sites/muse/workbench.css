@@ -186,3 +186,10 @@
   .wb-stock-dialog li { gap:5px; padding:9px 3px }
   .wb-stock-dialog li button svg { display:none }
 }
+
+.wb-mail-dialog .wb-add-file.wb-drop-files{width:100%;min-height:64px;justify-content:center;white-space:normal;line-height:1.5;font-size:14px}
+.wb-mail-dialog .wb-drop-files[data-drag=true]{background:#dcf9e9;border-color:#13724a;outline:3px solid #b7edcf}
+.wb-mail-dialog:has(.wb-drop-files[data-drag=true]){outline:3px solid #39ab76}
+.wb-mail-dialog .wb-upload-item{display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:10px;font-size:13px;color:#294662;overflow-wrap:anywhere}
+.wb-upload-preview{width:42px;height:42px;border-radius:7px;background:center/cover no-repeat}
+.wb-upload-item progress{display:block;width:100%;height:6px;accent-color:#178750;margin-top:4px}

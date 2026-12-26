@@ -363,6 +363,19 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(tutorial.data.blocks.length, 2);
     assert.equal((await call("/api/admin/update", { id: account.id, action: "confirm" }, adminCookie)).status, 200);
     assert.equal((await call("/api/admin/email-status", undefined, adminCookie)).data.buyerDelivery, true);
+    const fastUpload=(size=png.length)=>mf.dispatchFetch("https://shop.example/api/admin/delivery-file/start",{
+      method:"POST",headers:{Origin:"https://shop.example",Cookie:adminCookie,"Content-Type":"application/octet-stream",
+        "X-Delivery-File":encodeURIComponent(JSON.stringify({orderId:account.id,name:"说明.png",mime:"image/png",size}))},body:png});
+    assert.equal((await fastUpload(png.length+1)).status,400);
+    const parallel=await Promise.all(Array.from({length:5},()=>fastUpload()));
+    assert.deepEqual(parallel.map(r=>r.status).sort(),[201,201,201,201,413]);
+    const ready=(await call("/api/admin/delivery-files?orderId="+account.id,undefined,adminCookie)).data.files;
+    assert.equal(ready.length,4);
+    for(const file of ready){
+      assert.equal(file.uploadedBytes,png.length);
+      assert.equal(file.name,"说明.png");
+      assert.equal((await call("/api/admin/delivery-file/remove",{id:file.id},adminCookie)).status,200);
+    }
     const started = await call("/api/admin/delivery-file/start", { orderId: account.id, name: "步骤.png", mime: "image/png", size: png.length }, adminCookie);
     assert.equal(started.status, 201);
     const chunk = await mf.dispatchFetch(`https://shop.example/api/admin/delivery-file/${started.data.id}/0`, { method: "POST", headers: { Origin: "https://shop.example", Cookie: adminCookie, "Content-Type": "application/octet-stream" }, body: png });
