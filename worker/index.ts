@@ -960,7 +960,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
     if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(await publicOrder(env, row, token), result.meta.changes ? 201 : 200); }
-    const hold = (await saleHolds(env))[key];
+    const hold = (await saleHolds(env.DB))[key];
     if (hold) throw new HttpError(409,hold === "soldOut" ? "该商品已售罄" : "该商品暂停销售");
 
     if (gift) {
@@ -1049,8 +1049,8 @@ async function supplyMap(env:Env) {
   const rows=await env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply").all<Supply>();
   return new Map(rows.results.map(row=>[row.productKey,row]));
 }
-async function saleHolds(env: Env) {
-  const rows = await env.DB.prepare("SELECT productKey,state FROM product_sale_holds")
+async function saleHolds(db: Env["DB"]):Promise<Partial<Record<string,"soldOut"|"paused">>> {
+  const rows = await db.prepare("SELECT productKey,state FROM product_sale_holds")
     .all<{productKey:string;state:"soldOut"|"paused"}>();
   return Object.fromEntries(rows.results.map(row => [row.productKey,row.state]));
 }
@@ -1102,10 +1102,11 @@ async function agentProducts(db: Env["DB"], includePromotions = true) {
       if (offer.priceCents != null) overrides.set(key,offer.priceCents);
     }
   }
+  const holds=await saleHolds(db);
   const priceFor = (key: string, fallback: number) => overrides.get(key) ?? fallback;
   return [
     { productKey: "museAccount", name: museWarrantyTitle, details: newAccountDetails, priceCents: priceFor("museWarranty", accountPriceCents), category: "Muse" },
-    { productKey: museOld.id, name: museOld.title, details: museOld.details, available: !(await db.prepare("SELECT 1 FROM product_sale_holds WHERE productKey=?").bind(museOld.id).first()), priceCents: priceFor(museOld.id, museOld.priceCents), category: "Muse" },
+    { productKey: museOld.id, name: museOld.title, details: museOld.details, priceCents: priceFor(museOld.id, museOld.priceCents), category: "Muse" },
     { productKey: muse310.id, name: muse310.title, priceCents: priceFor(muse310.id, muse310.priceCents), category: "Muse" },
     ...tokenPlans.map(plan => ({ productKey: `muse-token:${plan.id}`, name: `Muse Token · ${plan.label}`, priceCents: priceFor(`token:${plan.label}`, plan.amountCents), category: "Muse Token" })),
     ...activeGptProducts().map(([key,plan]) => ({
@@ -1115,33 +1116,31 @@ async function agentProducts(db: Env["DB"], includePromotions = true) {
     { productKey: "gpt:" + codexPhone.id, name: codexPhone.title, priceCents: priceFor(codexPhone.id, codexPhone.priceCents), category: "GPT 接码" },
     { productKey: "gpt:" + geminiPro.id, name: geminiPro.title, priceCents: priceFor(geminiPro.id, offer.earlyRemaining > 0 ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents), category: "Gemini" },
     ...custom.results.map(p => ({ productKey: "gpt:custom:" + p.id, name: p.title, priceCents: priceFor("custom:"+p.id,p.priceCents), category: p.category || "其他商品" })),
-  ];
+  ].map(product=>{
+    // Same manual state and key mapping as checkout, even for manual fulfillment.
+    const key=agentSupplyKey(product.productKey,product.name);
+    const stockStatus:StockStatus=holds[key] ?? "available";
+    return {...product,stockStatus,available:stockStatus==="available"};
+  });
 }
-// Use one live listing for both availability and earnings. Only the status leaves the worker.
-async function agentSupply(env:Env, key:string, policy:Supply|undefined, hasStock:boolean,
-  _oldAvailable:boolean|undefined, checkStock:boolean):Promise<{stockStatus:StockStatus;quoteCents?:number}> {
-  if (key===museOld.id) return {stockStatus:hasStock?"available":"manual"};
-  if (hasStock) return {stockStatus:"available"};
-  if (!upstreamOn(key,policy) || key==="mailCom") return {stockStatus:"soldOut"};
-  const product=key===token300Key ? motherCard : await activeProduct(env,key);
-  if (!product) return {stockStatus:key.startsWith("token:")?"recharge":"manual"};
+
+// Supplier availability affects only the estimated cost, never the selling state.
+async function agentQuoteCents(env:Env,key:string,policy:Supply|undefined) {
+  if (key===museOld.id || key==="mailCom" || !upstreamOn(key,policy)) return;
   const credential=env.LEADXUS_RESELLER_API_KEY;
-  if (!checkStock || !leadxusConfigured(credential)) return {stockStatus:"unknown"};
+  if (!leadxusConfigured(credential)) return;
+  const product=key===token300Key ? motherCard : await activeProduct(env,key);
+  if (!product) return;
   try {
     const quote=await leadxusListing(credential,product.id);
-    if (key===token300Key && !validMotherQuote(quote,1)) return {stockStatus:"paused"};
-    if (quote.outOfStock) return {stockStatus:"soldOut"};
-    if (!quote.available) return {stockStatus:"paused"};
-    return {stockStatus:"available",quoteCents:Math.round(quote.total*100)};
-  } catch (err) {
-    return {stockStatus:err instanceof LeadxusError && err.code==="PRODUCT_UNAVAILABLE" ? "soldOut":"unknown"};
-  }
+    if (key===token300Key && !validMotherQuote(quote,1)) return;
+    if (quote.available && !quote.outOfStock) return Math.round(quote.total*100);
+  } catch { return undefined; }
 }
 
 async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}, includeStock:boolean) {
   const products = await agentProducts(env.DB);
   const policies=await supplyMap(env);
-  const holds = await saleHolds(env);
   const payee = agent.partnerId ?? agent.id;
   const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?")
     .bind(payee).all<{productKey:string;rateBps:number}>();
@@ -1177,9 +1176,7 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
     const batches=stock.results.filter(s=>keys.includes(s.product));
     const count=batches.reduce((n,b)=>n+b.n,0);
     const provisional=policy?.unitCents;
-    const supply=await agentSupply(env,key,policy,count>0,"available" in product ? product.available : undefined,
-      includeStock || (!!rule && !!rate?.rateBps && provisional==null));
-    const base={productKey,priceCents,rule,stockStatus:includeStock?(holds[key] ?? supply.stockStatus):undefined};
+    const base={productKey,priceCents,rule,stockStatus:includeStock?product.stockStatus:undefined};
     const missing=(reason:EarningsEstimate["reason"]):EarningsEstimate=>({...base,cents:null,source:"missing",reason});
     if (!rule) return missing("unset");
     if (!rate && pool==null) return missing("upstream");
@@ -1192,9 +1189,9 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
         ? Math.round((batches.reduce((n,b)=>n+(b.total??0),0)+missingCount*(provisional??0))/count)
         : provisional ?? undefined;
       source=count && !missingCount ? "stock" : "provisional";
-      if (!count && cost==null && supply.quoteCents!=null) {
-        cost=supply.quoteCents;
-        source="quote";
+      if (!count && cost==null) {
+        cost=await agentQuoteCents(env,key,policy);
+        if (cost!=null) source="quote";
       }
       if (!count && cost==null && plan!=="museWarranty" && upstreamOn(key,policy)) {
         cost=history.results.find(r=>r.plan===plan)?.cents;
@@ -2914,7 +2911,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     const remaining = new Set(batches);
     const lastCosts = new Map(history.results.map(row => [row.plan, row]));
     const policies=await supplyMap(env);
-    const holds = await saleHolds(env);
+    const holds = await saleHolds(env.DB);
     const priceOverrides = await priceOverrideMap(env.DB);
     const catalog = products.map(product => {
       const effectivePrice = product.key.startsWith("custom:") ? product.priceCents : (priceOverrides.get(product.key) ?? product.priceCents);
@@ -3791,7 +3788,7 @@ const worker = {
         const now = Date.now();
         const [offer, supplierStock, override] = await Promise.all([
           getGeminiOffer(env.DB, now),
-          saleHolds(env).then(holds => holds[geminiPro.id] ? "out_of_stock" : getGeminiSupplierStock(env.LEADXUS_RESELLER_API_KEY, now)),
+          saleHolds(env.DB).then(holds => holds[geminiPro.id] ? "out_of_stock" : getGeminiSupplierStock(env.LEADXUS_RESELLER_API_KEY, now)),
           checkoutPrice(env.DB,geminiPro.id),
         ]);
         return withCors(json({ ...offer, ...(override ? { unitPriceCents: override.priceCents, priceOverrideCents: override.priceCents } : {}), supplierStock }));
@@ -3851,7 +3848,7 @@ const worker = {
           else if (!enabled(key)) stock[field]=false;
         }
         stock.museOld=true;
-        for (const key of Object.keys(await saleHolds(env))) stock[key==="museWarranty"?"museAccount":key]=false;
+        for (const key of Object.keys(await saleHolds(env.DB))) stock[key==="museWarranty"?"museAccount":key]=false;
         return withCors(json({ stock }, 200, {"Cache-Control":"no-store"}));
       }
       if (path.startsWith("/api/admin/")) return withCors(await admin({
@@ -3861,7 +3858,7 @@ const worker = {
       if (path === "/api/catalog/custom" && request.method === "GET") {
         const [rows, holds, order, overrides, promotions, availability] = await Promise.all([
           env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(),
-          saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB), activePromotions(env.DB), giftAvailability(env.DB),
+          saleHolds(env.DB), displayOrder(env.DB), priceOverrideMap(env.DB), activePromotions(env.DB), giftAvailability(env.DB),
         ]);
         return withCors(json({items:rows.results, holds, promotions, displayOrder:order, prices:Object.fromEntries(overrides), ...availability}));
       }

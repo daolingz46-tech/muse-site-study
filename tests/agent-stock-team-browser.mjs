@@ -45,6 +45,7 @@ try {
         team:{members,products:[product],rules},
         balance:{availableCents:0,pendingCents:0,reservedCents:0,paidCents:0,debtCents:0,reserveShortfallCents:0,hasHold:false},
         orders:{orders:[]},withdrawals:{withdrawals:[]},
+        prices:{items:[{...product,stockStatus:"available",name:"GPT Plus"}]},
         estimates:{items:[{...product,stockStatus:"soldOut",cents:100,source:"fixed"}]},
       };
       return route.fulfill({json:{agentId:"test",...payload[key]}});
@@ -52,6 +53,7 @@ try {
     await page.goto("https://musetoken.store/agent/?view=agent-team");
     const click=name=>page.getByRole("button",{name,exact:true}).click();
     await page.locator(".agent-stock[data-stock=soldOut]").first().waitFor();
+    assert.equal(await page.locator(".agent-stock").first().textContent(),"已售罄");
     const search=page.getByRole("searchbox");
     await search.fill("找不到");
     assert.equal(await page.locator(".member-heading").count(),0);
@@ -94,6 +96,14 @@ try {
     await page.locator(".team-current").filter({hasText:"40%"}).waitFor();
     assert.equal(await bulk.inputValue(),"40");
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.goto("https://musetoken.store/agent/?view=agent-catalog");
+    const badge=page.locator("#agent-catalog .agent-stock").first();
+    await badge.waitFor();
+    assert.equal(await badge.textContent(),"正常销售");
+    await page.getByLabel("销售状态筛选").selectOption("soldOut");
+    assert.equal(await badge.count(),0);
+    await page.getByLabel("销售状态筛选").selectOption("available");
+    await badge.waitFor();
     assert.deepEqual(errors,[]);
     await page.close();
     console.log(width,"passed");
