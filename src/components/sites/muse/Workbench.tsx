@@ -1188,18 +1188,41 @@ function TutorialEditor({ tutorial, onSaved, manual=false }: { manual?:boolean; 
   function moveBlock(index: number, direction: -1 | 1) {
     setDraft(current => { const blocks = [...current.blocks], target = index + direction; if (target < 0 || target >= blocks.length) return current; [blocks[index], blocks[target]] = [blocks[target], blocks[index]]; return { ...current, blocks }; });
   }
-  async function upload(file: File | undefined) {
-    if (!file || uploading) return;
-    setUploading(true); setError(""); setNotice("");
-    try {
+  const [dragging,setDragging]=useState(false);
+  const [previews,setPreviews]=useState<string[]>([]);
+  async function upload(files:FileList|null) {
+    if (!files?.length || uploading || saving) return;
+    const batch=Array.from(files);
+    setError(""); setNotice("");
+    if (draft.blocks.length+batch.length>30) {setError("文字和图片合计最多 30 段");return;}
+    if(batch.some(file=>!file.size || file.size>12_000_000 || !["image/png","image/jpeg","image/webp"].includes(file.type))){
+      setError("请选择 12 MB 以内的 PNG、JPG 或 WebP 图片");return;
+    }
+    const urls=batch.map(file=>URL.createObjectURL(file));
+    setUploading(true); setPreviews(urls);
+    async function send(file:File):Promise<TutorialBlock>{
       const image = await prepareTutorialImage(file);
       const response = await fetch(storeApiUrl("/api/admin/tutorial-image"), { method: "POST", headers: { "Content-Type": image.type }, body: image, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(30000) });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.url) throw new Error(data?.message || "图片上传失败");
-      setDraft(current => ({ ...current, blocks: [...current.blocks, { type: "image", url: data.url, caption: "" }] }));
-      setNotice("图片已上传，请保存教程后才会用于交付邮件");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "图片上传失败"); }
-    finally { setUploading(false); }
+      return { type:"image", url:data.url, caption:"" };
+    }
+    try {
+      const added:TutorialBlock[]=[], failures:string[]=[];
+      for(let i=0;i<batch.length;i+=3){
+        const results=await Promise.allSettled(batch.slice(i,i+3).map(send));
+        results.forEach((result,k)=>{
+          if(result.status==="fulfilled") added.push(result.value);
+          else failures.push(batch[i+k].name+" · "+(result.reason?.message || "上传失败"));
+        });
+      }
+      setDraft(current=>({...current,blocks:[...current.blocks,...added]}));
+      if(failures.length) setError(failures.join("；"));
+      if(added.length) setNotice("已添加 "+added.length+" 张图片，保存后生效");
+    } finally {
+      urls.forEach(url=>URL.revokeObjectURL(url));
+      setPreviews([]);setUploading(false);
+    }
   }
   async function save(event: FormEvent) {
     event.preventDefault(); if (saving || uploading) return;
@@ -1216,11 +1239,19 @@ function TutorialEditor({ tutorial, onSaved, manual=false }: { manual?:boolean; 
   }
   return <section className="wb-tutorial"><div className="wb-tutorial-heading"><div><h2>{manual?"GPT 快捷发货模板":"成品账号图文教程"}</h2><p>{manual?"仅在首次手动发货时按需选择。只填通用说明，图片上传后可通过链接访问，请先脱敏。":"保存一次，之后发送成品账号卡密时自动附在邮件中。"}</p></div><button type="button" onClick={() => { setEditing(!editing); setError(""); setNotice(""); }}>{editing ? "收起编辑" : manual ? (draft.updatedAt?"编辑模板":"创建模板") : draft.updatedAt ? "编辑教程" : "创建教程"}</button></div>
     {!editing && <div className="wb-tutorial-summary">{manual && !draft.updatedAt ? "尚未创建。可从使用提醒和售后说明开始编辑。" : draft.blocks.length ? `${draft.title} · ${draft.blocks.length} 段图文 · 最后更新 ${date(draft.updatedAt)}` : "还没有教程。可以添加文字和上传图片。"}</div>}
-    {editing && <form onSubmit={save}><label>{manual?"模板标题":"教程标题"}<input required maxLength={100} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
+    {editing && <form onSubmit={save} data-drag={dragging}
+      onChange={()=>setError("")}
+      onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();setDragging(true);}}}
+      onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false);}}
+      onDrop={e=>{e.preventDefault();setDragging(false);void upload(e.dataTransfer.files);}}
+      onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();void upload(e.clipboardData.files);}}}><label>{manual?"模板标题":"教程标题"}<input required maxLength={100} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
       {draft.blocks.map((block, index) => <div className="wb-tutorial-block" key={`${block.type}-${index}`}><div className="wb-tutorial-block-top"><strong>{block.type === "text" ? `文字 ${index + 1}` : `图片 ${index + 1}`}</strong><div><button type="button" aria-label="上移" disabled={index === 0} onClick={() => moveBlock(index, -1)}><ArrowUp size={15}/></button><button type="button" aria-label="下移" disabled={index === draft.blocks.length - 1} onClick={() => moveBlock(index, 1)}><ArrowDown size={15}/></button><button type="button" aria-label="删除段落" onClick={() => removeBlock(index)}><Trash2 size={15}/></button></div></div>
-        {block.type === "text" ? <textarea required rows={4} maxLength={2000} value={block.content} placeholder="输入操作步骤、注意事项…" onChange={event => replaceBlock(index, { type: "text", content: event.target.value })}/> : <><Image unoptimized src={block.url} width={500} height={300} alt={block.caption || `教程图片 ${index + 1}`}/><input aria-label={`图片 ${index + 1} 的说明`} maxLength={120} value={block.caption} placeholder="图片说明（选填）" onChange={event => replaceBlock(index, { ...block, caption: event.target.value })}/></>}
+        {block.type === "text" ? <textarea required rows={manual?10:6} maxLength={2000} value={block.content} placeholder="输入操作步骤、注意事项…" onChange={event => replaceBlock(index, { type: "text", content: event.target.value })}/> : <><Image unoptimized src={block.url} width={500} height={300} alt={block.caption || `教程图片 ${index + 1}`}/><input aria-label={`图片 ${index + 1} 的说明`} maxLength={120} value={block.caption} placeholder="图片说明（选填）" onChange={event => replaceBlock(index, { ...block, caption: event.target.value })}/></>}
       </div>)}
-      <div className="wb-tutorial-tools"><button type="button" onClick={() => setDraft(current => ({ ...current, blocks: [...current.blocks, { type: "text", content: "" }] }))}>+ 添加文字</button><label><ImagePlus size={16}/>{uploading ? "上传中…" : "上传图片"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading} onChange={event => { void upload(event.target.files?.[0]); event.target.value = ""; }}/></label><button className="wb-primary" disabled={saving || uploading || !draft.title.trim()}>{saving ? "保存中…" : manual ? "保存模板" : "保存教程"}</button></div>
+      {previews.length>0 && <div role="status" className="wb-guide-previews">
+        {previews.map(url=><span key={url} style={{backgroundImage:`url("${url}")`}}/>)}正在上传 {previews.length} 张图片
+      </div>}
+      <div className="wb-tutorial-tools"><button type="button" disabled={saving||uploading} onClick={() => setDraft(current => ({ ...current, blocks: [...current.blocks, { type: "text", content: "" }] }))}>+ 添加文字</button><label className="wb-guide-drop"><ImagePlus size={16}/>{dragging?"松开添加图片":"拖入、粘贴或点击添加图片"}<input multiple type="file" accept="image/png,image/jpeg,image/webp" disabled={saving||uploading} onChange={event => { void upload(event.target.files); event.target.value = ""; }}/></label><button className="wb-primary" disabled={saving || uploading || !draft.title.trim()}>{saving ? "保存中…" : manual ? "保存模板" : "保存教程"}</button></div>
     </form>}
     {error && <p className="wb-error" role="alert">{error}</p>}{notice && <p className="wb-tutorial-notice" role="status">{notice}</p>}
   </section>;

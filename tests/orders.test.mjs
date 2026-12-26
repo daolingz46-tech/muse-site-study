@@ -1682,6 +1682,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const draft={title:"模板测试",updatedAt:null,enabled:true,blocks:[{type:"text",content:"售后测试<内容>"},{type:"image",url:"https://musetoken.store/api/tutorial-images/"+randomUUID(),caption:"示例图"}]};
     assert.equal((await templateApi({...draft,title:"buyer@example.test"})).status,400);
     assert.equal((await templateApi({...draft,blocks:[]})).status,400);
+    assert.equal((await templateApi({...draft, title:"密码：测试值"})).status,400);
+    draft.blocks.push({type:"text",content:"邮箱：\n密码：  \n2FA 密钥：\n收件链接：\n----\n充值卡密：\n售后说明"});
     const first=(await templateApi(draft)).data.template;
     assert.deepEqual((await templateApi()).data.template,first);
     assert.equal((await templateApi(draft)).status,409);

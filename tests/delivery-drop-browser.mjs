@@ -8,7 +8,7 @@ try {
     const requests=[];
     let release;
     const gate=new Promise(resolve=>{release=resolve});
-    let sent, template=null;
+    let sent, template=null, imageCount=0;
     await page.route("**/*",async route=>{
       const req=route.request(),path=new URL(req.url()).pathname;
       if(!path.startsWith("/api/")){
@@ -17,6 +17,9 @@ try {
       }
       let json={};
       if(path.endsWith("/tutorial"))json={title:"测试",blocks:[],updatedAt:null};
+      if(path.endsWith("/tutorial-image")){
+        json={url:"https://store.test/api/tutorial-images/"+(++imageCount)};
+      }
       if(path.endsWith("/manual-template")){
         if(req.method()==="POST"){
           const body=req.postDataJSON();
@@ -46,6 +49,15 @@ try {
     const editor=page.locator(".wb-template-settings");
     await editor.getByText("创建模板").click();
     await editor.locator("textarea").first().fill("测试公开说明");
+    const area=editor.locator("textarea").first();
+    expect((await area.boundingBox()).height).toBeGreaterThanOrEqual(270);
+    await area.evaluate(el=>{
+      const dataTransfer=new DataTransfer();
+      for(const name of ["1.png","2.png"]) dataTransfer.items.add(new File(["mock"],name,{type:"image/png"}));
+      el.dispatchEvent(new DragEvent("drop",{dataTransfer,bubbles:true,cancelable:true}));
+    });
+    await expect(editor.locator(".wb-tutorial-block img")).toHaveCount(2);
+    await expect(area).toHaveValue("测试公开说明");
     await editor.getByText("保存模板").click();
     await editor.getByText("停用模板").click();
     await editor.getByText("启用模板").click();

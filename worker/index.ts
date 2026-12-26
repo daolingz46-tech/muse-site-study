@@ -1682,8 +1682,13 @@ async function saveManualTemplate(env: Env, input: Record<string,unknown>) {
   const title = str(input.title,100), blocks = validateTutorial(input.blocks);
   if (!title || !blocks.length || typeof input.enabled !== "boolean") throw new HttpError(400,"请填写模板标题和至少一段内容");
   const copy = [title,...blocks.map(b=>b.type==="text"?b.content:b.caption)].join("\n");
-  if (/(?:密码|卡密|验证码|2fa(?:\s*密钥)?|收件链接)\s*[:：]\s*\S|----|[\w.+-]+@[\w.-]+\.[a-z]+|[?&](?:key|token)=|\b[A-Z2-7]{24,}\b/i.test(copy))
-    throw new HttpError(400,"通用模板只能保存公开说明，请移除账号、密钥或订单信息");
+  // Check one field at a time. Empty labels and divider lines are common in instructions.
+  const sensitive = copy.split(/\r?\n/).some(line => {
+    const field = /(?:密码|卡密|验证码|2fa(?:\s*密钥)?|收件链接)\s*[:：]\s*(.*)$/i.exec(line)?.[1]?.trim();
+    if (field && !/^(?:[-_—…]+|待填(?:写)?|[【\[<{]待填(?:写)?[】\]>}])$/.test(field)) return true;
+    return /\S----\S|[\w.+-]+@[\w.-]+\.[a-z]+|[?&](?:key|token)=|\b[A-Z2-7]{24,}\b/i.test(line);
+  });
+  if (sensitive) throw new HttpError(400,"请将专属信息留空，只保存字段名称和通用说明");
   const updatedAt = Math.max(Date.now(), (current?.updatedAt ?? 0)+1);
   const data = JSON.stringify({enabled:input.enabled,blocks});
   const result = current
