@@ -1066,6 +1066,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
     await db.prepare("UPDATE orders SET paidAt=?,completedAt=? WHERE id=?").bind(Date.now()-3*86400000,Date.now()-3*86400000,orders[0].data.id).run();
     await db.prepare("UPDATE agent_ledger SET availableAt=? WHERE orderId=?").bind(Date.now()-86400000,orders[0].data.id).run();
     assert.equal((await call("/api/agent/balance",undefined,login.cookie)).data.availableCents,200);
+    assert.equal((await call("/api/admin/agent-delete",{id:created.data.id,status:"active",confirmed:true},session)).status,409);
+    assert.equal((await call("/api/agent/me",undefined,login.cookie)).status,200);
     const form=new FormData();form.set("method","alipay");form.set("expectedAgentId",created.data.id);form.set("image",new Blob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,0,0,0,0,0])],{type:"image/png"}),"code.png");
     // Exercise the ledger race with independent, already verified sessions.
     const authorize=async cookie=>{
@@ -2951,6 +2953,36 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const row=history.rows.find(r=>r.id===id);
       assert.equal(row.canResend,0);
       assert.equal((await review({...resend,mailAt:row.mailAt})).status,409);
+      const remove="/api/admin/agent-delete";
+      const deletion={id:me.id,status:"active",confirmed:true};
+      assert.equal((await call(remove,deletion,member.cookie)).status,401);
+      assert.equal((await call(remove,{...deletion,confirmed:false},owner)).status,400);
+      assert.equal((await call(remove,{...deletion,status:"disabled"},owner)).status,409);
+      assert.equal((await call(remove,deletion,owner)).status,200);
+      assert.equal((await call(remove,deletion,owner)).status,404);
+      assert.equal((await call("/api/agent/me",undefined,member.cookie)).status,401);
+      assert.equal((await call("/api/referral?code="+queue.rows[0].referralCode)).data.valid,false);
+      const directory=(await call("/api/admin/agents",undefined,owner)).data;
+      assert.equal(directory.canDelete,true);
+      assert.ok(!directory.agents.some(a=>a.id===me.id));
+      assert.equal((await call("/api/admin/agent-status",{id:me.id,status:"active"},owner)).status,404);
+      assert.equal((await call("/api/admin/agent-reset",{id:me.id,password:randomUUID()},owner)).status,404);
+      assert.equal(await database.prepare("SELECT agentId FROM agent_email WHERE agentId=?").bind(me.id).first(),null);
+      assert.equal((await database.prepare("SELECT COUNT(*) n FROM agent_audit WHERE agentId=? AND action='owner_delete'").bind(me.id).first()).n,1);
+      const archived=(await call(list+"?filter=all",undefined,owner)).data.rows.find(r=>r.id===id);
+      assert.ok(archived.removedAt && !archived.canResend);
+      const nextId=randomUUID();
+      assert.equal((await call(submit,{...entry,id:nextId})).status,200);
+      assert.equal((await review({...create,id:nextId})).status,200);
+      const leader=randomUUID(),child=randomUUID();
+      for(const key of [leader,child])await database.prepare("INSERT INTO agents VALUES(?,?,?,'disabled',?)").bind(key,"sample",randomUUID().replaceAll("-",""),Date.now()).run();
+      await database.prepare("INSERT INTO agent_partners VALUES(?,?)").bind(leader,Date.now()).run();
+      await database.prepare("INSERT INTO agent_team VALUES(?,?)").bind(child,leader).run();
+      const erase=id=>call(remove,{id,status:"disabled",confirmed:true},owner);
+      assert.equal((await erase(leader)).status,409);
+      assert.equal((await erase(child)).status,200);
+      assert.equal((await erase(leader)).status,200);
+      assert.equal((await call("/api/admin/agent-status",{id:child,status:"active"},owner)).status,404);
     } finally {
       deliveryFailure=false;
       await database.prepare("DELETE FROM rate_limits").run();
@@ -3002,7 +3034,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const other=await buy({email:"other@example.test"});
     assert.equal(other.credit.agentId,parent.id);
     assert.equal(other.trace,null);
-    const approved=await database.prepare("SELECT p.email,a.referralCode FROM partner_applications p JOIN agents a ON a.id=p.memberId WHERE p.status='approved'").first();
+    const approved=await database.prepare("SELECT p.email,a.referralCode FROM partner_applications p JOIN agents a ON a.id=p.memberId WHERE p.status='approved' AND p.removedAt IS NULL").first();
     assert.equal((await buy(approved)).trace.reason,"email");
     const key=randomUUID();
     const signed=(await call("/api/admin/agent-create",{name:"本人测试",password:key},owner)).data;

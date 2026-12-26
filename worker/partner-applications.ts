@@ -31,7 +31,7 @@ export async function listApplications(db:D1Database, url:URL) {
   const cutoff = Date.now()-retryDelay;
   const args = filter==="open" ? [cutoff] : filter==="all" ? [] : [filter];
   const rows = await db.prepare(`SELECT p.id,p.kind,p.email,p.applicant,p.channel,p.intro,p.createdAt,p.status,p.reviewedAt,
-      p.mailState,p.mailAt,a.name,a.referralCode,b.name AS parentName,
+      p.removedAt,p.mailState,p.mailAt,a.name,a.referralCode,b.name AS parentName,
       CASE WHEN p.status='approved' AND (p.mailState!='sending' OR p.mailAt<=?) AND ${canReplace}
         THEN 1 ELSE 0 END AS canResend,
       EXISTS(SELECT 1 FROM agent_phones ph JOIN agent_credentials c ON ph.agentId=c.agentId AND ph.salt=c.salt

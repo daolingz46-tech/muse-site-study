@@ -7,6 +7,7 @@ import { DeskFeedback } from "./WorkspaceView";
 import "./partner-applications.css";
 
 type Application = {
+  removedAt?:number|null;
   id:string; kind:"promotion"|"api"; applicant:string; channel:string; intro:string; email:string;
   status:"pending"|"handled"|"approved"|"rejected"; createdAt:number; reviewedAt:number|null;
   name:string|null; parentName:string|null; referralCode:string|null; mailAt:number|null;
@@ -20,6 +21,7 @@ const filters=[["open","待处理"],["promotion","推广合作"],["api","API 接
 const timestamp = new Intl.DateTimeFormat("zh-CN",{dateStyle:"short",timeStyle:"short",timeZone:"Asia/Shanghai"});
 
 function statusText(row:Application) {
+  if(row.removedAt)return "代理已删除";
   if (row.status==="approved") {
     if (row.bound) return "已验证";
     if (row.mailState==="sent") return "已开通 · 已发送";
