@@ -1263,13 +1263,13 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.match(old.details.join(" "),/邀请 30 人.*300 亿.*封号可补/);
         assert.equal(old.available,true);
       }
-      await teamContext.test("两级同步库存，优先使用本店卡密，关闭上游后不报有货",async()=>{
+      await teamContext.test("两级代理跟随店主手动销售状态，不受零库存、缺货或关闭上游影响",async()=>{
         const stock=async auth=>{
           const r=await call("/api/agent/estimates?stock=1",undefined,auth);
           assert.equal(r.status,200);
           assert.doesNotMatch(JSON.stringify(r.data),/costCents|supplier|rateBps|quoteCents/);
           const statuses=Object.fromEntries(r.data.items.map(i=>[i.productKey,i.stockStatus]));
-          assert.equal(statuses.museOld,"manual");
+          assert.equal(statuses.museOld,"available");
           return statuses["gpt:codexPhone"];
         };
         const toggle=enabled=>call("/api/admin/product-supply",{key:"codexPhone",action:"upstream",enabled},session);
@@ -1277,7 +1277,24 @@ test("订单、收款核实和交付的数据库流程", async t => {
         try {
           assert.equal(await stock(login.cookie),"available");
           leadxusAvailable=false;
-          assert.equal(await stock(child.cookie),"soldOut");
+          const plusKey="vietnamPlus30";
+          const plusState=state=>call("/api/admin/product-sale-state",{key:plusKey,state},session);
+          for (const state of ["normal","soldOut","paused","normal"]) {
+            assert.equal((await plusState(state)).status,200);
+            const expected=state==="normal"?"available":state;
+            for(const auth of [login.cookie,child.cookie]){
+              for(const path of ["prices","estimates?stock=1"]){
+                const response=await call("/api/agent/"+path,undefined,auth);
+                assert.equal(response.status,200);
+                const item=response.data.items.find(p=>p.productKey==="gpt:"+plusKey);
+                assert.equal(item.stockStatus,expected);
+                if(path==="prices")assert.equal(item.available,state==="normal");
+              }
+            }
+            const team=(await call("/api/agent/team",undefined,login.cookie)).data;
+            assert.equal(team.products.find(p=>p.productKey==="gpt:"+plusKey).stockStatus,expected);
+          }
+          assert.equal(await stock(child.cookie),"available");
           await db.prepare("INSERT INTO inventory_cards(id,product,tradeNo,card,cardHash,createdAt) VALUES(?,'owner:codexPhone',?,?,?,?)").bind(id,id,id,id,Date.now()).run();
           assert.equal(await stock(child.cookie),"available");
           // Keep this stock scenario independent of the earnings tests' per-minute quota.
@@ -1293,7 +1310,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
           await db.prepare("DELETE FROM inventory_cards WHERE id=?").bind(id).run();
           leadxusAvailable=true;
           assert.equal((await toggle(false)).status,200);
-          assert.equal(await stock(login.cookie),"soldOut");
+          assert.equal(await stock(login.cookie),"available");
         } finally {
           leadxusAvailable=true;
           await db.prepare("DELETE FROM inventory_cards WHERE id=?").bind(id).run();

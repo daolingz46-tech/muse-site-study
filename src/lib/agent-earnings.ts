@@ -6,12 +6,10 @@ export function memberShare(pool: number, mode: ShareMode, value: number, quanti
 }
 
 export const stockLabels = {
-  available:"有货",
-  soldOut:"售罄",
+  available:"正常销售",
+  soldOut:"已售罄",
   paused:"暂停销售",
-  manual:"无现货 · 需确认",
-  recharge:"手工充值",
-  unknown:"库存待核实",
+  unknown:"销售状态待确认",
 };
 export type StockStatus = keyof typeof stockLabels;
 
@@ -31,6 +29,7 @@ export type AgentPrice = {
   name: string;
   priceCents: number;
   category: string;
+  stockStatus?: StockStatus;
   available?: boolean;
   details?: readonly string[];
   commissionCents: number | null;

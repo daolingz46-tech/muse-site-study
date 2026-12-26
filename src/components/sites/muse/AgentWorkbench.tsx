@@ -161,7 +161,7 @@ type TeamData = {
   agentId:string;
   members:(Agent & {status:string})[];
   rules:TeamRule[];
-  products:Pick<AgentPrice,"name"|"priceCents"|"productKey">[];
+  products:Pick<AgentPrice,"name"|"priceCents"|"productKey"|"stockStatus">[];
 };
 
 const estimateLabels = {provisional:"暂定成本",quote:"当前报价",stock:"库存均价",history:"历史采购价",fixed:"固定佣金",missing:"暂无法估算"};
@@ -220,7 +220,7 @@ function TeamRuleEditor({product:p,rule,estimate,status,busy,submit,preview,savi
   const pool=estimate?.cents ?? (/^\d{1,7}(\.\d{1,2})?$/.test(trial)?Math.round(Number(trial)*100):null);
   const share=pool==null || (!valid && (input || changed))?null:memberShare(pool,mode,value);
   const saved=pool!=null && rule?memberShare(pool,rule.mode,rule.value):0;
-  const item=<div><strong>{p.name}</strong> <Availability state={estimate?.stockStatus}/><p>售价 {money(p.priceCents)} · {rule?"已设 "+(rule.mode==="fixed"?money(rule.value)+"/件":rule.value/100+"%"):"未设置"}</p></div>;
+  const item=<div><strong>{p.name}</strong> <Availability state={estimate?.stockStatus ?? p.stockStatus}/><p>售价 {money(p.priceCents)} · {rule?"已设 "+(rule.mode==="fixed"?money(rule.value)+"/件":rule.value/100+"%"):"未设置"}</p></div>;
   if (!editing || preview!==null) {
     const amount=estimate?.cents;
     const give=amount==null?null:preview===null?saved:memberShare(amount,"percent",preview);
@@ -504,7 +504,7 @@ function TeamManager({agentId}:{agentId:string}) {
       </div>
       {ruleQuery && !data.products.some(p=>p.name.toLowerCase().includes(ruleQuery.trim().toLowerCase())) &&
         <p>没有匹配商品 <button type="button" className="desk-reset" onClick={()=>setRuleQuery("")}>查看全部</button></p>}
-      <p className="agent-hint">未设置时佣金全归你。二级佣金由你支付。库存每 30 秒刷新。</p>
+      <p className="agent-hint">未设置时佣金全归你。二级佣金由你支付。销售状态每 30 秒刷新。</p>
       {data.products.map(p=>{
         const rule=memberRules.get(p.productKey);
         return <div hidden={!p.name.toLowerCase().includes(ruleQuery.trim().toLowerCase())} key={p.productKey}><TeamRuleEditor key={[member.id,p.productKey,rule?.mode,rule?.value].join(":")} saving={pending===p.productKey} justSaved={savedKey===p.productKey}
@@ -581,7 +581,7 @@ function AgentCatalog({agent}:{agent:Agent}) {
   const categories=Array.from(new Set(prices?.map(p=>p.category)));
   const currentCategory=categories.includes(category)?category:"";
   const states=new Map(estimates.items.map(p=>[p.productKey,p.stockStatus]));
-  const stockOf=(item:AgentPrice)=>states.get(item.productKey) ?? (item.available!=null ? (item.available?"available":"soldOut") : undefined);
+  const stockOf=(item:AgentPrice)=>item.stockStatus ?? states.get(item.productKey);
   const matchesStock=(item:AgentPrice)=>{
     const state=stockOf(item);
     if(availability==="available") return state==="available";
@@ -613,7 +613,7 @@ function AgentCatalog({agent}:{agent:Agent}) {
     </div>
     {channel && !selected && team && <p role="status" className="agent-error">原选择的二级代理已不可用，当前显示本人直推收益。</p>}
     <div className="desk-catalog-note">
-      <span>库存每 30 秒更新，售罄或暂停时请暂停推广。</span>
+      <span>销售状态与店主设置同步，售罄或暂停时请暂停推广。</span>
       <details><summary>收益怎么算？</summary>
         <p>{member ? "一级代理向你结算，分成最多为一级本单佣金。"
           : selected ? "店铺将总佣金结给你。你支付二级分成后，剩余金额归你。未设分成时全部归你。"
@@ -626,9 +626,9 @@ function AgentCatalog({agent}:{agent:Agent}) {
         <option value="">全部分类</option>
         {categories.map(c=><option key={c}>{c}</option>)}
       </select>
-      <select aria-label="库存筛选" value={availability} onChange={e=>setAvailability(e.target.value)}>
-        <option value="">全部库存</option><option value="available">仅看有货</option>
-        <option value="soldOut">售罄或暂停</option><option value="confirm">手工或待核实</option>
+      <select aria-label="销售状态筛选" value={availability} onChange={e=>setAvailability(e.target.value)}>
+        <option value="">全部销售状态</option><option value="available">正常销售</option>
+        <option value="soldOut">售罄或暂停</option><option value="confirm">状态待确认</option>
       </select>
       <button type="button" className="agent-secondary" aria-pressed={byIncome} onClick={()=>setByIncome(v=>!v)}>收益从高到低</button>
     </div>
@@ -638,8 +638,8 @@ function AgentCatalog({agent}:{agent:Agent}) {
     </div>}
     {failed && <p className="agent-error" role="alert">商品同步失败，{prices?"当前为上次读取的价格和规则。":"请稍后重试。"} <button className="desk-reset" type="button" onClick={()=>setRetry(v=>v+1)}>重新加载</button></p>}
     {!prices && !failed && <p role="status">正在读取商品…</p>}
-    {prices && estimates.status==="估算暂不可用" && <p className="agent-error" role="alert">部分库存和收益暂时无法核实。<button className="desk-reset" type="button" onClick={()=>setRetry(v=>v+1)}>重新查询</button></p>}
-    {prices && !rows.length && <div className="agent-empty">{!prices.length ? "暂无推广商品" : availability && !estimates.items.length ? "库存尚未核实，请稍候" : "没有匹配的商品"}</div>}
+    {prices && estimates.status==="估算暂不可用" && <p className="agent-error" role="alert">收益暂时无法估算。<button className="desk-reset" type="button" onClick={()=>setRetry(v=>v+1)}>重新查询</button></p>}
+    {prices && !rows.length && <div className="agent-empty">{!prices.length ? "暂无推广商品" : availability && !estimates.items.length ? "销售状态更新中，请稍候" : "没有匹配的商品"}</div>}
     {!!rows.length && <table className="catalog-list" data-team={!!selected} aria-label="商品单件佣金">
       <thead><tr>
         <th scope="col">商品</th><th scope="col">售价</th><th scope="col">{selected?"总佣金":"分佣规则"}</th>
