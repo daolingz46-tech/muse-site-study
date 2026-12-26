@@ -248,10 +248,18 @@ export function Workbench() {
   const [mailNote,setMailNote] = useState("");
   const [mailOrder, setMailOrder] = useState<AdminOrder | null>(null), [card, setCard] = useState(""), [includeTutorial, setIncludeTutorial] = useState(true);
   const [mailSources, setMailSources] = useState<{goodsNo: string; instructions: string}[]>([]);
+  const [ledger,setLedger]=useState<PlusLedger|null>(null);
+  const [ledgerBusy,setLedgerBusy]=useState(false);
+  const [guideLoading,setGuideLoading]=useState(false);
+  const [extraCost,setExtraCost]=useState("");
+  const stockIds=ledger?.items.map(item=>item.id).join(",") || "";
+  const stockCost=ledger?.items.reduce((sum,item)=>sum+item.cost,0) ?? 0;
+  const extraCents=parseCost(extraCost);
   const [quickGuide,setQuickGuide] = useState<ManualTemplate|null>(null);
-  const [useGuide,setUseGuide] = useState(false);
+  const [guideChoice,setUseGuide] = useState<boolean|null>(null);
   const [guideError,setGuideError] = useState(false);
   const [mailGoodsNo, setMailGoodsNo] = useState(""), [mailInstructions, setMailInstructions] = useState("");
+  const useGuide=guideChoice ?? (!!stockIds && !!quickGuide && !mailGoodsNo);
   const [externalOrder, setExternalOrder] = useState<AdminOrder | null>(null), [externalNote, setExternalNote] = useState(""), [externalChecked, setExternalChecked] = useState(false), [externalBusy, setExternalBusy] = useState(false), [externalError, setExternalError] = useState("");
   const externalDialog = useRef<HTMLDialogElement>(null);
   const [costOrder,setCostOrder]=useState<AdminOrder|null>(null), [costGoods,setCostGoods]=useState(""), [costSupplier,setCostSupplier]=useState(""), [costValue,setCostValue]=useState(""), [costError,setCostError]=useState(""), [costBusy,setCostBusy]=useState(false);
@@ -492,10 +500,16 @@ export function Workbench() {
     mailDialog.current?.showModal();
     // Discard responses for any dialog that was closed or replaced.
     let active = true;
+    if(mailOrder.supplierPlan==="vietnamPlus30" && mailOrder.status!=="complete"){
+      void api("plus-stock?id="+encodeURIComponent(mailOrder.id)).then(data=>{
+        if(active) setLedger(data);
+      }).catch(()=>{if(active)setMailError("备货读取失败，请重新打开订单核对");})
+        .finally(()=>{if(active)setLedgerBusy(false);});
+    }
     if (mailOrder.product==="gpt" && mailOrder.status!=="complete") {
       void api("manual-template").then(data=>{
         if (active && data?.template?.enabled) setQuickGuide(data.template);
-      }).catch(()=>{ if(active) setGuideError(true); });
+      }).catch(()=>{ if(active) setGuideError(true); }).finally(()=>{if(active)setGuideLoading(false);});
     }
     void api("delivery-files?orderId=" + encodeURIComponent(mailOrder.id)).then((data: {
       sourceNote?:string; files: DeliveryFile[]; sources?: { goodsNo: string; instructions: string }[];
@@ -624,7 +638,9 @@ export function Workbench() {
   function open(order: AdminOrder) { setSelected(order); setChecked(false); setReference(""); setDelivery({ email: "", password: "", codeUrl: "" }); setActionError(""); }
   function openMail(order: AdminOrder) {
     setMailNote("");
-    setQuickGuide(null); setUseGuide(false); setGuideError(false);
+    setGuideLoading(order.supplierPlan==="vietnamPlus30" && order.status!=="complete");
+    setLedger(null);setExtraCost("");setLedgerBusy(order.supplierPlan==="vietnamPlus30" && order.status!=="complete");
+    setQuickGuide(null); setUseGuide(null); setGuideError(false);
     setDraggingFiles(false);setMailOrder(order); setConfirmFollowup(false); setCard(""); setIncludeTutorial(order.supplierPlan !== "muse310"); setMailError(""); setMailFiles([]); setSelectedFileIds([]);
     setMailSources([]); setMailGoodsNo(""); setMailInstructions("");
     setLoadingMailFiles(true);
@@ -639,8 +655,18 @@ export function Workbench() {
     } catch (cause) { setExternalError(cause instanceof Error ? cause.message : "确认结果不明，请刷新订单核查"); }
     finally { setExternalBusy(false); }
   }
-  const changingMail = mailBusy || uploadingFile || removingFile;
-  const mailPending = changingMail || loadingMailFiles;
+  const changingMail = mailBusy || uploadingFile || removingFile || ledgerBusy;
+  const mailPending = changingMail || loadingMailFiles || guideLoading;
+  async function changeReservation(action:"reserve"|"release"){
+    if(!mailOrder || mailPending) return;
+    if(action==="release" && !window.confirm("确认本单没有使用这些库存？释放后可分给其他订单。")) return;
+    setLedgerBusy(true); setMailError("");
+    try {
+      setLedger(await api("plus-stock",{id:mailOrder.id,action}));
+      setExtraCost("");
+    } catch(e) {setMailError(e instanceof Error?e.message:"修改预留失败");}
+    finally {setLedgerBusy(false);}
+  }
   function addMailFiles(fileList: FileList | null) {
     if (!mailOrder || !fileList?.length || mailBusy || removingFile) return;
     const files=Array.from(fileList);
@@ -710,13 +736,14 @@ export function Workbench() {
   async function sendDelivery(event: FormEvent) {
     event.preventDefault(); if (!mailOrder || mailPending || uploads.current.length) return;
     if (mailOrder.status === "complete" && !confirmFollowup) { setMailError("请先勾选确认补发"); return; }
+    if(stockIds && extraCents===null){setMailError("请填写代充总成本，最多两位小数");return;}
     setMailBusy(true); setMailError("");
     try {
-      const response = await api("send-delivery", { id: mailOrder.id, card, templateVersion: useGuide && !mailGoodsNo ? quickGuide?.updatedAt : undefined, includeTutorial, fileIds: selectedFileIds, freeText: !mailGoodsNo && mailOrder.status !== "complete" && mailOrder.product !== "muse", goodsNo: mailGoodsNo, instructions: mailInstructions, confirmResend:mailOrder.status === "complete" && confirmFollowup });
+      const response = await api("send-delivery", { id: mailOrder.id, card, ...(stockIds?{stockIds,extraCost:extraCents}:{}), templateVersion: useGuide && !mailGoodsNo ? quickGuide?.updatedAt : undefined, includeTutorial, fileIds: selectedFileIds, freeText: !mailGoodsNo && mailOrder.status !== "complete" && mailOrder.product !== "muse", goodsNo: mailGoodsNo, instructions: mailInstructions, confirmResend:mailOrder.status === "complete" && confirmFollowup });
       if (!response?.ok) throw new Error("邮件发送失败");
       setMailSuccess({ code: mailOrder.code, to: mailRecipient });
       setAlert(`订单 ${mailOrder.code} 的邮件已发送到 ${mailRecipient}${mailOrder.status === "complete" ? "，可继续售后" : "，订单已交付"}`);
-      const finished=mailOrder, goods=mailGoodsNo; setCard(""); setMailOrder(null); mailDialog.current?.close(); await load(); if(finished.status !== "complete") openCost(finished,goods);
+      const finished=mailOrder, goods=mailGoodsNo; setCard(""); setMailOrder(null); mailDialog.current?.close(); await load(); if(finished.status !== "complete" && !stockIds) openCost(finished,goods);
     } catch (cause) { setMailError(cause instanceof Error ? cause.message : "邮件发送失败，请稍后重试"); }
     finally { setMailBusy(false); }
   }
@@ -999,6 +1026,7 @@ export function Workbench() {
     </div>
     <div hidden={section !== "goods"}>
     <WorkspaceView active={section==="goods"}>
+      <PlusStockPanel/>
       {stockFailed && <p className="wb-error" role="alert">商品同步失败。{catalog.length?"当前显示上次库存，请刷新后再操作。":"请点击刷新采购价重试。"}</p>}
       <GoodsPanel products={catalog} onSaleChanged={(key,saleState)=>setCatalog(rows=>rows.map(row=>row.key===key?{...row,saleState}:row))} inactive={inactive} other={otherBatches} prices={stockResults} busy={stockBusy}
         checked={stockCheckedAt} refresh={refreshStock} inspect={setChoiceKey}/>
@@ -1084,7 +1112,7 @@ export function Workbench() {
     {costOrder && <dialog ref={costDialog} className="wb-dialog wb-mail-dialog" onCancel={e=>{if(costBusy)e.preventDefault();else setCostOrder(null);}}><button type="button" className="wb-close" aria-label="关闭" disabled={costBusy} onClick={()=>setCostOrder(null)}><X size={18}/></button><form onSubmit={saveCost}><h2>补录采购成本 · 订单 {costOrder.code}</h2>{costOrder.costSource==="provisional" && <p>当前暂定总成本 ¥{formatMoney(costOrder.costCents!)}，保存后按实际成本记账。</p>}<p>只需填写含手续费的总成本。毛利分佣订单缺少成本时暂停结算。佣金入账后，修改成本不会追溯调整已入账佣金。</p><label>实际采购总成本（元）<input required inputMode="decimal" value={costValue} onChange={e=>setCostValue(e.target.value)} placeholder="包含手续费"/></label><label>货源商（选填）<input maxLength={100} value={costSupplier} onChange={e=>setCostSupplier(e.target.value)} placeholder="例如：货源商名称"/></label><label>商品编号（选填）<input maxLength={100} value={costGoods} onChange={e=>setCostGoods(e.target.value)} placeholder="例如 G12345678"/></label>{costError && <p role="alert" className="wb-error">{costError}</p>}<button className="wb-primary" disabled={costBusy}>{costBusy?"保存中…":"保存成本"}</button></form></dialog>}
     {externalOrder && <dialog ref={externalDialog} className="wb-dialog wb-mail-dialog" onCancel={e => { if (externalBusy) e.preventDefault(); else setExternalOrder(null); }} aria-labelledby="wb-external-title">
       <button type="button" className="wb-close" aria-label="关闭" disabled={externalBusy} onClick={() => setExternalOrder(null)}><X size={18}/></button>
-      <form onSubmit={confirmExternal}><h2 id="wb-external-title">确认已交付 · 订单 {externalOrder.code}</h2><p>{externalOrder.title}</p><p>客户邮箱：{externalOrder.product==="muse-token" ? externalOrder.contactEmail : externalOrder.target}</p><p>仅用于已通过“联系客户”或其他邮件交付的订单。请先检查发件箱及客户收件情况；此操作不会再次采购或发送邮件。</p>
+      <form onSubmit={confirmExternal}><h2 id="wb-external-title">确认已交付 · 订单 {externalOrder.code}</h2><p>{externalOrder.title}</p>{externalOrder.supplierPlan==="vietnamPlus30" && <p>本单如有预留，确认后将记为已用，请随后补录采购总成本。若未使用备货，请先在手动发货中释放预留。</p>}<p>客户邮箱：{externalOrder.product==="muse-token" ? externalOrder.contactEmail : externalOrder.target}</p><p>仅用于已通过“联系客户”或其他邮件交付的订单。请先检查发件箱及客户收件情况；此操作不会再次采购或发送邮件。</p>
         <label>核查备注<textarea required minLength={6} maxLength={500} rows={3} value={externalNote} onChange={e => setExternalNote(e.target.value)} placeholder="例如：已检查发件箱，客户确认收到商品。请勿填写密码或卡密。"/></label>
         <label className="wb-check"><input type="checkbox" required checked={externalChecked} onChange={e => setExternalChecked(e.target.checked)}/>我已核查，确认商品已交付给此客户</label>
         {externalError && <p className="wb-error" role="alert">{externalError}</p>}<button className="wb-primary" disabled={externalBusy || !externalChecked || externalNote.trim().length < 6}>{externalBusy ? "确认中…" : "确认完成，不重复发货"}</button>
@@ -1099,6 +1127,18 @@ export function Workbench() {
       <form onSubmit={sendDelivery}><p className="wb-mail-stage">邮件交付 · 订单码 {mailOrder.code}</p><h2 id="wb-mail-title">{mailOrder.status === "complete" ? "再次发送邮件" : "手动发货"}</h2><p>收件人：<button type="button" className="wb-copy-value" onClick={() => void copyOrderText(mailOrder,mailRecipient,"收件邮箱")}>{mailRecipient} <Copy size={13}/></button>{copyFeedback?.orderId === mailOrder.id && <small role="status">{copyFeedback.message}</small>}</p><p>{mailOrder.status === "complete" ? "这笔订单保持已交付状态，可再次发送卡密、教程或附件。" : "发送成功后订单标记为已交付，之后仍可再次发送。"}</p>
         {mailNote && <SourceNote note={mailNote} />}
         {mailOrder.supplierPlan === "muse310" && mailOrder.status !== "complete" && <p>请核对 16688 采购记录，粘贴 {mailOrder.quantity ?? 1} 份完整的绝版老号、接码网址、30 次 CDK 和兑换链接。请勿使用新号。邮件自动附带绝版号兑换说明。</p>}
+        {ledgerBusy && <p role="status">正在核对备货…</p>}
+        {ledger && (!!ledger.enabled || stockIds) && <div className="wb-quick-guide wb-plus-order">
+          <strong>Plus 备货 · 仅后台可见</strong>
+          {stockIds ? <>
+            <p>预留编号 {ledger.items.map(item=>stockCode(item.id)).join("、")} · 备货成本 ¥{formatMoney(stockCost)}</p>
+            <label>本单代充总成本（元）<input required inputMode="decimal" value={extraCost} disabled={mailBusy || ledgerBusy}
+              onChange={e=>setExtraCost(e.target.value)} placeholder="含手续费，随发货记账"/></label>
+            {extraCents!==null && <p>采购总成本 ¥{formatMoney(stockCost+extraCents)} · 分佣前毛利 ¥{formatMoney(mailOrder.amountCents-stockCost-extraCents)}</p>}
+            <button className="wb-action" type="button" disabled={mailPending} onClick={()=>void changeReservation("release")}>本单不用备货，释放预留</button>
+          </> : <p>本单未预留 · 可用 {ledger.available} 份
+            {ledger.available >= (mailOrder.quantity ?? 1) ? <button className="wb-action" type="button" disabled={mailPending} onClick={()=>void changeReservation("reserve")}>为本单预留</button> : " · 库存不足，可先补货或普通发货"}</p>}
+        </div>}
         {mailOrder.product==="gpt" && mailOrder.status!=="complete" && !mailGoodsNo &&
           (quickGuide ? <div className="wb-quick-guide">
             <label>快捷发货模板<select disabled={mailBusy} value={useGuide?"manual":""} onChange={e=>setUseGuide(!!e.target.value)}>
@@ -1149,6 +1189,62 @@ async function prepareTutorialImage(file: File): Promise<Blob> {
     }
     throw new Error("图片压缩后仍超过 700 KB，请换一张更小的图片");
   } finally { bitmap.close(); }
+}
+
+type PlusLedger={
+  firstId:number; lastId:number; enabled:number; available:number; reserved:number; used:number;
+  items:{id:number;cost:number;createdAt:number;code?:string;usedAt?:number;extra?:number}[];
+};
+function stockCode(id:number){return "P"+String(id).padStart(5,"0");}
+function parseCost(value:string){
+  const cents=Math.round(Number(value)*100);
+  return /^\d+(\.\d{1,2})?$/.test(value.trim()) && cents<=100000000 ? cents : null;
+}
+
+function PlusStockPanel(){
+  const [data,setData]=useState<PlusLedger|null>(null);
+  const [count,setCount]=useState(""),[price,setPrice]=useState("");
+  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const batch=useRef("");
+  const sync=useCallback(async(input?:Record<string,unknown>)=>{
+    setBusy(true);setMessage("");
+    try {
+      const result=await api("plus-stock",input) as PlusLedger;
+      setData(result);
+      if(input?.action==="add"){
+        setMessage(result.firstId ? "入库完成 · "+stockCode(result.firstId)+" 至 "+stockCode(result.lastId)+"，请在本地对应备货。" : "入库完成");
+        batch.current="";setCount("");setPrice("");
+      }
+    } catch(e){setMessage(e instanceof Error?e.message:"请刷新核对库存");}
+    finally {setBusy(false);}
+  },[]);
+  useEffect(()=>{void sync();},[sync]);
+  return <details className="wb-plus-stock">
+    <summary>GPT Plus · 手动备货 {data && <span>{data.enabled?"已启用":"已停用"} · 可用 {data.available} · 预留 {data.reserved} · 已用 {data.used}</span>}</summary>
+    <p>仅用于 30 天质保商品。系统生成编号，请在本地对应每份备货。核款后按编号从小到大整单预留，停用后保留已有预留。</p>
+    <div className="wb-tutorial-tools">
+      {data && <button type="button" disabled={busy} onClick={()=>void sync({action:"toggle",enabled:!data.enabled})}>{data.enabled?"停用自动预留":"启用自动预留"}</button>}
+      <button type="button" disabled={busy} onClick={()=>void sync()}>刷新库存</button>
+    </div>
+    {data && <form onSubmit={e=>{
+      e.preventDefault();if(busy)return;
+      const cost=parseCost(price);
+      if(cost===null || cost>1000000 || !/^\d+$/.test(count) || +count<1 || +count>500){setMessage("请填写 1 至 500 份及有效的单份成本");return;}
+      batch.current ||= crypto.randomUUID();
+      void sync({action:"add",count:+count,cost,batch:batch.current});
+    }}>
+      <label>入库份数<input required disabled={busy} inputMode="numeric" placeholder="1 至 500" value={count} onChange={e=>{batch.current="";setCount(e.target.value);}}/></label>
+      <label>单份成本（元）<input required disabled={busy} inputMode="decimal" placeholder="含手续费" value={price} onChange={e=>{batch.current="";setPrice(e.target.value);}}/></label>
+      <button className="wb-primary" disabled={busy}>批量入库</button>
+    </form>}
+    {message && <p role="status">{message}</p>}
+    {!!data?.items.length && <div className="wb-plus-list">
+      <small>优先展示预留，再显示最新编号，最多 500 条。代充总成本每单只记一次。</small>
+      {data.items.map(row=><div key={row.id}><strong>{stockCode(row.id)}</strong> <span>¥{formatMoney(row.cost)}</span>
+        <span>{row.usedAt?"已用":row.code?"预留":"可用"} {row.code} {row.extra!=null && " · 代充 ¥"+formatMoney(row.extra)}</span>
+        <small>{date(row.createdAt)} 入库</small></div>)}
+    </div>}
+  </details>;
 }
 
 function ManualTemplateSettings() {

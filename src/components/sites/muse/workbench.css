@@ -215,3 +215,15 @@
   .workbench .wb-template-settings .wb-tutorial-block textarea { padding:9px; }
   .wb-template-settings .wb-tutorial-heading { flex-wrap:wrap; }
 }
+
+.workbench .wb-plus-stock { background:white; color:#22344c; margin:12px 0; padding:16px; border:1px solid #dce3ec; border-radius:14px; }
+.wb-plus-stock summary { font-weight:700; cursor:pointer; }
+.wb-plus-stock summary span { display:inline-block; color:#136749; margin-left:8px; font-size:14px; }
+.wb-plus-stock p,.wb-plus-order p { font-size:14px; line-height:1.7; margin:10px 0; }
+.wb-plus-stock form { display:flex; flex-wrap:wrap; align-items:end; gap:12px; margin:16px 0; }
+.wb-plus-stock label { display:grid; font-size:14px; gap:6px; min-width:0; }
+.workbench .wb-plus-stock input { width:100%; padding:10px; border-radius:8px; border:1px solid #ced9e5; }
+.wb-plus-list { max-height:320px; overflow:auto; }
+.wb-plus-list>div { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; padding:10px 0; border-bottom:1px solid #eee; }
+.wb-plus-list small { color:#53657b; margin-left:auto; }
+.wb-plus-order { overflow-wrap:anywhere; }

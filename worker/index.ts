@@ -640,6 +640,7 @@ async function syncVibePayOrder(
           .bind(row.id, checkedAt),
         env.DB.prepare("UPDATE order_vibe_pay SET decision='ALLOW',confirmedAt=COALESCE(confirmedAt,?),lastCheckedAt=?,updatedAt=? WHERE orderId=?")
           .bind(checkedAt, checkedAt, checkedAt, row.id),
+        ...(row.supplierPlan==="vietnamPlus30" ? [reservePlus(env,row.id)] : []),
       ]);
       const updated = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>();
       if (orderUpdate.meta.changes) {
@@ -1662,6 +1663,61 @@ async function fulfillmentInventoryProducts(env: Env, order: Row): Promise<strin
   return costs.map(item=>item.product);
 }
 
+// Opaque inventory numbers only. Reserve a whole order or nothing in the payment transaction.
+function reservePlus(env:Env,id:string) {
+  return env.DB.prepare(`WITH target AS (
+    SELECT quantity FROM orders WHERE id=?1 AND product='gpt' AND supplierPlan='vietnamPlus30'
+      AND status='processing' AND paidAt IS NOT NULL AND quantity>0
+      AND (SELECT enabled FROM plus_stock_settings WHERE id=1)=1
+      AND NOT EXISTS(SELECT 1 FROM plus_stock WHERE orderId=?1)
+      AND NOT EXISTS(SELECT 1 FROM delivery_emails WHERE orderId=?1)
+      AND NOT EXISTS(SELECT 1 FROM supplier_fulfillment WHERE orderId=?1)
+  ), candidates AS MATERIALIZED (
+    SELECT id FROM plus_stock WHERE orderId IS NULL ORDER BY id LIMIT COALESCE((SELECT quantity FROM target),0)
+  )
+  UPDATE plus_stock SET orderId=?1 WHERE id IN (SELECT id FROM candidates)
+    AND (SELECT COUNT(*) FROM candidates)=(SELECT quantity FROM target)`).bind(id);
+}
+
+function releasePlus(env:Env,id:string) {
+  return env.DB.prepare("UPDATE plus_stock SET orderId=NULL WHERE orderId=? AND usedAt IS NULL").bind(id);
+}
+
+async function plusStock(env:Env,request:Request,owner:boolean) {
+  const input = request.method==="POST" ? await body(request) : null;
+  const id=str(input?.id ?? new URL(request.url).searchParams.get("id"),64);
+  if (!owner && (!id || input)) throw new HttpError(403,"仅店主可管理备货");
+  if(input){
+    if(input.action==="toggle" && typeof input.enabled==="boolean"){
+      await env.DB.prepare("UPDATE plus_stock_settings SET enabled=? WHERE id=1").bind(+input.enabled).run();
+    } else if(input.action==="add"){
+      const count=Number(input.count),cost=Number(input.cost),batch=str(input.batch,36);
+      if(!Number.isInteger(input.count)||count<1||count>500||!Number.isInteger(input.cost)||cost<0||cost>1000000||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(batch))
+        throw new HttpError(400,"请核对数量和单份成本");
+      await env.DB.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<?)
+        INSERT INTO plus_stock(batch,position,cost,createdAt)
+        SELECT ?,n,?,? FROM seq WHERE NOT EXISTS(SELECT 1 FROM plus_stock WHERE batch=?)`)
+        .bind(count,batch,cost,Date.now(),batch).run();
+    } else if(input.action==="reserve" && id){
+      await reservePlus(env,id).run();
+    } else if(input.action==="release" && id){
+      const result=await env.DB.prepare(`UPDATE plus_stock SET orderId=NULL WHERE orderId=?1 AND usedAt IS NULL
+        AND NOT EXISTS(SELECT 1 FROM delivery_emails WHERE orderId=?1)`).bind(id).run();
+      if(!result.meta.changes) throw new HttpError(409,"预留已变更或邮件已进入发送流程，请先核查");
+    } else throw new HttpError(400,"备货操作无效");
+  }
+  const summary=await env.DB.prepare(`SELECT (SELECT enabled FROM plus_stock_settings WHERE id=1) AS enabled,
+    COUNT(*) FILTER(WHERE orderId IS NULL) AS available,
+    COUNT(*) FILTER(WHERE orderId IS NOT NULL AND usedAt IS NULL) AS reserved, COUNT(usedAt) AS used FROM plus_stock`).first();
+  const rows=id
+    ? await env.DB.prepare("SELECT id,cost FROM plus_stock WHERE orderId=? AND usedAt IS NULL ORDER BY id").bind(id).all()
+    : await env.DB.prepare(`SELECT s.id,s.cost,s.createdAt,s.usedAt,s.extra,o.code FROM plus_stock s LEFT JOIN orders o ON o.id=s.orderId
+        ORDER BY (s.orderId IS NOT NULL AND s.usedAt IS NULL) DESC,s.id DESC LIMIT 500`).all();
+  if(input?.action==="reserve" && !rows.results.length) throw new HttpError(409,"未能整单预留，请核对库存、开关和订单状态");
+  const range=input?.action==="add" ? await env.DB.prepare("SELECT MIN(id) AS firstId,MAX(id) AS lastId FROM plus_stock WHERE batch=?").bind(input.batch).first() : null;
+  return json({...summary,...range,items:rows.results});
+}
+
 async function manualTemplate(env: Env) {
   const row = await env.DB.prepare("SELECT title,blocks,updatedAt FROM tutorials WHERE id='gpt-manual'")
     .first<{title:string; blocks:string; updatedAt:number}>();
@@ -1757,13 +1813,25 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
   const support=await emailSupport(env,order.id);
   const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: card || "请查看下方教程或附件。", includeMuseRebindGuide: order.product === "muse", preserveCard: freeText || order.supplierPlan === muse310.id || order.quantity > 1, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份。` : "", support ? instructions.replaceAll("联系店主","联系售后") : instructions].filter(Boolean).join("\n"), extraHtml: guide && blocks.length ? `<h3>${escapeHtml(guide.title)}</h3>${tutorialHtml}` : "", extraText: guide && blocks.length ? `${guide.title}\n${tutorialText}` : "" });
   const previous = await env.DB.prepare("SELECT status FROM delivery_emails WHERE orderId=?").bind(order.id).first<{ status: string }>();
+  const plus = !resend && order.supplierPlan==="vietnamPlus30";
+  const reserved = plus ? (await env.DB.prepare("SELECT id,cost FROM plus_stock WHERE orderId=? AND usedAt IS NULL ORDER BY id")
+    .bind(id).all<{id:number;cost:number}>()).results : [];
+  const stockIds = reserved.map(item=>item.id).join(",");
+  const extra = Number(input.extraCost);
+  const total = reserved.reduce((sum,item)=>sum+item.cost,0)+extra;
+  if (plus && stockIds !== (input.stockIds ?? "")) throw new HttpError(409,"预留编号已变化，请重新打开订单核对");
+  if (reserved.length && (reserved.length!==order.quantity || !Number.isSafeInteger(input.extraCost) || extra<0 || total>100000000))
+    throw new HttpError(400,"请核对预留份数并填写本单代充总成本");
   const claimed = resend && previous
     ? await env.DB.prepare("UPDATE delivery_emails SET status='sending' WHERE orderId=? AND status IN ('sent','external','unknown')").bind(order.id).run()
     : resend
       ? await env.DB.prepare("INSERT OR IGNORE INTO delivery_emails(orderId,status,createdAt) VALUES(?,'sending',?)").bind(order.id, Date.now()).run()
       : await env.DB.prepare(`INSERT OR IGNORE INTO delivery_emails(orderId,status,createdAt)
           SELECT id,'sending',? FROM orders WHERE id=? AND status='processing'
-          AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id)`).bind(Date.now(), order.id).run();
+          AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id)
+          AND (?=0 OR COALESCE((SELECT group_concat(id,',') FROM
+            (SELECT id FROM plus_stock WHERE orderId=? AND usedAt IS NULL ORDER BY id)),'')=?)`)
+            .bind(Date.now(), order.id,+plus,id,stockIds).run();
   if (!claimed.meta.changes) throw new HttpError(409, "已有采购、发货或待核查记录，请先核查订单和发件箱，勿重复发货");
   const historyId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sending',?)").bind(historyId, order.id, text, Date.now()).run();
@@ -1779,6 +1847,14 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
     env.DB.prepare("UPDATE delivery_emails SET status='sent',sentAt=?,sendCount=sendCount+1 WHERE orderId=? AND status='sending'").bind(now, order.id),
     env.DB.prepare("UPDATE orders SET status='complete',stockIssue=0,completedAt=COALESCE(completedAt,?),delivery=?,updatedAt=? WHERE id=? AND status IN ('processing','complete')").bind(now, JSON.stringify({ method: "email", sentAt: now }), now, order.id),
     env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,?,?)").bind(order.id, resend ? "email_redelivery" : "email_delivery", now),
+    ...(reserved.length ? [
+      env.DB.prepare("UPDATE plus_stock SET usedAt=?,extra=CASE WHEN id=? THEN ? END WHERE orderId=? AND usedAt IS NULL")
+        .bind(now,reserved[0].id,extra,id),
+      env.DB.prepare(`INSERT INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt)
+        VALUES(?,'vietnamPlus30','备货及代充',?,'manual',?)
+        ON CONFLICT(orderId) DO UPDATE SET goodsNo=excluded.goodsNo,supplierName=excluded.supplierName,
+        costCents=excluded.costCents,source=excluded.source,updatedAt=excluded.updatedAt`).bind(id,total,now),
+    ] : []),
   ]);
   return json({ ok: true, sentAt: now, to: recipient, resent: resend || Boolean(previous) });
 }
@@ -1826,6 +1902,7 @@ async function updateAdminOrder(env: Env, input: Record<string, unknown>, requir
     const result = await env.DB.batch([
       env.DB.prepare(sql).bind(...args),
       env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,?,? WHERE changes()=1").bind(row.id, String(input.action), now),
+        ...(row.supplierPlan==="vietnamPlus30" && input.action==="confirm" ? [reservePlus(env,row.id)] : []),
     ]);
     if (!result[0].meta.changes && row.christmasGift && input.action === "confirm")
       throw new HttpError(409, "订单或圣诞名额已变化，请刷新核对。若为超时到账，请联系买家处理。");
@@ -2321,6 +2398,7 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
     env.DB.prepare("UPDATE supplier_fulfillment SET state='sent',updatedAt=? WHERE orderId=? AND state='sending'").bind(now, id),
     env.DB.prepare("UPDATE orders SET status='complete',completedAt=?,delivery=?,updatedAt=? WHERE id=? AND status='processing'").bind(now, JSON.stringify({ method: "email", sentAt: now }), now, id),
     env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,'supplier_delivery',?)").bind(id, now),
+    releasePlus(env,id),
   ]);
   return json({ ok: true });
 }
@@ -3183,6 +3261,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     const saved = await saveSiteAnnouncement(env.DB, await body(request));
     return json({ ok: true, announcement: saved });
   }
+  if(path==="/api/admin/plus-stock" && ["GET","POST"].includes(request.method)) return plusStock(env,request,owner);
   if (path === "/api/admin/manual-template") {
     if (request.method === "GET") return json({template:await manualTemplate(env)});
     if (request.method === "POST") return saveManualTemplate(env,await body(request));
@@ -3663,6 +3742,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
       env.DB.prepare("UPDATE orders SET status='complete',completedAt=?,delivery=?,stockIssue=0,updatedAt=? WHERE id=? AND status='processing' AND changes()=1").bind(now, JSON.stringify({ method: "manual", confirmedAt: now }), now, id),
       env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,'external_delivery_confirmed',? WHERE changes()=1").bind(id, now),
       env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) SELECT ?,?,?,'confirmed',? WHERE changes()=1").bind(crypto.randomUUID(), id, `店主确认已通过邮件交付。核查备注：${note}`, now),
+      env.DB.prepare("UPDATE plus_stock SET usedAt=? WHERE orderId=? AND usedAt IS NULL AND changes()=1").bind(now,id),
     ]);
     if (!result[1].meta.changes) throw new HttpError(409, "订单须已核实收款且待交付；已有采购或发货记录时请先核查，不能重复确认");
     return json({ ok: true });

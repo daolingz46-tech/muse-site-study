@@ -27,9 +27,12 @@ try {
         }
         json={template};
       }
+      if(path.endsWith("/plus-stock")){
+        json={enabled:1,available:3,reserved:1,used:0,items:[{id:5,cost:300,createdAt:Date.now()}]};
+      }
       if(path.endsWith("/orders")){
         const summary={total:1,awaiting:0,processing:1,completed:0,revenueCents:1500,todayCents:1500};
-        json={orders:[{id:"mock-order",code:"0123",product:"gpt",title:"测试",amountCents:1500,target:"buyer@example.test",method:"alipay",status:"processing",paidAt:Date.now(),createdAt:Date.now()}],count:{total:1},page:0,summary,business:summary};
+        json={orders:[{id:"mock-order",code:"0123",product:"gpt",supplierPlan:width===1280?"vietnamPlus30":null,title:"测试",amountCents:1500,target:"buyer@example.test",method:"alipay",status:"processing",paidAt:Date.now(),createdAt:Date.now()}],count:{total:1},page:0,summary,business:summary};
       }
       if(path.endsWith("/delivery-files")){await gate;json={files:[]}}
       if(path.endsWith("/delivery-file/start")){
@@ -44,6 +47,13 @@ try {
     });
     await page.goto("https://store.test/admin/");
     page.setDefaultTimeout(5000);
+    await page.locator(".owner-nav button").nth(1).click();
+    const panel=page.locator(".wb-plus-stock");
+    await panel.locator("summary").click();
+    await panel.getByLabel("入库份数").fill("1");
+    await panel.getByLabel("单份成本（元）").fill("3");
+    await panel.getByText("批量入库").click();
+    await expect(panel.getByText(/入库完成/)).toBeVisible();
     await page.locator(".owner-nav button").nth(3).click();
     await page.getByRole("button",{name:"发货教程"}).click();
     const editor=page.locator(".wb-template-settings");
@@ -67,6 +77,13 @@ try {
     const dialog=page.locator(".wb-mail-dialog");
     await dialog.locator("textarea").first().fill("test");
     const selector=dialog.locator(".wb-quick-guide select");
+    if(width===1280){
+      await expect(selector).toHaveValue("manual");
+      await expect(dialog.getByText(/P00005/)).toBeVisible();
+      await dialog.getByLabel("本单代充总成本（元）").fill("7.50");
+      await expect(dialog.getByText(/采购总成本/)).toContainText("10.5");
+      await selector.selectOption("");
+    }
     await expect(selector).toHaveValue("");
     await selector.selectOption("manual");
     await expect(dialog.getByText("测试公开说明")).toBeVisible();
@@ -93,6 +110,10 @@ try {
     await expect(dialog.locator(".wb-file-row")).toHaveCount(4);
     await dialog.locator(".wb-mail-submit").click();
     await expect.poll(()=>sent?.fileIds).toEqual(["图一.png","图二.png","粘贴.png","选取.png"]);
+    if(width===1280){
+      expect(sent.extraCost).toBe(750);
+      expect(sent.stockIds).toBe("5");
+    }
     expect(sent.templateVersion).toBe(template.updatedAt);
     console.log(width,"OK");
     await page.close();
