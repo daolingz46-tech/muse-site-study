@@ -10,7 +10,7 @@ import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-
 import { geminiInventory, geminiOfferQuery, getGeminiOffer, getGeminiSupplierStock } from "./gemini-offer";
 import { displaySection } from "../src/lib/catalog-order";
 import { orderedTabs, storeTabs } from "../src/lib/store-tabs";
-import { codexPhone, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
+import { christmasGift, codexPhone, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { cleanInstructions, deliveryEmail } from "./delivery-email";
@@ -40,6 +40,7 @@ type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
 type Env = TelegramOrderEnv & AliyunSms & VibePayEnv & { ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
+  christmasGift: number | null;
   id: string; paymentTailCents: number | null; requestHash: string; inputHash: string; tokenHash: string; code: string;
   product: "muse" | "muse-token" | "gpt"; supplierPlan: string | null; supplierProvider: string | null; title: string; amountCents: number; quantity: number; target: string;
   method: "wechat" | "alipay"; status: string; createdAt: number; expiresAt: number;
@@ -698,6 +699,7 @@ async function publicOrder(env:Env, row: Row, token: string, checkFailed = false
   ]);
   return { support, ...(sent ? { deliveryText: sent.text } : {}), id: row.id, token, code: row.code, product: row.product, title: row.title,
     ...(row.supplierPlan === geminiPro.id || row.supplierPlan === codexPhone.id ? { planId: row.supplierPlan } : {}),
+    ...(row.christmasGift ? { christmasGift: true } : {}),
     amountCents: row.amountCents - (row.paymentTailCents ?? 0), quantity: row.quantity, feeCents: row.paymentTailCents ?? 0, method: row.method, status,
     createdAt: row.createdAt, expiresAt: row.expiresAt, reportedAt: row.reportedAt, stockIssue: row.stockIssue === 1,
     ...(row.product !== "muse-token" ? { email: row.target } : { inviteCode: row.target }),
@@ -734,6 +736,14 @@ const newInventory = "owner:museWarranty";
 const stockAlias = (product:string) => product===newInventory ? "muse-7day" : product;
 const oldInventory = "owner:" + museOld.id;
 
+// Count every issued gift, including expired and cancelled orders.
+const giftCountSql = "SELECT COUNT(*) AS used FROM orders WHERE christmasGift = 1";
+
+async function giftsRemaining(db: Env["DB"]) {
+  const used = await db.prepare(giftCountSql).first<number>("used");
+  return Math.max(0, christmasGift.limit - (used ?? 0));
+}
+
 async function createOrder(env: Env, request: Request, input: Record<string, unknown>, ctx: ExecutionContextLike) {
   const requestId = str(input.requestId, 64);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) throw new HttpError(400, "请重新提交订单");
@@ -742,6 +752,11 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const quantity = input.quantity === undefined ? 1 : input.quantity;
   if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > maxOrderQuantity) {
     throw new HttpError(400, `购买数量须为 1 至 ${maxOrderQuantity} 份`);
+  }
+  const gift = input.christmasGift === true;
+  if (gift && (input.product !== "gpt" || input.planId !== christmasGift.planId || quantity !== 1 ||
+    input.expectedUnitPriceCents !== christmasGift.priceCents)) {
+    throw new HttpError(400, "圣诞优惠仅限一份 ChatGPT Plus 成品账号，请重新打开礼物。");
   }
   const gemini = input.product === "gpt" && input.planId === geminiPro.id;
   let title: string, amount: number, target: string;
@@ -772,7 +787,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const supplierPlan = input.product === "gpt" ? String(input.planId) : input.product === "muse" ? (input.planId === museOld.id || input.planId === muse310.id ? input.planId : "museWarranty") : null;
   const key = supplyKey(supplierPlan, title);
   const priceOverride = await checkoutPrice(env.DB,key);
-  const unitAmount = priceOverride ? priceOverride.priceCents : amount;
+  const catalogAmount = priceOverride?.priceCents ?? amount;
+  const unitAmount = gift ? christmasGift.priceCents : catalogAmount;
   amount = unitAmount * quantity;
   const contactEmail = input.product === "muse-token" && input.email ? str(input.email, 254) : "";
   if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) throw new HttpError(400, "请填写有效邮箱");
@@ -780,7 +796,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const inputHash = await hash(JSON.stringify(contactEmail ? [input.product, title, amount, target, input.method, contactEmail] : [input.product, title, amount, target, input.method]));
   const legacyInputHash = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", amount, target, input.method])) : "";
   const matchesInput = async (row: Row) => {
-    if (row.quantity !== quantity) return false;
+    if (row.quantity !== quantity || Boolean(row.christmasGift) !== gift) return false;
     const originalAmount = row.amountCents - (row.paymentTailCents ?? 0);
     if ((row.supplierPlan === museOld.id) !== (input.product === "muse" && input.planId === museOld.id)) return false;
     if (row.inputHash === inputHash || row.inputHash === legacyInputHash) return true;
@@ -799,6 +815,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     throw new HttpError(410, "该充值档位已下架，请重新选择。");
   }
   if (input.product === "muse" && input.planId === "basic") throw new HttpError(410, "该规格已下架，请选择封号质保款。");
+  if (gift && catalogAmount <= unitAmount) throw new HttpError(409, "当前商品价格更优惠或相同，请按店内价格下单。");
   if (input.expectedUnitPriceCents !== undefined && input.expectedUnitPriceCents !== unitAmount)
     throw new HttpError(409,"商品价格已更新，请重新选择商品。");
   const supply=await env.DB.prepare("SELECT unitCents,upstream FROM product_supply WHERE productKey=?").bind(key).first<Supply>();
@@ -813,7 +830,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     purchaseUrl: string | null;
     purchaseQrCode: string | null;
   } | null = null;
-  const mappedOutProductId = supplierPlan ? vibePayOutProductIdForKey(env, supplierPlan) : null;
+  // The ordinary Plus payment link is priced independently. Gifts use the unique four-digit payment remark.
+  const mappedOutProductId = supplierPlan && !gift ? vibePayOutProductIdForKey(env, supplierPlan) : null;
   if (
     vibePayConfigured(env) &&
     input.method === "alipay" &&
@@ -858,7 +876,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     }
   }
   // Legacy clients show a remark prompt and never consented to a price adjustment.
-  const exactPayment = !vibePaySession && input.paymentMode === "exact-cents";
+  const exactPayment = !gift && !vibePaySession && input.paymentMode === "exact-cents";
   // Select and reserve in a single SQLite statement. Compare final totals across
   // all products, including recent completed/cancelled orders and overdue reports.
   const candidates = exactPayment
@@ -882,13 +900,19 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const referralCode = str(input.referralCode,32);
     if (referralCode && !/^[a-f0-9]{32}$/.test(referralCode)) throw new HttpError(400,"推广码格式无效");
     const productKey = input.product === "muse" ? (supplierPlan === museOld.id || supplierPlan === muse310.id ? supplierPlan : "museAccount") : `${input.product}:${input.planId}`;
-    const insert = "INSERT OR IGNORE INTO orders(id,requestHash,inputHash,tokenHash,code,product,title,amountCents,target,method,createdAt,expiresAt,updatedAt,supplierPlan,contactEmail,customGoodsNo,customInstructions,supplierProvider,quantity,paymentTailCents)";
-    const placeholders = "?,?,?,?,?,?,?,?+tail,?,?,?,?,?,?,?,?,?,?,?," + (exactPayment ? "tail" : "NULL");
-    const values = [id, requestHash, inputHash, await hash(token), code, input.product, title, amount, target, input.method, now, now + 15 * 60000, now, supplierPlan, contactEmail || null, custom?.goodsNo || null, custom?.instructions || null, supplierProvider, quantity];
+    const insert = "INSERT OR IGNORE INTO orders(id,requestHash,inputHash,tokenHash,code,product,title,amountCents,target,method,createdAt,expiresAt,updatedAt,supplierPlan,contactEmail,customGoodsNo,customInstructions,supplierProvider,quantity,paymentTailCents,christmasGift)";
+    const placeholders = "?,?,?,?,?,?,?,?+tail,?,?,?,?,?,?,?,?,?,?,?," + (exactPayment ? "tail" : "NULL") + ",?";
+    const values = [id, requestHash, inputHash, await hash(token), code, input.product, title, amount, target, input.method, now, now + 15 * 60000, now, supplierPlan, contactEmail || null, custom?.goodsNo || null, custom?.instructions || null, supplierProvider, quantity, gift ? 1 : null];
     // Check inside the insert so an already-open checkout cannot bypass a new hold.
-    const saleOpen = `NOT EXISTS (SELECT 1 FROM product_sale_holds WHERE productKey=?)
+    let saleOpen = `NOT EXISTS (SELECT 1 FROM product_sale_holds WHERE productKey=?)
       AND (SELECT priceCents FROM product_promotions WHERE productKey=? AND endsAt>?) IS ?`;
     const saleArgs = [key,key,Date.now(),priceOverride?.promo ?? null];
+    if (gift) {
+      // D1 serializes this conditional write. No separate reservation can outlive a failed order.
+      saleOpen += ` AND (${giftCountSql}) < ?
+        AND COALESCE(?, (SELECT priceCents FROM product_price_overrides WHERE productKey=?), ?) > ?`;
+      saleArgs.push(christmasGift.limit, priceOverride?.promo ?? null, key, GPT_SUPPLIER_PRODUCTS.vietnamPlus30.priceCents, unitAmount);
+    }
     const orderInsert = gemini && !priceOverride
       ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer CROSS JOIN " + candidates + " WHERE (places>=?)=? AND " + saleOpen + " AND " + available).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), ...saleArgs, ...matchArgs)
       : env.DB.prepare(insert + " SELECT " + placeholders + " FROM " + candidates + " WHERE " + saleOpen + " AND " + available).bind(...values, ...saleArgs, ...matchArgs);
@@ -916,6 +940,14 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const hold = (await saleHolds(env))[key];
     if (hold) throw new HttpError(409,hold === "soldOut" ? "该商品已售罄" : "该商品暂停销售");
 
+    if (gift) {
+      if (await giftsRemaining(env.DB) === 0) throw new HttpError(409, christmasGift.soldOut);
+      const duplicate = await env.DB.prepare("SELECT 1 FROM orders WHERE christmasGift = 1 AND lower(target)=lower(?)")
+        .bind(target).first();
+      if (duplicate) throw new HttpError(409, "此邮箱已经下过圣诞特价单，请在订单中查看。");
+      if (((await checkoutPrice(env.DB,key))?.priceCents ?? Infinity) <= unitAmount)
+        throw new HttpError(409, "商品价格已更新，请重新打开礼物。");
+    }
     if (gemini && !priceOverride) {
       const offer = await getGeminiOffer(env.DB, now);
       const currentUnitPrice = offer.earlyRemaining >= quantity ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents;
@@ -2818,18 +2850,19 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     await expire(env);
     const url = new URL(request.url); const search = str(url.searchParams.get("q")); const status = str(url.searchParams.get("status"), 20); const page = Math.max(0, Math.min(100000, Number(url.searchParams.get("page")) || 0));
     const telegramRef = url.searchParams.get("telegramRef");
-    const specialStage = status === "attention" || status === "delivery";
+    const specialStage = status === "attention" || status === "delivery" || status === "christmas";
     const where = "WHERE (?='' OR code=? OR id=? OR target LIKE ? ESCAPE '\\') AND (?='' OR status=?)";
     const filters = where +
+      (status === "christmas" ? " AND christmasGift=1" : "") +
       (telegramRef === null ? "" : " AND id=(SELECT orderId FROM telegram_order_messages WHERE ref=?)") +
       (status === "attention" ? " AND id IN (SELECT id FROM telegram_order_status WHERE stage IN ('purchase_unknown','mail_unknown','stock_issue'))" : "") +
       (status === "delivery" ? " AND id IN (SELECT id FROM telegram_order_status WHERE status='processing' AND stage NOT IN ('purchase_unknown','mail_unknown','stock_issue'))" : "");
     const values = [search, search, search, `%${search.replace(/[\\%_]/g, "\\$&")}%`, specialStage ? "" : status, status];
     if (telegramRef !== null) values.push(/^[0-9a-f]{32}$/.test(telegramRef) ? telegramRef : "");
     const [rows, counts, summaries, supply, notes] = await env.DB.batch<Record<string, string | number | null>>([
-      env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
+      env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
       env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values),
-      env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
+      env.DB.prepare("SELECT COUNT(*) AS total, COUNT(christmasGift) AS gifts, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
       env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply"),
       env.DB.prepare("SELECT productKey,note FROM owner_supply_notes WHERE note<>''"),
     ]);
@@ -3591,7 +3624,13 @@ const worker = {
         ...env,
         notifySecurity: () => ctx.waitUntil(sendSecurityPushes(env).catch(() => console.error("security_queue_failed"))),
       }, request, path, syncTelegram));
-      if (path === "/api/catalog/custom" && request.method === "GET") { const [rows, holds, order, overrides, promotions] = await Promise.all([env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(), saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB), activePromotions(env.DB)]); return withCors(json({items:rows.results,holds,promotions,displayOrder:order,prices:Object.fromEntries(overrides)},200,{"Cache-Control":"no-store"})); }
+      if (path === "/api/catalog/custom" && request.method === "GET") {
+        const [rows, holds, order, overrides, promotions, giftRemaining] = await Promise.all([
+          env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(),
+          saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB), activePromotions(env.DB), giftsRemaining(env.DB),
+        ]);
+        return withCors(json({items:rows.results, holds, promotions, displayOrder:order, prices:Object.fromEntries(overrides), giftRemaining}));
+      }
       if (path.startsWith("/api/agent/")) return withCors(await agentApi(env, request, path, ctx));
       if (path === "/api/traffic" && request.method === "POST") {
         await limit(env,request,"traffic",60,60);

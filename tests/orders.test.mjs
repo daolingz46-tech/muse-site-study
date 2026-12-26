@@ -2856,6 +2856,42 @@ test("订单、收款核实和交付的数据库流程", async t => {
     }
     assert.equal(smsOutbox.size,2);
   });
+  await t.test("圣诞礼物仅限 Plus，限一份，10 个名额按成功下单原子扣减", async () => {
+    const db = await mf.getD1Database("DB");
+    await db.prepare("DELETE FROM rate_limits").run();
+    const payload = {
+      product: "gpt", planId: "vietnamPlus30", method: "wechat", paymentMode: "exact-cents",
+      acceptedTerms: true, christmasGift: true, expectedUnitPriceCents: 6900,
+    };
+    const remaining = async () => (await call("/api/catalog/custom")).data.giftRemaining;
+    const buy = (email, overrides = {}) => call("/api/orders", { ...payload, requestId: randomUUID(), email, ...overrides });
+    assert.equal(await remaining(), 10);
+    for (const invalid of [{quantity:2}, {planId:"philippinesTopup"}, {expectedUnitPriceCents:1}]) {
+      assert.equal((await buy("invalid@example.com",invalid)).status, 400);
+    }
+    assert.equal((await buy("normal@example.com",{christmasGift:false})).status, 409);
+    assert.equal(await remaining(), 10);
+    const requestId = randomUUID();
+    const first = await buy("first-gift@example.com",{requestId});
+    assert.equal(first.status, 201, first.data.message);
+    assert.equal(first.data.amountCents, 6900);
+    assert.equal(first.data.feeCents, 0);
+    assert.equal(first.data.christmasGift, true);
+    assert.equal((await buy("FIRST-GIFT@example.com")).status, 409);
+    await db.prepare("UPDATE orders SET status='cancelled' WHERE id=?").bind(first.data.id).run();
+    assert.equal(await remaining(), 9);
+    const race = await Promise.all(Array.from({length:11},(_,i)=>buy("gift-"+i+"@example.com",{method:"alipay"})));
+    assert.equal(race.filter(r=>r.status===201).length, 9);
+    assert.equal(race.filter(r=>r.status===409 && r.data.message.includes("领完")).length, 2);
+    assert.equal(await remaining(), 0);
+    const retry = await buy("first-gift@example.com",{requestId});
+    assert.equal(retry.data.id, first.data.id);
+    assert.equal((await buy("first-gift@example.com",{requestId,christmasGift:false})).status, 409);
+    const regular = await buy("regular@example.com",{christmasGift:false, expectedUnitPriceCents:9000});
+    assert.equal(regular.data.amountCents, 9000);
+    assert.equal(regular.data.christmasGift, undefined);
+    await db.prepare("DELETE FROM rate_limits").run();
+  });
   await t.test("扫码尾数并发分配、重试、跨渠道、超时缓冲和待核款占用", async () => {
     const db = await mf.getD1Database("DB");
     const make = (method = "alipay") => ({...input, quantity: 8, method, requestId: randomUUID(), paymentMode:"exact-cents", feeCents:99});
