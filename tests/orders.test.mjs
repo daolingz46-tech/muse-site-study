@@ -1655,6 +1655,51 @@ test("订单、收款核实和交付的数据库流程", async t => {
     });
   }
 
+  await t.test("Plus 备货按整单竞争，成功结转，未知结果保留，停用不再分配",async()=>{
+    await db.prepare("DELETE FROM rate_limits").run();
+    const stock=(input)=>call("/api/admin/plus-stock",input,session);
+    const buy=async()=> (await call("/api/orders",{product:"gpt",planId:"vietnamPlus30",method:"wechat",requestId:randomUUID(),acceptedTerms:true,email:"stock@example.test"})).data.id;
+    const confirm=id=>call("/api/admin/update",{id,action:"confirm"},session);
+    const batch={action:"add",batch:randomUUID(),cost:1234,count:1};
+    assert.equal((await stock(batch)).data.available,1);
+    assert.equal((await stock(batch)).data.available,1);
+    assert.equal((await stock({action:"toggle",enabled:true})).data.enabled,1);
+    const a=await buy(),b=await buy();
+    assert.ok(a&&b);
+    assert.equal((await stock({action:"reserve",id:a})).status,409);
+    await Promise.all([confirm(a),confirm(b)]);
+    const reserved=async id=>(await call("/api/admin/plus-stock?id="+id,undefined,session)).data.items;
+    const [first,second]=(await reserved(a)).length?[a,b]:[b,a];
+    assert.equal((await reserved(second)).length,0);
+    const ids=(await reserved(first)).map(item=>item.id).join(",");
+    assert.ok(ids);
+    const send=(id,stockIds)=>call("/api/admin/send-delivery",{id,stockIds,extraCost:3456,freeText:true,card:"测试说明"},session);
+    assert.equal((await send(first,"")).status,409);
+    assert.equal((await send(first,ids)).status,200);
+    assert.equal((await send(first,ids)).status,409);
+    assert.equal((await db.prepare("SELECT costCents FROM order_procurement_cost WHERE orderId=?").bind(first).first()).costCents,4690);
+    const multi=await buy();
+    await db.prepare("UPDATE orders SET quantity=2 WHERE id=?").bind(multi).run();
+    await stock({...batch,batch:randomUUID()});
+    await confirm(multi);
+    assert.equal((await reserved(multi)).length,0);
+    await stock({...batch,batch:randomUUID()});
+    assert.equal((await stock({action:"reserve",id:multi})).data.items.length,2);
+    await stock({action:"release",id:multi});
+    const held=(await stock({action:"reserve",id:second})).data.items;
+    deliveryFailure=true;
+    try {assert.equal((await send(second,String(held[0].id))).status,502);} finally {deliveryFailure=false;}
+    assert.equal((await stock({action:"release",id:second})).status,409);
+    const external=await buy();await confirm(external);
+    assert.equal((await call("/api/admin/confirm-external-delivery",{id:external,checked:true,note:"模拟外部交付确认"},session)).status,200);
+    await stock({...batch,batch:randomUUID()});
+    await stock({action:"toggle",enabled:false});
+    const off=await buy();await confirm(off);
+    assert.equal((await reserved(off)).length,0);
+    const summary=(await stock()).data;
+    assert.deepEqual([summary.used,summary.reserved,summary.available],[2,1,1]);
+  });
+
   await t.test("GPT 手动交付：沟通不完单，教程隔离，发货成功完单，采购与发货互斥", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     const create = async () => (await createHistorical("/api/orders", {product:"gpt",planId:"halfPriceAccountOneMonth",email:"manual-gpt@example.com",method:"alipay",acceptedTerms:true,requestId:randomUUID()})).data;
