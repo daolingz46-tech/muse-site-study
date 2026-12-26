@@ -129,7 +129,7 @@ export function ChristmasGift({ remaining, price, refresh, onCheckout }: Props) 
                 {discount && <s>¥{Number(formatMoney(price))}</s>}
               </div>
               <p className="noel-count">{remaining === 0 ? christmasGift.soldOut :
-                discount ? `限量 ${christmasGift.limit} 份 · 剩余 ${remaining} 份` : "当前已享店内优惠价"}</p>
+                discount ? `限量 ${christmasGift.limit} 份` : "当前已享店内优惠价"}</p>
             </> : <p className="noel-loading">{retry ? "暂时无法核对名额，请重试" : "正在核对名额…"}</p>}
             <button className="noel-claim" disabled={!ready && !retry} onClick={() => {
               if (retry) return check();
