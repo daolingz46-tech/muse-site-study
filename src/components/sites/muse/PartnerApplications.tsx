@@ -1,0 +1,169 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Inbox, Mail, RefreshCw, Send, X } from "lucide-react";
+import { partnerInstructions } from "@/lib/partner-welcome";
+import { DeskFeedback } from "./WorkspaceView";
+import "./partner-applications.css";
+
+type Application = {
+  id:string; kind:"promotion"|"api"; applicant:string; channel:string; intro:string; email:string;
+  status:"pending"|"handled"|"approved"|"rejected"; createdAt:number; reviewedAt:number|null;
+  name:string|null; parentName:string|null; referralCode:string|null; mailAt:number|null;
+  mailState:"sending"|"sent"|"failed"|null; canResend:number; bound:number;
+};
+type Queue = {rows:Application[]; more:boolean; sms:boolean};
+type Api = (path:string,input?:unknown,timeout?:number)=>Promise<unknown>;
+type Result = {mailState?:"failed"|"sent"};
+const endpoint="partner-applications";
+const filters=[["open","待处理"],["promotion","推广合作"],["api","API 接入"],["all","全部记录"]];
+const timestamp = new Intl.DateTimeFormat("zh-CN",{dateStyle:"short",timeStyle:"short",timeZone:"Asia/Shanghai"});
+
+function statusText(row:Application) {
+  if (row.status==="approved") {
+    if (row.bound) return "已验证";
+    if (row.mailState==="sent") return "已开通 · 已发送";
+    if (row.mailState==="failed") return "已开通 · 发送失败";
+    return row.canResend ? "已开通 · 发信待确认" : "已开通 · 发送中";
+  }
+  return {handled:"已处理",pending:"待审核",rejected:"未通过"}[row.status];
+}
+
+function Approval({row,queue,api,close,done}:{row:Application;queue:Queue;api:Api;close:()=>void;done:(result:Result)=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const resend=row.status==="approved";
+
+  const [name,setName]=useState(row.applicant || row.intro.slice(0,80));
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    const el=dialog.current!;
+    el.showModal();
+    return ()=>el.close();
+  },[]);
+  return <dialog className="pa-dialog" ref={dialog} aria-labelledby="pa-title" onCancel={event=>{
+    event.preventDefault();
+    if (!busy) close();
+  }}>
+    <form onSubmit={async event=>{
+      event.preventDefault();
+      if (busy) return;
+      setBusy(true);
+      setError("");
+      try {
+        const input=resend ? {action:"resend",id:row.id,mailAt:row.mailAt} :
+          {action:"approve",id:row.id,name};
+        done(await api(endpoint,input,90000) as Result);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "请刷新核对申请状态");
+        setBusy(false);
+      }
+    }}>
+      <header><h2 id="pa-title">{resend?"补发激活链接":"开通平台直属代理"}</h2>
+        <button type="button" aria-label="关闭" onClick={close} disabled={busy}><X size={20}/></button>
+      </header>
+      <p className="pa-email"><Mail size={17}/> {row.email}</p>
+      <fieldset disabled={busy}>
+        {resend ? <p>向「{row.name}」的申请邮箱补发激活链接。旧链接会失效，账号和归属不变。</p> : <>
+          <label>代理名称<input autoFocus required maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></label>
+          <small>平台直属 · 由店主直接管理和结算，不挂靠任何代理，也不参与团队分成。</small>
+        </>}
+      </fieldset>
+      <div className="pa-preview">
+        <strong>开通邮件</strong>
+        <p>{partnerInstructions(queue.sms)}</p>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <footer><button type="button" disabled={busy} onClick={close}>取消</button>
+        <button className="pa-main" disabled={busy}><Send size={16}/>{busy?"正在处理…":resend?"补发激活链接":"开通并发送邮件"}</button>
+      </footer>
+    </form>
+  </dialog>;
+}
+
+export function PartnerApplications({api,refreshCounts}:{api:Api;refreshCounts:()=>Promise<void>}) {
+  const [queue,setQueue]=useState<Queue|null>(null);
+  const [filter,setFilter]=useState("open");
+  const [q,setQ]=useState("");
+  const [page,setPage]=useState(0);
+  const [selected,setSelected]=useState<Application|null>(null);
+  const [error,setError]=useState("");
+  const [message,setMessage]=useState("");
+  const [busy,setBusy]=useState(false);
+  const request=useRef(0);
+  const load=useCallback(async()=>{
+    const seq=++request.current;
+    try {
+      const data=await api(endpoint+"?"+new URLSearchParams({filter,q,page:String(page)})) as Queue;
+      if (seq!==request.current) return;
+      if (page && !data.rows.length) {setPage(p=>p-1);return;}
+      setQueue(data);
+      setError("");
+    } catch(e) {
+      if(seq===request.current) setError(e instanceof Error?e.message:"申请读取失败");
+    }
+  },[api,filter,page,q]);
+  useEffect(()=>{
+    request.current++;
+    const timer=setTimeout(()=>void load(),q?250:0);
+    const poll=setInterval(()=>{if(!document.hidden) void load();},30000);
+    return ()=>{clearTimeout(timer);clearInterval(poll);};
+  },[load,q]);
+  function refresh() {
+    void load();
+    void refreshCounts().catch(()=>{});
+  }
+  async function archive(row:Application,action:"handle"|"reject") {
+    if (busy || !confirm("确认将 "+row.email+" 的申请标为"+(action==="reject"?"未通过":"已处理")+"？此操作不会发送邮件。")) return;
+    setBusy(true);
+    try {
+      await api(endpoint,{id:row.id,action});
+      setMessage("已更新申请状态，可在全部记录中查看。");
+      refresh();
+    } catch(e) { setError(e instanceof Error?e.message:"请刷新核对处理结果"); }
+    finally {setBusy(false);}
+  }
+  return <section className="wb-visitors pa-inbox" aria-label="合伙人申请">
+    <header><h2>合伙人申请</h2><button type="button" onClick={refresh}><RefreshCw size={15}/>刷新</button></header>
+    <div className="pa-tools">
+      <div>{filters.map(([key,label])=><button key={key} aria-pressed={filter===key} onClick={()=>{
+        if(filter!==key){setFilter(key);setQueue(null);setPage(0);}
+      }}>{label}</button>)}</div>
+      <input type="search" aria-label="搜索申请" maxLength={160} placeholder="查姓名、邮箱或渠道简介" value={q}
+        onChange={e=>{setQ(e.target.value);setQueue(null);setPage(0);}}/>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {!queue && !error && <p role="status">正在读取申请…</p>}
+    {queue && !queue.rows.length && <div className="pa-empty"><Inbox size={32}/><strong>{q?"没有匹配的申请":filter==="open"?"暂无待处理申请":"暂无申请记录"}</strong></div>}
+    {queue?.rows.map(row=><article key={row.id}>
+      <div className="pa-info">
+        <div className="pa-kind"><strong>{row.kind==="api"?"API 接入":"推广合作"}</strong> · {row.channel} <time>{timestamp.format(row.createdAt)}</time></div>
+        <h3>{row.applicant || row.email}</h3>
+        {row.applicant && <p>{row.email}</p>}<p>{row.intro}</p>
+        {row.referralCode && <p>{row.name}　·　{row.parentName ? "上级："+row.parentName : "平台直属"}<br/>代理编号　<code>{row.referralCode}</code></p>}
+      </div>
+      <div className="pa-actions">
+        <span data-state={row.mailState||row.status}>{statusText(row)}</span>
+        {row.mailAt && <small>最近发信　{timestamp.format(row.mailAt)}</small>}
+        <div>
+          {row.status==="pending" && <button disabled={busy} onClick={()=>void archive(row,"reject")}>不通过</button>}
+          {row.status==="pending" && (row.kind==="api"
+            ? <button className="pa-main" disabled={busy} onClick={()=>void archive(row,"handle")}>标为已处理</button>
+            : <button className="pa-main" disabled={busy} onClick={()=>setSelected(row)}>审核开通</button>)}
+          {!!row.canResend && <button onClick={()=>setSelected(row)}>补发激活邮件</button>}
+        </div>
+      </div>
+    </article>)}
+    {queue && (page>0 || queue.more) && <footer>
+      <button disabled={!page} onClick={()=>setPage(page-1)}>上一页</button>第 {page+1} 页
+      <button disabled={!queue.more} onClick={()=>setPage(page+1)}>下一页</button>
+    </footer>}
+    {selected && queue && <Approval row={selected} queue={queue} api={api} close={()=>setSelected(null)} done={result=>{
+      setMessage(result.mailState==="failed"?"账号已开通，邮件发送未确认。请在待处理中补发。":
+        (selected.status==="pending"?"平台直属代理已开通，邮件已发送至 ":"激活链接已补发至 ")+selected.email);
+      setSelected(null);
+      refresh();
+    }}/>}
+    <DeskFeedback message={message} close={()=>setMessage("")}/>
+  </section>;
+}

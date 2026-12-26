@@ -145,6 +145,7 @@ button.owner-summary:hover,button.owner-summary[aria-pressed=true] { border-colo
   .owner-agents .wb-workspace-nav a:last-child { gap:2px; }
   .owner-agents .wb-payout-badge { min-width:16px; margin:0; padding:1px 3px; font-size:10px; }
   .owner-agents .wb-workspace-nav { width:100%; display:grid; grid-template-columns:repeat(3,1fr) 1.3fr; gap:2px; }
+  .owner-agents .wb-workspace-nav:has(a:nth-child(5)) { grid-template-columns:repeat(3,1fr); }
   .owner-agents .wb-header h1 { font-size:22px; }
 }
 .owner-review-note { color: #97470b; font-size: 13px; font-weight: 600; line-height: 1.6; margin: 5px 0; }

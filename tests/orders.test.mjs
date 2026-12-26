@@ -130,10 +130,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
   t.after(() => mf.dispose());
   const db = await mf.getD1Database("DB");
   for (const migration of readdirSync("migrations").filter(f => f.endsWith(".sql")).sort()) for (const statement of readFileSync(`migrations/${migration}`, "utf8").split(";").filter(s => s.trim())) await db.prepare(statement).run();
-  const call = async (path, payload, cookie = "", origin = "https://shop.example") => {
-    const response = await mf.dispatchFetch(`https://shop.example${path}`, { method: payload === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie }, body: payload === undefined ? undefined : JSON.stringify(payload) });
+  const client = (headers = {}) => async (path, payload, cookie = "", origin = "https://shop.example") => {
+    const response = await mf.dispatchFetch(`https://shop.example${path}`, { method: payload === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie, ...headers }, body: payload === undefined ? undefined : JSON.stringify(payload) });
     return { status: response.status, data: await response.json(), cookie: response.headers.get("set-cookie")?.split(";")[0] };
   };
+  const call = client();
   const input = { product: "muse-token", planId: "10", inviteCode: "TEST-INVITE", method: "wechat", acceptedTerms: true, requestId: randomUUID(), amountCents: 1 };
   let order, session, other;
   await t.test("边缘限流按来源和用途隔离", async () => {
@@ -1066,13 +1067,25 @@ test("订单、收款核实和交付的数据库流程", async t => {
     await db.prepare("UPDATE agent_ledger SET availableAt=? WHERE orderId=?").bind(Date.now()-86400000,orders[0].data.id).run();
     assert.equal((await call("/api/agent/balance",undefined,login.cookie)).data.availableCents,200);
     const form=new FormData();form.set("method","alipay");form.set("expectedAgentId",created.data.id);form.set("image",new Blob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,0,0,0,0,0])],{type:"image/png"}),"code.png");
+    // Exercise the ledger race with independent, already verified sessions.
+    const authorize=async cookie=>{
+      const key=createHash("sha256").update(cookie.split("=")[1]).digest("hex");
+      await db.prepare("UPDATE agent_sessions SET payoutUntil=?,uploadUntil=? WHERE hash=?").bind(Date.now()+300000,Date.now()+300000,key).run();
+    };
+    const alt=createHash("sha256").update(randomUUID()).digest("hex");
+    await db.prepare("INSERT INTO agent_sessions(hash,agentId,expiresAt) VALUES(?,?,?)").bind(createHash("sha256").update(alt).digest("hex"),created.data.id,Date.now()+300000).run();
+    const altCookie="agent_session="+alt;
+    await authorize(altCookie);
+    await authorize(login.cookie);
+    await authorize(secondLogin.cookie);
     const encoded=new Request("https://shop.example/api/agent/payout-code",{method:"POST",body:form});
     const uploaded=await mf.dispatchFetch("https://shop.example/api/agent/payout-code",{method:"POST",headers:{Origin:"https://shop.example",Cookie:login.cookie,"Content-Type":encoded.headers.get("Content-Type")},body:await encoded.arrayBuffer()});assert.equal(uploaded.status,200);const payoutCodeId=(await uploaded.json()).id;
     assert.equal((await call("/api/agent/withdrawals",{amountCents:1,requestId:randomUUID(),expectedAgentId:second.data.id,payoutCodeId},secondLogin.cookie)).status,409);
     const requestA={amountCents:150,requestId:randomUUID(),expectedAgentId:created.data.id,payoutCodeId}, requestB={amountCents:150,requestId:randomUUID(),expectedAgentId:created.data.id,payoutCodeId};
-    const withdrawals=await Promise.all([call("/api/agent/withdrawals",requestA,login.cookie),call("/api/agent/withdrawals",requestB,login.cookie)]);
+    const withdrawals=await Promise.all([call("/api/agent/withdrawals",requestA,login.cookie),call("/api/agent/withdrawals",requestB,altCookie)]);
     assert.deepEqual(withdrawals.map(item=>item.status).sort(),[200,409]);
     const winner=withdrawals[0].status===200?requestA:requestB;
+    await authorize(login.cookie);
     assert.equal((await call("/api/agent/withdrawals",winner,login.cookie)).status,200);
     const lookup="/api/agent/withdrawals?requestId="+winner.requestId;
     const recovered=(await call(lookup,undefined,login.cookie)).data;
@@ -1087,6 +1100,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/owner-withdrawals",undefined,otherAdmin)).status,200);
     assert.equal((await call("/api/admin/logout",{},otherAdmin)).status,200);
     assert.equal((await call("/api/admin/owner-withdrawals",undefined,otherAdmin)).status,401);
+    await authorize(login.cookie);
     const withdrawal=(await call("/api/agent/withdrawals",winner,login.cookie)).data.withdrawal;
     assert.equal((await call("/api/admin/withdrawal-count",undefined,session)).data.count,1);
     assert.equal((await mf.dispatchFetch(`https://shop.example/api/admin/owner-payout-code?withdrawalId=${withdrawal.id}`,{headers:{Cookie:login.cookie}})).status,401);
@@ -1113,6 +1127,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const paid=(await call("/api/agent/balance",undefined,login.cookie)).data;
     assert.equal(paid.availableCents,50);assert.equal(paid.reservedCents,0);assert.equal(paid.paidCents,150);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM withdrawal_audit WHERE withdrawalId=?").bind(withdrawal.id).first()).n,3);
+    await authorize(login.cookie);
     const secondWithdrawal=(await call("/api/agent/withdrawals",{amountCents:40,requestId:randomUUID(),expectedAgentId:created.data.id,payoutCodeId},login.cookie)).data.withdrawal;
     const hold={orderId:orders[0].data.id,action:"hold",reason:"正在核实此订单的退款情况",requestId:randomUUID()};
     assert.equal((await call(`/api/admin/owner-commission?code=${orders[0].data.code}`,undefined,login.cookie)).status,401);
@@ -2852,6 +2867,86 @@ test("订单、收款核实和交付的数据库流程", async t => {
       await mf.setOptions(options());
     }
   });
+  await t.test("合作申请分流、平台直属开通、失败重发和首次登录",async()=>{
+    const call = client({"CF-Connecting-IP":"192.0.2.181"});
+    const list="/api/admin/partner-applications", submit="/api/partner-application";
+    await mf.setOptions(options("",{AGENT_SMS_ENABLED:"true",ADMIN_SMS_URL:"https://sms.test/send",ADMIN_SMS_TOKEN:randomUUID()}));
+    const database=await mf.getD1Database("DB");
+    try {
+      await database.prepare("DELETE FROM rate_limits").run();
+      const owner=(await call("/api/admin/login",{password})).cookie;
+      const review=data=>call(list,data,owner);
+      const id=randomUUID(), partnerId=randomUUID(), code=randomUUID().replaceAll("-","");
+      const entry={id,applicant:"小林",intro:"数码分享",channel:"社群",kind:"promotion",email:"apply@example.test"};
+      const api={...entry,id:randomUUID(),kind:"api",channel:"独立网站"};
+      assert.equal((await call(submit,{...entry,email:"a@a.test,b@b.test"})).status,400);
+      for(const item of [entry,entry,api]) assert.equal((await call(submit,item)).status,200);
+      assert.equal((await call(list)).status,401);
+      assert.equal((await review()).data.rows.length,2);
+      const create={action:"approve",id,name:"小林"};
+      assert.equal((await review({...create,id:api.id})).status,400);
+      assert.equal((await review({action:"handle",id:api.id})).status,200);
+      assert.equal((await review({...create,partnerId})).status,400);
+      assert.equal((await database.prepare("SELECT COUNT(*) n FROM agents WHERE referralCode=?").bind(code).first()).n,0);
+      deliveryFailure=true;
+      const responses=await Promise.all([review(create),review({...create,code:randomUUID().replaceAll("-","")})]);
+      assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+      assert.equal(responses.find(r=>r.status===200).data.mailState,"failed");
+      deliveryFailure=false;
+      const queue=(await review()).data;
+      assert.equal(queue.rows.length,1);
+      assert.equal(queue.rows[0].canResend,1);
+      assert.equal(JSON.stringify(queue).includes("invitation"),false);
+      const direct=await database.prepare("SELECT id,payeeId,partnerId,isPartner FROM active_agent_links WHERE referralCode=?").bind(queue.rows[0].referralCode).first();
+      assert.equal(direct.partnerId,null);
+      assert.equal(direct.isPartner,0);
+      assert.equal(direct.id,direct.payeeId);
+      assert.equal(queue.rows[0].parentName,null);
+      const resend={action:"resend",id,mailAt:queue.rows[0].mailAt,email:"ignore@example.test"};
+      assert.equal((await review(resend)).data.mailState,"sent");
+      assert.equal((await review(resend)).status,409);
+      const message=sentMessages.findLast(m=>m.id?.startsWith("partner-login:"));
+      assert.equal(message.to,entry.email);
+      assert.ok(message.html.includes("立即激活") && !message.text.includes("初始密码") && !message.text.includes(queue.rows[0].referralCode));
+      const token=message.text.match(/#activate=([a-f0-9-]+)/)[1];
+      const access=(data,cookie)=>call("/api/agent/access",data,cookie);
+      assert.equal((await access({action:"activate",token:randomUUID()})).status,400);
+      const member=await access({action:"activate",token});
+      assert.equal(member.status,200);
+      assert.equal((await access({action:"activate",token})).status,400);
+      const me=(await call("/api/agent/me",undefined,member.cookie)).data;
+      assert.equal(me.role,"agent");
+      assert.equal(me.bindingRequired,false);
+      assert.equal(me.emailBound,true);
+      assert.equal(me.phoneBound,false);
+      assert.equal((await call(list,undefined,member.cookie)).status,401);
+      const login={action:"email",email:entry.email};
+      assert.equal((await access({...login,send:true})).status,200);
+      const otp=sentMessages.at(-1).text.match(/\d{8}/)[0];
+      const second=await access({...login,code:otp});
+      assert.equal(second.status,200);
+      assert.equal((await access({...login,code:otp})).status,400);
+      const pay={action:"payout",expectedAgentId:me.id};
+      assert.equal((await call("/api/agent/withdrawals",{},second.cookie)).status,403);
+      assert.equal((await access({...pay,send:true},second.cookie)).status,200);
+      const proof={...pay,code:sentMessages.at(-1).text.match(/\d{8}/)[0]};
+      assert.equal((await access(proof,member.cookie)).status,400);
+      assert.equal((await access(proof,second.cookie)).status,200);
+      assert.equal((await access(proof,second.cookie)).status,400);
+      assert.equal((await call("/api/agent/withdrawals",{},second.cookie)).status,409);
+      assert.equal((await call("/api/agent/withdrawals",{},second.cookie)).status,403);
+      assert.equal((await access({action:"register",expectedAgentId:me.id},second.cookie)).data.options.rp.id,"musetoken.store");
+      assert.equal((await access({action:"passkey"})).data.options.userVerification,"required");
+      const history=(await call(list+"?filter=all&q=小林",undefined,owner)).data;
+      const row=history.rows.find(r=>r.id===id);
+      assert.equal(row.canResend,0);
+      assert.equal((await review({...resend,mailAt:row.mailAt})).status,409);
+    } finally {
+      deliveryFailure=false;
+      await database.prepare("DELETE FROM rate_limits").run();
+      await mf.setOptions(options());
+    }
+  });
   await t.test("代理、合作伙伴和团队成员独立绑定手机号，短信认证不改变权限",async()=>{
     assert.equal((await call("/api/agent/login-mode")).data.sms,false);
     await mf.setOptions(options("",{AGENT_SMS_ENABLED:"true",ADMIN_SMS_URL:"https://sms.test/send",ADMIN_SMS_TOKEN:randomUUID()}));
@@ -2948,6 +3043,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(smsOutbox.size,2);
   });
   await t.test("圣诞礼物按核款计数，取消和过期释放预留，迟到核款不能超发", async () => {
+    const call = client({"CF-Connecting-IP":"192.0.2.182"});
     await mf.setOptions(options());
     const db = await mf.getD1Database("DB");
     await db.prepare("DELETE FROM rate_limits").run();

@@ -17,14 +17,14 @@ export type OwnerSection = typeof sections[number]["id"];
 type HeaderProps = {
   section: OwnerSection;
   onSelect: (next: OwnerSection) => void;
-  payouts: number;
+  pendingReviews: number;
   sound: boolean;
   onSound: () => void;
   onLogout: () => void;
   offline: boolean;
 };
 
-function OwnerTopbar({ section, onSelect, payouts, onLogout }: Pick<HeaderProps, "section" | "onSelect" | "payouts" | "onLogout">) {
+function OwnerTopbar({ section, onSelect, pendingReviews, onLogout }: Pick<HeaderProps, "section" | "onSelect" | "pendingReviews" | "onLogout">) {
   const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
   return (
       <header className="owner-header">
@@ -37,11 +37,11 @@ function OwnerTopbar({ section, onSelect, payouts, onLogout }: Pick<HeaderProps,
           <nav aria-label="管理工作台" className="owner-nav">
             {sections.map(({ id, icon: Icon, label, short }) => (
               <button key={id} type="button"
-                aria-label={id === "agent-list" && payouts > 0 ? `代理管理，${payouts} 笔提现` : label}
+                aria-label={id === "agent-list" && pendingReviews > 0 ? `代理管理，${pendingReviews} 项待办` : label}
                 aria-current={section === id ? "page" : undefined} onClick={() => onSelect(id)}>
                 <Icon size={17} aria-hidden="true" />
                 <span>{label}</span><span>{short}</span>
-                {id === "agent-list" && payouts > 0 && <b className="wb-payout-badge" title="待处理提现">{payouts}</b>}
+                {id === "agent-list" && pendingReviews > 0 && <b className="wb-payout-badge" title="待处理申请与提现">{pendingReviews}</b>}
               </button>
             ))}
           </nav>
@@ -56,10 +56,10 @@ function OwnerTopbar({ section, onSelect, payouts, onLogout }: Pick<HeaderProps,
   );
 }
 
-export function OwnerHeader({ section, onSelect, payouts, sound, onSound, onLogout, offline }: HeaderProps) {
+export function OwnerHeader({ section, onSelect, pendingReviews, sound, onSound, onLogout, offline }: HeaderProps) {
   return (
     <>
-      <OwnerTopbar section={section} onSelect={onSelect} payouts={payouts} onLogout={onLogout}/>
+      <OwnerTopbar section={section} onSelect={onSelect} pendingReviews={pendingReviews} onLogout={onLogout}/>
       <div className="owner-title">
         <h1>{sections.find(item => item.id === section)?.title}</h1>
         {section === "orders" && <>

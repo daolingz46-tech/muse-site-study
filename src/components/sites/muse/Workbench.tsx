@@ -23,6 +23,8 @@ import { storeTabs, orderedTabs } from "@/lib/store-tabs";
 import { defaultAnnouncement, normalizeAnnouncement, type SiteAnnouncement } from "@/lib/announcement";
 import "./owner-workbench.css";
 
+const PartnerApplications = dynamic(() => import("./PartnerApplications").then(mod => mod.PartnerApplications));
+
 const AgentManagement = dynamic(() => import("./AgentManagement").then(mod => mod.AgentManagement), {
   loading: () => <p role="status">正在读取代理信息…</p>,
 });
@@ -147,9 +149,9 @@ export function Workbench() {
   }, [cooldown]);
   const [password, setPassword] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const { view, navigate: showSection, link } = useWorkspaceView([
-    "orders", "goods", "stats", "settings", "agent-list", "agent-rules", "commission-review", "payout-review",
+    "orders", "goods", "stats", "settings", "agent-list", "partner-applications", "agent-rules", "commission-review", "payout-review",
   ] as const);
-  const section = view === "agent-rules" || view === "commission-review" || view === "payout-review" ? "agent-list" : view;
+  const section = view === "partner-applications" || view === "agent-rules" || view === "commission-review" || view === "payout-review" ? "agent-list" : view;
   function filterOrders(value: string) {
     setTelegramRef("");
     setStatus(value);
@@ -157,8 +159,20 @@ export function Workbench() {
     setQuery("");
     setPage(0);
   }
+  const [applications,setApplications]=useState<number|null>(0);
   const [pendingPayouts,setPendingPayouts]=useState(0);
-  useEffect(()=>{if(auth!=="ready")return;let active=true;const refresh=()=>{void api("withdrawal-count").then((v:{count:number})=>{if(active)setPendingPayouts(v.count)}).catch(()=>{});};refresh();const timer=window.setInterval(refresh,10000);return()=>{active=false;window.clearInterval(timer);};},[auth]);
+  const refreshCounts=useCallback(async()=>{
+    const counts=await api("withdrawal-count");
+    setPendingPayouts(counts.count);
+    setApplications(counts.applications ?? null);
+  },[]);
+  useEffect(()=>{
+    if (auth!=="ready") return;
+    const refresh=()=>void refreshCounts().catch(()=>{});
+    refresh();
+    const timer=window.setInterval(refresh,10000);
+    return ()=>window.clearInterval(timer);
+  },[auth,refreshCounts]);
   const [result, setResult] = useState<Result | null>(null), [query, setQuery] = useState(""), [search, setSearch] = useState(""), [status, setStatus] = useState(""), [page, setPage] = useState(0);
   const [telegramRef, setTelegramRef] = useState("");
   useEffect(() => {
@@ -712,7 +726,7 @@ export function Workbench() {
   return <main className="workbench owner-desk">
     {mailSuccess && <div className="wb-mail-success" role="status"><span className="wb-success-check" aria-hidden="true">✓</span><div><strong>邮件发送成功</strong><p>订单 {mailSuccess.code} · {mailSuccess.to}</p></div><button type="button" aria-label="关闭发送成功提示" onClick={() => setMailSuccess(null)}><X size={20}/></button></div>}
     <WorkspaceTools/>
-    <OwnerHeader section={section} onSelect={showSection} payouts={pendingPayouts}
+    <OwnerHeader section={section} onSelect={showSection} pendingReviews={pendingPayouts+(applications??0)}
       sound={soundEnabled} onSound={enableSound} onLogout={logout} offline={Boolean(error)} />
     {securityNotice && <p className="wb-error" role="alert">{securityNotice}</p>}
     {alert && <div className="wb-alert" role="status"><span>{alert}</span><button aria-label="关闭提醒" onClick={() => setAlert("")}>×</button></div>}
@@ -721,11 +735,12 @@ export function Workbench() {
       <div className="owner-agents">
         <nav className="wb-workspace-nav" aria-label="代理管理">
           <a {...link("agent-list")}>代理列表</a>
+          {applications!==null && <a {...link("partner-applications")}>合伙人申请{applications>0 && <span className="wb-payout-badge">{applications}</span>}</a>}
           <a {...link("agent-rules")}>商品佣金</a>
           <a {...link("commission-review")}>风险管理</a>
           <a {...link("payout-review")}>提现审核{pendingPayouts > 0 && <span className="wb-payout-badge">{pendingPayouts}</span>}</a>
         </nav>
-        <AgentManagement api={api} view={view}/>
+        {view==="partner-applications" ? <PartnerApplications api={api} refreshCounts={refreshCounts}/> : <AgentManagement api={api} view={view}/>}
       </div>
     </WorkspaceView>
     <div hidden={section !== "orders"}>

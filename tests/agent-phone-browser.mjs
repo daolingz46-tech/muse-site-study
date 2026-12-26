@@ -31,6 +31,7 @@ try {
       });
       await page.goto("https://store.test/agent/");
       const login=async()=>{
+        await page.getByRole("button",{name:"账号密码",exact:true}).click();
         await page.fill("#agent-code","1".repeat(32));
         await page.fill("#agent-password","test-only-credential");
         await page.locator(".agent-login form button[type=submit]").click();
@@ -53,11 +54,11 @@ try {
         await login();
         await dialog.waitFor();
         await dialog.locator("#agent-phone").fill("1"+"3".repeat(10));
-        await dialog.getByText("获取验证码",{exact:true}).click();
+        await dialog.locator("form").last().getByText("获取验证码",{exact:true}).click();
         await dialog.locator("#agent-otp").fill("123456");
         await dialog.locator("#agent-confirm-password").fill("test-only-credential");
         await dialog.getByText("确认绑定",{exact:true}).click();
-        await page.getByText(/绑定成功/).waitFor();
+        await page.getByText(/验证成功/).waitFor();
         assert.ok(bound && sends===1);
         await page.reload();
       }

@@ -1,0 +1,60 @@
+import {chromium} from "playwright";
+import {Miniflare,convertV4MiniflareOptions} from "miniflare";
+import {existsSync,readdirSync,readFileSync} from "node:fs";
+import {randomUUID,randomBytes,createHash} from "node:crypto";
+import assert from "node:assert/strict";
+import {TOTP,Secret} from "otpauth";
+const email="local@example.test";
+const mail=[];
+const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:"test-store",modules:true,scriptPath:"temp/worker/index.js",compatibilityDate:"2026-10-01",d1Databases:{DB:"test-orders"},bindings:{ADMIN_FACTOR_KEY:randomBytes(32).toString("base64"),AGENT_SMS_ENABLED:"true",GMAIL_SCRIPT_URL:"https://mail.test/exec",GMAIL_SCRIPT_TOKEN:randomUUID()},outboundService:async request=>{mail.push(await request.json());return Response.json({ok:true})}}]}));
+const b=await chromium.launch({channel:process.env.BROWSER_CHANNEL||"msedge"});
+try{
+  const db=await mf.getD1Database("DB");
+  for(const name of readdirSync("migrations").filter(n=>n.endsWith(".sql")).sort())for(const sql of readFileSync("migrations/"+name,"utf8").split(";").filter(s=>s.trim()))await db.prepare(sql).run();
+  const id=randomUUID(),salt=randomUUID(),token=randomUUID()+randomUUID();
+  await db.prepare("INSERT INTO agents VALUES(?,?,?,'active',?)").bind(id,"Local",randomBytes(16).toString("hex"),Date.now()).run();
+  await db.prepare("INSERT INTO agent_credentials VALUES(?,?,?,100000,?)").bind(id,salt,randomUUID(),Date.now()).run();
+  await db.prepare("INSERT INTO agent_email(agentId,email,salt,invitation,expires) VALUES(?,?,?,?,?)").bind(id,email,salt,createHash("sha256").update(token).digest("base64"),Date.now()+100000).run();
+  const p=await b.newPage({viewport:{width:375,height:812},serviceWorkers:"block"});
+  const cdp=await p.context().newCDPSession(p);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator",{options:{protocol:"ctap2",transport:"internal",hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
+  p.setDefaultTimeout(8000);
+  await p.route("**/*",async r=>{
+    const req=r.request(),path=new URL(req.url()).pathname;
+    if(path.startsWith("/api/")){
+      const response=await mf.dispatchFetch(req.url(),{method:req.method(),headers:await req.allHeaders(),body:req.postData()||undefined});
+      if(response.status>=400&&path!=="/api/agent/me")console.log(path,response.status);
+      return r.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+    }
+    const file="out"+path+(path.endsWith("/")?"index.html":"");
+    if(existsSync(file))return r.fulfill({path:file});
+    return r.abort();
+  });
+  const click=name=>p.getByRole("button",{name,exact:true}).click();
+  await p.goto("https://musetoken.store/agent/#activate="+token);
+  await click("确认激活并登录");
+  await p.locator(".ax-settings summary").first().click();
+  assert.ok(!p.url().includes(token));
+  console.log("activation OK");
+  await click("添加通行密钥");
+  await p.getByText(/已添加通行密钥/).waitFor();
+  await click("为提现启用身份验证器");
+  const secret=await p.locator(".ax-settings code").innerText();
+  await p.locator(".ax-settings input").first().fill(new TOTP({secret:Secret.fromBase32(secret)}).generate());
+  await click("确认启用");
+  await p.getByText("关闭提现动态码",{exact:true}).waitFor();
+  console.log("TOTP OK");
+  await click("退出登录");
+  await click("使用通行密钥登录");
+  await p.locator(".ax-settings summary").first().waitFor();
+  console.log("passkey OK");
+  await click("退出登录");
+  await p.locator(".ax-form input[type=email]").fill(email);
+  await click("获取验证码");
+  await p.getByText(/如已开通/).waitFor();
+  await p.locator(".ax-form input[autocomplete=one-time-code]").fill(mail.at(-1).text.match(/\d{8}/)[0]);
+  await click("登录工作台");
+  await p.locator(".ax-settings summary").first().waitFor();
+  console.log("email OK");
+}finally{await b.close();await mf.dispose()}
