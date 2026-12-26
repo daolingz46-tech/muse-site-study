@@ -7,11 +7,11 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatMoney } from "./catalog";
 import { storeApiUrl } from "./store-api";
 
-type Agent = { phoneBound?:number; hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
+type Agent = { applicationEmail?:string|null; selfEmail?:string|null; phoneBound?:number; hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
 type Rule = { productKey: string; amountCents: number; updatedAt: number };
 type Product = { provisionalUnitCents?: number; productKey: string; name: string; priceCents: number; category: string };
 type ProductRate = { agentId: string; productKey: string; rateBps: number };
-type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin"|"phoneBound">;
+type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin"|"phoneBound"|"applicationEmail"|"selfEmail">;
 type AgentData = { smsEnabled?:boolean; members?:(LoginAccount & {partnerId:string})[]; rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
 type Api = (path: string, input?: unknown) => Promise<unknown>;
 type Withdrawal = { id: string; agentId: string; agentName: string; amountCents: number; status: string; requestedAt: number; approvedAt: number | null; dueAt: number | null; paidAt: number | null; payoutMethod: "alipay" | "wechat" | null; payoutCodeId:string|null };
@@ -245,6 +245,43 @@ function RuleEditor({ product, rule, disabled, save }: { product: Product; rule?
   </form>;
 }
 
+function SelfEmail({account,api,reload}:{account:LoginAccount;api:Api;reload:()=>Promise<boolean>}) {
+  const [email,setEmail]=useState(account.selfEmail || "");
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  const saved=account.selfEmail || "";
+  const application=account.applicationEmail;
+  if (application===undefined) return null;
+  async function save(event:FormEvent) {
+    event.preventDefault();
+    if (busy || email.trim()===saved) return;
+    if (!email.trim() && !window.confirm("清除补录的本人邮箱？已关联的邮箱仍用于识别自购。")) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await api("agent-self-email",{id:account.id,email:email.trim()});
+      setEmail(email.trim());
+      setMessage(await reload() ? "已保存，仅对新订单生效。" : "已保存，请刷新查看。");
+    } catch (e) { setMessage(e instanceof Error ? e.message : "保存失败，请刷新后重试。"); }
+    finally { setBusy(false); }
+  }
+  return <details className="wb-agent-orders">
+    <summary>自购不分佣 · {application || saved ? "已登记本人邮箱" : "补录本人邮箱"}</summary>
+    <form onSubmit={save}>
+      <p className="wb-agent-help">本人登录状态或本人邮箱匹配时，使用自己的推广链接下单不计佣金。只影响新订单。</p>
+      {application && <p className="wb-agent-help">关联邮箱　{application}</p>}
+      <label>{application ? "补充本人邮箱" : "代理本人邮箱"}
+        <input type="email" maxLength={254} autoComplete="off" placeholder="填写已核实的邮箱" value={email}
+          onChange={e=>{setEmail(e.target.value);setMessage("");}} disabled={busy}/>
+      </label>
+      <div className="wb-agent-card-actions">
+        <button className="wb-action" disabled={busy || email.trim()===saved}>{busy?"保存中…":!email.trim() && saved?"清除补录邮箱":"保存邮箱"}</button>
+        {message && <small role="status">{message}</small>}
+      </div>
+    </form>
+  </details>;
+}
+
 function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<boolean>;account:LoginAccount;api:Api;member?:boolean}) {
   const [issued,setIssued]=useState("");
   const [busy,setBusy]=useState(false);
@@ -270,6 +307,7 @@ function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<bool
     catch {setMessage("请手动选择并复制");}
   }
   return <div className="wb-login-detail">
+    <SelfEmail key={account.id} account={account} api={api} reload={reload}/>
     <label>{member?"二级 · "+account.name+(account.status==="disabled"?"（停用）":""):"代理"} · 代理编号
       <input readOnly value={account.referralCode} onFocus={e=>e.currentTarget.select()}/>
     </label>

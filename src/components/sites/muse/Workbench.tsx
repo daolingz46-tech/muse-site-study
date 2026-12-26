@@ -41,12 +41,13 @@ type AdminOrder = {
   amountCents: number; quantity?: number; target: string; method: "wechat" | "alipay";
   status: string; createdAt: number; reportedAt: number | null;
   reference: string | null; emailSentAt?: number | null; emailSendCount?: number;
+  selfReason?: "session" | "email" | null; selfPromoter?:string|null;
   agentId?: string | null; agentName?: string | null; commissionCents?: number | null; commissionRuleVersion?: number | null; commissionControlState?: string | null;
   supplierState?: string | null; supplierTradeNo?: string | null; costGoodsNo?: string | null; costSupplierName?: string | null; costCents?: number | null; costSource?: string | null;
   contactEmail?: string | null; contactedAt?: number | null; supplierPlan?: string | null; supplierProvider?: string | null;
 };
 type Result = { orders: AdminOrder[]; count: { total: number }; page: number;
-  summary: OrderSummary };
+  summary: OrderSummary; business: Pick<OrderSummary,"total"|"completed"|"revenueCents"|"todayCents"> };
 type Visit = { id: string; page: string; source: string; device: string; createdAt: number };
 type VisitResult = { summary: { total: number; today: number; last7Days: number }; recent: Visit[] };
 type TutorialBlock = { type: "text"; content: string } | { type: "image"; url: string; caption: string };
@@ -744,7 +745,7 @@ export function Workbench() {
       </div>
     </WorkspaceView>
     <div hidden={section !== "orders"}>
-      <OrderOverview summary={result.summary} filter={search || telegramRef ? "" : status} select={filterOrders} />
+      <OrderOverview summary={{...result.summary,todayCents:result.business.todayCents}} filter={search || telegramRef ? "" : status} select={filterOrders} />
       <section className="wb-order-section" aria-busy={refreshing && !error}>
         <div className="wb-toolbar">
           <h2>订单列表 <span>{refreshing ? "…" : result.count.total}</span></h2>
@@ -828,6 +829,7 @@ export function Workbench() {
                 return <tr key={order.id} className={attention ? "needs-review" : undefined}>
                   <td className="owner-item">
                     <strong className="wb-code">{order.code}</strong>
+                    {order.selfReason && <span className="wb-agent-badge">自购不分佣 · {order.selfPromoter} · {order.selfReason==="email"?"本人邮箱":"本人登录"}</span>}
                     {order.agentId && <span className="wb-agent-badge">代理订单 · {order.agentName || "代理待核实"}</span>}
                     <span>{order.title}{order.christmasGift === 1 && " · 圣诞特价（核对付款备注订单码）"}</span>
                     {order.sourceNote && <details className="order-supply-note">
@@ -945,11 +947,12 @@ export function Workbench() {
     </WorkspaceView>
     </div>
     <div hidden={section !== "stats"}>
+      <p className="wb-agent-help">经营数据已排除指定邮箱和测试邮箱的订单，订单管理仍保留全部记录。</p>
       <section className="owner-figures" aria-label="经营数据">
-        <div><span>累计确认收款</span><strong>¥{formatMoney(result.summary.revenueCents)}</strong></div>
-        <div><span>今日确认收款（北京时间）</span><strong>¥{formatMoney(result.summary.todayCents)}</strong></div>
-        <div><span>累计订单</span><strong>{result.summary.total}</strong></div>
-        <div><span>已完成</span><strong>{result.summary.completed}</strong></div>
+        <div><span>累计确认收款</span><strong>¥{formatMoney(result.business.revenueCents)}</strong></div>
+        <div><span>今日确认收款（北京时间）</span><strong>¥{formatMoney(result.business.todayCents)}</strong></div>
+        <div><span>累计订单</span><strong>{result.business.total}</strong></div>
+        <div><span>已完成</span><strong>{result.business.completed}</strong></div>
       </section>
       <WorkspaceView active={section==="stats"}><TrafficPanel /></WorkspaceView>
     <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2>{visitsFailed && <p role="alert">访客数据未能更新，将自动重试。</p>}<p>匿名统计访问次数，不记录访客姓名、联系方式或完整来源网址。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map(visit => <div className="wb-visit-row" key={visit.id}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{visitSourceLabels[visit.source] || "其他网站"}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>

@@ -1,3 +1,4 @@
+import { markAgentCheckout, recordSelfOrder } from "./self-purchase";
 import { ApplicationError, listApplications, reviewApplication } from "./partner-applications";
 import {access as agentAccess,address,invite} from "./agent-access";
 import { manageFactors, signInKey, signInOptions, verifyFactor } from "./admin-factors";
@@ -936,13 +937,18 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const provisional = supply?.unitCents;
     const [result] = await env.DB.batch([
       orderInsert,
-      env.DB.prepare(`INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt,rateBps,memberId,splitMode,splitValue)
-        SELECT ?,a.payeeId,?,CASE WHEN s.rateBps IS NULL THEN COALESCE(r.amountCents,0) ELSE 0 END,
-          COALESCE(s.updatedAt,r.updatedAt,0),?,s.rateBps,CASE WHEN a.partnerId IS NOT NULL THEN a.id END,t.mode,t.value
-        FROM active_agent_links a LEFT JOIN agent_product_rates s ON s.agentId=a.payeeId AND s.productKey=?
-        LEFT JOIN agent_commission_rules r ON r.productKey=?
-        LEFT JOIN agent_team_rules t ON t.memberId=a.id AND t.productKey=?
-        WHERE a.referralCode=? AND changes()=1`).bind(id,productKey,now,productKey,productKey,productKey,referralCode),
+      ...(referralCode ? [
+        recordSelfOrder(env.DB,request,id,referralCode,input.product==="muse-token" ? contactEmail : target,now),
+        env.DB.prepare(`INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt,rateBps,memberId,splitMode,splitValue)
+          SELECT ?,a.payeeId,?,CASE WHEN s.rateBps IS NULL THEN COALESCE(r.amountCents,0) ELSE 0 END,
+            COALESCE(s.updatedAt,r.updatedAt,0),?,s.rateBps,CASE WHEN a.partnerId IS NOT NULL THEN a.id END,t.mode,t.value
+          FROM active_agent_links a LEFT JOIN agent_product_rates s ON s.agentId=a.payeeId AND s.productKey=?
+          LEFT JOIN agent_commission_rules r ON r.productKey=?
+          LEFT JOIN agent_team_rules t ON t.memberId=a.id AND t.productKey=?
+          WHERE a.referralCode=? AND EXISTS (SELECT 1 FROM orders WHERE id=? AND requestHash=?)
+            AND NOT EXISTS (SELECT 1 FROM agent_self_orders WHERE orderId=?)`)
+            .bind(id,productKey,now,productKey,productKey,productKey,referralCode,id,requestHash,id),
+      ] : []),
       trafficOrderStatement(env.DB,id,requestHash,input.trafficId,now),
       // Snapshot only this new order. A duplicate request keeps its original cost (or lack of one).
       ...(provisional == null ? [] : [env.DB.prepare(`INSERT INTO order_procurement_cost(orderId,goodsNo,costCents,source,updatedAt)
@@ -2410,6 +2416,22 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
     return ownerSession(env,request,"","password",miniLogin);
   }
   const owner=await requireAdmin(env, request);
+  if (path==="/api/admin/agent-self-email" && request.method==="POST") {
+    if (!owner) throw new HttpError(403,"仅店主可维护代理本人邮箱");
+    const input=await body(request);
+    const id=str(input.id,64), email=str(input.email,254);
+    if (!id || typeof input.email!=="string" || (input.email.trim() && !/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(email)))
+      throw new HttpError(400,"请填写有效的本人邮箱");
+    if (!await env.DB.prepare("SELECT 1 FROM agents WHERE id=?").bind(id).first()) throw new HttpError(404,"代理不存在");
+    const now=Date.now();
+    await env.DB.batch([
+      email ? env.DB.prepare(`INSERT INTO agent_self_email(agentId,email,updatedAt) VALUES(?,?,?)
+        ON CONFLICT(agentId) DO UPDATE SET email=excluded.email,updatedAt=excluded.updatedAt`).bind(id,email,now)
+        : env.DB.prepare("DELETE FROM agent_self_email WHERE agentId=?").bind(id),
+      env.DB.prepare("INSERT INTO agent_audit(action,agentId,createdAt) VALUES('self_email_update',?,?)").bind(id,now),
+    ]);
+    return json({ok:true});
+  }
   if (path === "/api/admin/partner-applications") {
     if (!owner) throw new HttpError(403,"仅店主可审核合伙人申请");
     const sms=env.AGENT_SMS_ENABLED==="true";
@@ -2441,7 +2463,7 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
   const affectsDelivery = request.method === "POST" && [
     "/api/admin/update", "/api/admin/supplier-deliver", "/api/admin/send-delivery", "/api/admin/confirm-external-delivery", "/api/admin/vibe-pay/check",
   ].includes(path);
-  try { return await authenticatedAdmin(env, request, path); }
+  try { return await authenticatedAdmin(env, request, path, owner); }
   finally { if (affectsDelivery) syncTelegram(); }
 }
 
@@ -2462,7 +2484,7 @@ const unconfiguredRefund = `a.ruleVersion=0 AND a.commissionCents=0 AND o.paidAt
   AND o.status IN ('processing','complete')
   AND NOT EXISTS (SELECT 1 FROM agent_ledger l WHERE l.orderId=a.orderId)`;
 
-async function authenticatedAdmin(env: Env, request: Request, path: string) {
+async function authenticatedAdmin(env: Env, request: Request, path: string, owner:boolean) {
   if (path === "/api/admin/traffic" && request.method === "GET") {
     const days=Number(new URL(request.url).searchParams.get("days") || "7");
     if (![7,30,90].includes(days)) throw new HttpError(400,"请选择 7、30 或 90 天");
@@ -2643,8 +2665,10 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({id,ok:true});
   }
   if (path === "/api/admin/agents" && request.method === "GET") {
-    const agents = await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status,a.createdAt,${phoneBoundSql},EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC`).all();
-    const members=await env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status,t.partnerId,${phoneBoundSql},
+    const personal=owner ? `(SELECT email FROM agent_self_email WHERE agentId=a.id) AS selfEmail,
+      COALESCE((SELECT email FROM agent_email WHERE agentId=a.id),(SELECT email FROM partner_applications WHERE status='approved' AND memberId=a.id)) AS applicationEmail,` : "";
+    const agents = await env.DB.prepare(`SELECT ${personal}a.id,a.name,a.referralCode,a.status,a.createdAt,${phoneBoundSql},EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin,COUNT(o.id) AS orderCount,COALESCE(SUM(CASE WHEN o.status='complete' AND COALESCE(c.state,'active')!='refunded' THEN 1 ELSE 0 END),0) AS completedOrderCount,COALESCE(SUM(CASE WHEN c.state='refunded' THEN 1 ELSE 0 END),0) AS refundedOrderCount FROM agents a LEFT JOIN agent_order_attribution x ON x.agentId=a.id LEFT JOIN orders o ON o.id=x.orderId LEFT JOIN commission_controls c ON c.orderId=o.id WHERE NOT EXISTS(SELECT 1 FROM agent_team t WHERE t.memberId=a.id) GROUP BY a.id ORDER BY a.createdAt DESC`).all();
+    const members=await env.DB.prepare(`SELECT ${personal}a.id,a.name,a.referralCode,a.status,t.partnerId,${phoneBoundSql},
       EXISTS(SELECT 1 FROM agent_credentials ac WHERE ac.agentId=a.id) AS hasLogin
       FROM agents a JOIN agent_team t ON t.memberId=a.id WHERE NOT EXISTS (SELECT 1 FROM agent_team_removals d WHERE d.memberId=t.memberId) ORDER BY a.createdAt DESC`).all();
     const rules = await env.DB.prepare("SELECT productKey,amountCents,updatedAt FROM agent_commission_rules ORDER BY productKey").all();
@@ -3025,10 +3049,14 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
       (status === "delivery" ? " AND id IN (SELECT id FROM telegram_order_status WHERE status='processing' AND stage NOT IN ('purchase_unknown','mail_unknown','stock_issue'))" : "");
     const values = [search, search, search, `%${search.replace(/[\\%_]/g, "\\$&")}%`, specialStage ? "" : status, status];
     if (telegramRef !== null) values.push(/^[0-9a-f]{32}$/.test(telegramRef) ? telegramRef : "");
-    const [rows, counts, summaries, supply, notes] = await env.DB.batch<Record<string, string | number | null>>([
-      env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
+    const [rows, counts, summaries, business, supply, notes] = await env.DB.batch<Record<string, string | number | null>>([
+      env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT reason FROM agent_self_orders WHERE orderId=orders.id) AS selfReason,(SELECT g.name FROM agent_self_orders so JOIN agents g ON g.id=so.promoterId WHERE so.orderId=orders.id) AS selfPromoter,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
       env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values),
       env.DB.prepare("SELECT COUNT(*) AS total, COUNT(CASE WHEN christmasGift=1 THEN paidAt END) AS gifts, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
+      env.DB.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(status='complete'),0) AS completed,
+        COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents,
+        COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM business_orders`)
+        .bind(Math.floor((Date.now()+28800000)/86400000)*86400000-28800000),
       env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply"),
       env.DB.prepare("SELECT productKey,note FROM owner_supply_notes WHERE note<>''"),
     ]);
@@ -3038,7 +3066,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     return json({ orders: rows.results.map(row=>{
       const key=supplyKey(row.supplierPlan as string|null,String(row.title));
       return {...row,sourceNote:privateNotes.get(key),upstreamEnabled:hasUpstream(key)?upstreamOn(key,policies.get(key)):null};
-    }), count, summary, page });
+    }), count, summary, business:business.results[0], page });
   }
   if (path === "/api/admin/visits" && request.method === "GET") {
     const now = Date.now(), day = Math.floor((now + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;
@@ -3793,7 +3821,7 @@ const worker = {
         ]);
         return withCors(json({items:rows.results, holds, promotions, displayOrder:order, prices:Object.fromEntries(overrides), ...availability}));
       }
-      if (path.startsWith("/api/agent/")) return withCors(await agentApi(env, request, path, ctx));
+      if (path.startsWith("/api/agent/")) return withCors(await markAgentCheckout(request,path,await agentApi(env,request,path,ctx),hash));
       if (path === "/api/traffic" && request.method === "POST") {
         await limit(env,request,"traffic",60,60);
         const input = await body(request);

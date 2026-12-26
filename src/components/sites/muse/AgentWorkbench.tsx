@@ -131,7 +131,7 @@ function Promotion({ link }: { link: string }) {
   return <section className="agent-card agent-share" id="agent-share">
     <div>
       <h2><Link2/>推广链接</h2>
-      <p className="agent-hint">客户通过专属链接或二维码进店下单，订单会记在你名下。以后直接访问商店下单按自然流量处理。</p>
+      <p className="agent-hint">客户通过专属链接或二维码进店下单，有效订单会记在你名下。自购不分佣，推广人或佣金收款人本人登录下单、使用本人登记邮箱下单均不计佣。直接访问商店按自然流量处理。</p>
       <div className="agent-link-row">
         <input id="agent-link" aria-label="你的推广链接" readOnly value={link} onFocus={event => event.currentTarget.select()}/>
         <button className="agent-primary" type="button" onClick={() => void copyLink()}><Copy/>复制链接</button>
