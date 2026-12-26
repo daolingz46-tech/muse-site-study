@@ -75,12 +75,13 @@ function RevealArt() {
 
 type Props = {
   remaining: number;
+  busy: boolean;
   price: number;
   refresh: () => Promise<boolean>;
   onCheckout: (discount: boolean) => void;
 };
 
-export function ChristmasGift({ remaining, price, refresh, onCheckout }: Props) {
+export function ChristmasGift({ remaining, busy, price, refresh, onCheckout }: Props) {
   const [opened, setOpened] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [availability, setAvailability] = useState<"checking" | "ready" | "error">("checking");
@@ -88,6 +89,7 @@ export function ChristmasGift({ remaining, price, refresh, onCheckout }: Props) 
   const discount = remaining > 0 && price > christmasGift.priceCents;
   const total = discount ? christmasGift.priceCents : price;
   const ready = availability === "ready";
+  const waiting = discount && busy;
   const retry = availability === "error";
 
   function check() {
@@ -129,16 +131,16 @@ export function ChristmasGift({ remaining, price, refresh, onCheckout }: Props) 
                 {discount && <s>¥{Number(formatMoney(price))}</s>}
               </div>
               <p className="noel-count">{remaining === 0 ? christmasGift.soldOut :
-                discount ? `限量 ${christmasGift.limit} 份 · 剩余 ${remaining} 份` : "当前已享店内优惠价"}</p>
+                waiting ? "名额正在支付或核款中，请稍后再试" : discount ? `限量 ${christmasGift.limit} 份` : "当前已享店内优惠价"}</p>
             </> : <p className="noel-loading">{retry ? "暂时无法核对名额，请重试" : "正在核对名额…"}</p>}
             <button className="noel-claim" disabled={!ready && !retry} onClick={() => {
-              if (retry) return check();
+              if (retry || waiting) return check();
               close();
               onCheckout(discount);
             }}>
-              {retry ? "重新查询" : !ready ? "查询中…" : discount ? "领取优惠" : "按当前价下单"} <ArrowRight size={18}/>
+              {retry || waiting ? "重新查询" : !ready ? "查询中…" : discount ? "领取优惠" : "按当前价下单"} <ArrowRight size={18}/>
             </button>
-            {ready && discount && <small>每个邮箱限一份，成功下单才占名额</small>}
+            {ready && discount && <small>每个邮箱限一份，核实收款后计入</small>}
           </div>}
         </div>
       </dialog>, document.body)}

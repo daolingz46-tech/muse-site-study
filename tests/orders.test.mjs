@@ -2896,14 +2896,18 @@ test("订单、收款核实和交付的数据库流程", async t => {
     }
     assert.equal(smsOutbox.size,2);
   });
-  await t.test("圣诞礼物仅限 Plus，限一份，10 个名额按成功下单原子扣减", async () => {
+  await t.test("圣诞礼物按核款计数，取消和过期释放预留，迟到核款不能超发", async () => {
+    await mf.setOptions(options());
     const db = await mf.getD1Database("DB");
     await db.prepare("DELETE FROM rate_limits").run();
     const payload = {
       product: "gpt", planId: "vietnamPlus30", method: "wechat", paymentMode: "exact-cents",
       acceptedTerms: true, christmasGift: true, expectedUnitPriceCents: 6900,
     };
-    const remaining = async () => (await call("/api/catalog/custom")).data.giftRemaining;
+    const admin = (await call("/api/admin/login",{password})).cookie;
+    const update = (id,action) => call("/api/admin/update",{id,action},admin);
+    const catalog = async () => (await call("/api/catalog/custom")).data;
+    const remaining = async () => (await catalog()).giftRemaining;
     const buy = (email, overrides = {}) => call("/api/orders", { ...payload, requestId: randomUUID(), email, ...overrides });
     assert.equal(await remaining(), 10);
     for (const invalid of [{quantity:2}, {planId:"philippinesTopup"}, {expectedUnitPriceCents:1}]) {
@@ -2918,11 +2922,32 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(first.data.feeCents, 0);
     assert.equal(first.data.christmasGift, true);
     assert.equal((await buy("FIRST-GIFT@example.com")).status, 409);
-    await db.prepare("UPDATE orders SET status='cancelled' WHERE id=?").bind(first.data.id).run();
-    assert.equal(await remaining(), 9);
+    assert.equal(await remaining(), 10);
+    assert.equal((await call("/api/orders/report",first.data)).status,200);
+    assert.equal(await remaining(), 10);
+    assert.equal((await update(first.data.id,"cancel")).status,200);
+    const late = await buy("first-gift@example.com");
+    assert.equal(late.status,201);
+    await db.prepare("UPDATE orders SET expiresAt=? WHERE id=?").bind(Date.now()-1,late.data.id).run();
+    const next = await buy("first-gift@example.com");
+    assert.equal(next.status,201);
+    assert.equal((await update(late.data.id,"confirm")).status,409);
+    assert.equal(await remaining(),10);
+    assert.equal((await update(next.data.id,"confirm")).status,200);
+    assert.equal((await update(next.data.id,"confirm")).status,409);
+    assert.equal(await remaining(),9);
     const race = await Promise.all(Array.from({length:11},(_,i)=>buy("gift-"+i+"@example.com",{method:"alipay"})));
     assert.equal(race.filter(r=>r.status===201).length, 9);
-    assert.equal(race.filter(r=>r.status===409 && r.data.message.includes("领完")).length, 2);
+    assert.equal(race.filter(r=>r.status===409 && r.data.message.includes("核款中")).length, 2);
+    assert.equal(await remaining(),9);
+    assert.equal((await catalog()).giftBusy,true);
+    const pending = race.filter(r=>r.status===201);
+    for (const r of pending) assert.equal((await update(r.data.id,"confirm")).status,200);
+    const paid = await call("/api/admin/orders?status=christmas",undefined,admin);
+    assert.equal(paid.data.summary.gifts,10);
+    assert.equal(paid.data.count.total,10);
+    assert.equal((await catalog()).giftBusy,false);
+    assert.equal((await buy("sold@example.com")).status,409);
     assert.equal(await remaining(), 0);
     const retry = await buy("first-gift@example.com",{requestId});
     assert.equal(retry.data.id, first.data.id);

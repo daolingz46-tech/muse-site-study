@@ -755,7 +755,7 @@ export function Workbench() {
           }}>
             <option value="">全部状态</option>
             {Object.entries(labels).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
-            <option value="christmas">圣诞活动单 {result.summary.gifts ?? 0} / 10</option>
+            <option value="christmas">圣诞已核款 {result.summary.gifts ?? 0} / 10</option>
             <option value="delivery">待发货（排除异常）</option>
             <option value="attention">异常待处理</option>
           </select>

@@ -100,7 +100,7 @@ export function PurchaseNotice({ support, onBack, onContinue, terms, title, paym
   support?:Contact; title: string; paymentQrUrl: string; gift?: boolean; vibePayDirect?: boolean; busy?: boolean; error?: string;
 }) {
   const payment = gift
-    ? { title: "圣诞礼物 · 每个邮箱限一份", body: "成功下单即占用名额，取消或超时不会返还。扫码付款时请备注订单页的 4 位订单码，方便店主核款。" }
+    ? { title: "圣诞礼物 · 每个邮箱限一份", body: "下单后保留 15 分钟。请在付款后提交核查，店主核实收款后才计入限量。未付款超时或取消后释放名额。扫码付款时请备注订单页的 4 位订单码，方便店主核款。" }
     : vibePayDirect
       ? { title: "支付宝自动核款", body: "使用支付宝完成付款后，系统将自动确认收款。" }
       : { title: "按实付金额付款", body: "为区分订单，每单在商品合计上加 0～9 分。请先核对最终金额再扫码，无需备注。" };

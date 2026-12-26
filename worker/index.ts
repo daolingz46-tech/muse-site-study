@@ -736,12 +736,23 @@ const newInventory = "owner:museWarranty";
 const stockAlias = (product:string) => product===newInventory ? "muse-7day" : product;
 const oldInventory = "owner:" + museOld.id;
 
-// Count every issued gift, including expired and cancelled orders.
-const giftCountSql = "SELECT COUNT(*) AS used FROM orders WHERE christmasGift = 1";
+// An unpaid checkout holds capacity only until expiry. A reported payment awaits owner review.
+const activeGift = "christmasGift=1 AND (paidAt IS NOT NULL OR status='reported' OR (status='pending' AND expiresAt>?))";
+const giftSlot = `(SELECT COUNT(*) FROM orders WHERE ${activeGift} AND id<>?) < ?
+  AND NOT EXISTS (SELECT 1 FROM orders WHERE ${activeGift} AND id<>? AND lower(target)=lower(?))`;
 
-async function giftsRemaining(db: Env["DB"]) {
-  const used = await db.prepare(giftCountSql).first<number>("used");
-  return Math.max(0, christmasGift.limit - (used ?? 0));
+function slotArgs(now: number, id: string, email: string) {
+  return [now, id, christmasGift.limit, now, id, email];
+}
+
+async function giftAvailability(db: Env["DB"]) {
+  const counts = await db.prepare(`SELECT COUNT(paidAt) AS paid, COUNT(*) AS active FROM orders WHERE ${activeGift}`)
+    .bind(Date.now()).first<{paid: number; active: number}>();
+  if (!counts) throw new HttpError(503, "暂时无法查询礼物名额");
+  return {
+    giftRemaining: Math.max(0, christmasGift.limit - counts.paid),
+    giftBusy: counts.active >= christmasGift.limit && counts.paid < christmasGift.limit,
+  };
 }
 
 async function createOrder(env: Env, request: Request, input: Record<string, unknown>, ctx: ExecutionContextLike) {
@@ -910,9 +921,9 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const saleArgs = [key,key,Date.now(),priceOverride?.promo ?? null];
     if (gift) {
       // D1 serializes this conditional write. No separate reservation can outlive a failed order.
-      saleOpen += ` AND (${giftCountSql}) < ?
+      saleOpen += ` AND ${giftSlot}
         AND COALESCE(?, (SELECT priceCents FROM product_price_overrides WHERE productKey=?), ?) > ?`;
-      saleArgs.push(christmasGift.limit, priceOverride?.promo ?? null, key, GPT_SUPPLIER_PRODUCTS.vietnamPlus30.priceCents, unitAmount);
+      saleArgs.push(...slotArgs(Date.now(), id, target), priceOverride?.promo ?? null, key, GPT_SUPPLIER_PRODUCTS.vietnamPlus30.priceCents, unitAmount);
     }
     const orderInsert = gemini && !priceOverride
       ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer CROSS JOIN " + candidates + " WHERE (places>=?)=? AND " + saleOpen + " AND " + available).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), ...saleArgs, ...matchArgs)
@@ -942,9 +953,11 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     if (hold) throw new HttpError(409,hold === "soldOut" ? "该商品已售罄" : "该商品暂停销售");
 
     if (gift) {
-      if (await giftsRemaining(env.DB) === 0) throw new HttpError(409, christmasGift.soldOut);
-      const duplicate = await env.DB.prepare("SELECT 1 FROM orders WHERE christmasGift = 1 AND lower(target)=lower(?)")
-        .bind(target).first();
+      const availability = await giftAvailability(env.DB);
+      if (availability.giftRemaining === 0) throw new HttpError(409, christmasGift.soldOut);
+      if (availability.giftBusy) throw new HttpError(409, "名额正在支付或核款中，请稍后重试。");
+      const duplicate = await env.DB.prepare(`SELECT 1 FROM orders WHERE ${activeGift} AND lower(target)=lower(?)`)
+        .bind(Date.now(),target).first();
       if (duplicate) throw new HttpError(409, "此邮箱已经下过圣诞特价单，请在订单中查看。");
       if (((await checkoutPrice(env.DB,key))?.priceCents ?? Infinity) <= unitAmount)
         throw new HttpError(409, "商品价格已更新，请重新打开礼物。");
@@ -1687,6 +1700,11 @@ async function updateAdminOrder(env: Env, input: Record<string, unknown>, requir
     const reference = input.reference ? str(input.reference, 100) : null; if (reference && reference.length < 6) throw new HttpError(400, "支付交易单号格式不正确");
     sql = "UPDATE orders SET status='processing',paidAt=?,reference=?,updatedAt=? WHERE id=? AND status=? AND paidAt IS NULL";
     args = [now, reference, now, row.id, row.status];
+    // A late receipt must compete for a free slot without displacing a newer checkout.
+    if (row.christmasGift) {
+      sql += " AND " + giftSlot;
+      args.push(...slotArgs(now, row.id, row.target));
+    }
     if (row.supplierPlan === geminiPro.id && row.amountCents - (row.paymentTailCents ?? 0) === geminiPro.earlyPriceCents * row.quantity) {
       sql = geminiOfferQuery + sql + " AND EXISTS (SELECT 1 FROM gemini_offer WHERE places>=?)";
       args = [now, row.id, ...args, row.quantity];
@@ -1707,6 +1725,8 @@ async function updateAdminOrder(env: Env, input: Record<string, unknown>, requir
       env.DB.prepare(sql).bind(...args),
       env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,?,? WHERE changes()=1").bind(row.id, String(input.action), now),
     ]);
+    if (!result[0].meta.changes && row.christmasGift && input.action === "confirm")
+      throw new HttpError(409, "订单或圣诞名额已变化，请刷新核对。若为超时到账，请联系买家处理。");
     if (!result[0].meta.changes) throw new HttpError(409, row.supplierPlan === geminiPro.id && input.action === "confirm"
       ? "订单状态或早鸟名额已变化。若确已收款，请联系买家处理。"
       : "订单状态已更新，请刷新");
@@ -2879,7 +2899,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const specialStage = status === "attention" || status === "delivery" || status === "christmas";
     const where = "WHERE (?='' OR code=? OR id=? OR target LIKE ? ESCAPE '\\') AND (?='' OR status=?)";
     const filters = where +
-      (status === "christmas" ? " AND christmasGift=1" : "") +
+      (status === "christmas" ? " AND christmasGift=1 AND paidAt IS NOT NULL" : "") +
       (telegramRef === null ? "" : " AND id=(SELECT orderId FROM telegram_order_messages WHERE ref=?)") +
       (status === "attention" ? " AND id IN (SELECT id FROM telegram_order_status WHERE stage IN ('purchase_unknown','mail_unknown','stock_issue'))" : "") +
       (status === "delivery" ? " AND id IN (SELECT id FROM telegram_order_status WHERE status='processing' AND stage NOT IN ('purchase_unknown','mail_unknown','stock_issue'))" : "");
@@ -2888,7 +2908,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string) {
     const [rows, counts, summaries, supply, notes] = await env.DB.batch<Record<string, string | number | null>>([
       env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
       env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values),
-      env.DB.prepare("SELECT COUNT(*) AS total, COUNT(christmasGift) AS gifts, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
+      env.DB.prepare("SELECT COUNT(*) AS total, COUNT(CASE WHEN christmasGift=1 THEN paidAt END) AS gifts, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
       env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply"),
       env.DB.prepare("SELECT productKey,note FROM owner_supply_notes WHERE note<>''"),
     ]);
@@ -3647,11 +3667,11 @@ const worker = {
         notifySecurity: () => ctx.waitUntil(sendSecurityPushes(env).catch(() => console.error("security_queue_failed"))),
       }, request, path, syncTelegram));
       if (path === "/api/catalog/custom" && request.method === "GET") {
-        const [rows, holds, order, overrides, promotions, giftRemaining] = await Promise.all([
+        const [rows, holds, order, overrides, promotions, availability] = await Promise.all([
           env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(),
-          saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB), activePromotions(env.DB), giftsRemaining(env.DB),
+          saleHolds(env), displayOrder(env.DB), priceOverrideMap(env.DB), activePromotions(env.DB), giftAvailability(env.DB),
         ]);
-        return withCors(json({items:rows.results, holds, promotions, displayOrder:order, prices:Object.fromEntries(overrides), giftRemaining}));
+        return withCors(json({items:rows.results, holds, promotions, displayOrder:order, prices:Object.fromEntries(overrides), ...availability}));
       }
       if (path.startsWith("/api/agent/")) return withCors(await agentApi(env, request, path, ctx));
       if (path === "/api/traffic" && request.method === "POST") {
@@ -3751,7 +3771,14 @@ const worker = {
           }
           if (row.status === "pending" || row.status === "expired" || row.status === "cancelled") {
             const now = Date.now();
-            const changed = await env.DB.prepare("UPDATE orders SET status='reported',reportedAt=?,updatedAt=? WHERE id=? AND status IN ('pending','expired','cancelled') AND paidAt IS NULL").bind(now, now, row.id).run();
+            const reportSql = "UPDATE orders SET status='reported',reportedAt=?,updatedAt=? WHERE id=? AND status IN ('pending','expired','cancelled') AND paidAt IS NULL";
+            const changed = await env.DB.prepare(reportSql + (row.christmasGift ? " AND " + giftSlot : ""))
+              .bind(now, now, row.id, ...(row.christmasGift ? slotArgs(now, row.id, row.target) : [])).run();
+            if (!changed.meta.changes && row.christmasGift) {
+              const latest = await env.DB.prepare("SELECT status, paidAt FROM orders WHERE id=?").bind(row.id).first<Row>();
+              if (!latest?.paidAt && latest?.status !== "reported")
+                throw new HttpError(409, "该笔特价订单已失效，请联系售后核查到账，切勿重复付款。");
+            }
             if (changed.meta.changes) {
               syncTelegram();
               await queueOrderPush(env, row, "reported", ctx);
