@@ -68,8 +68,26 @@ function constantTimeEqual_(a, b) {
 }
 
 function emailAddress_(value) {
-  const match = String(value || "").match(/<?([A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9.-]+)>?/);
-  return match ? match[1].toLowerCase() : "";
+  // A display name may itself look like an address. Accept only one mailbox.
+  const header = String(value || "");
+  if (/[\r\n]/.test(header)) return "";
+  const address = header.trim();
+  const named = /^(?:"(?:[^"\\]|\\.)*"|[^<>,;:"@()\\]*)\s*<([^<>]+)>$/.exec(address);
+  const mailbox = named ? named[1] : address;
+  return /^[A-Za-z0-9.!#$%&'*+\/=?^_{\x60|}~-]+@[A-Za-z0-9.-]+$/.test(mailbox)
+    ? mailbox.toLowerCase() : "";
+}
+
+function recipientAddresses_(header) {
+  // A comma inside a quoted name does not separate recipients.
+  const tokens = String(header || "").match(/"(?:[^"\\]|\\.)*"|[^",]+|,|"/g) || [];
+  const recipients = [""];
+  for (const token of tokens) {
+    if (token === '"') return [];
+    if (token === ",") recipients.push("");
+    else recipients[recipients.length-1] += token;
+  }
+  return recipients.map(emailAddress_);
 }
 function customerThreads_(input) {
   const email = emailAddress_(input.email);
@@ -77,8 +95,9 @@ function customerThreads_(input) {
   const threads = GmailApp.search(`{from:${email} to:${email}}`, 0, 30);
   const messages = [];
   for (const thread of threads) for (const m of thread.getMessages()) {
+    if (m.isDraft()) continue;
     const from = emailAddress_(m.getFrom());
-    const recipients = String(m.getTo() || "").split(",").map(emailAddress_);
+    const recipients = recipientAddresses_(m.getTo());
     if (from !== email && !(from === "daolingz46@gmail.com" && recipients.includes(email))) continue;
     messages.push({id:m.getId(), threadId:thread.getId(), direction:from===email?"received":"sent", subject:m.getSubject().slice(0,250), text:m.getPlainBody().slice(0,8000), date:m.getDate().getTime(), canReply:from===email && emailAddress_(m.getReplyTo() || m.getFrom())===email});
   }
@@ -93,7 +112,7 @@ function customerReply_(input) {
     const cache=CacheService.getScriptCache(), key="reply_"+id;
     if (cache.get(key)) return json_({ok:true,duplicate:true});
     const m=GmailApp.getMessageById(messageId);
-    if (!m || emailAddress_(m.getFrom())!==email || emailAddress_(m.getReplyTo() || m.getFrom())!==email) return json_({ok:false,message:"recipient_mismatch"});
+    if (!m || m.isDraft() || emailAddress_(m.getFrom())!==email || emailAddress_(m.getReplyTo() || m.getFrom())!==email) return json_({ok:false,message:"recipient_mismatch"});
     m.reply(text); cache.put(key,"1",21600); return json_({ok:true});
   } finally { lock.releaseLock(); }
 }

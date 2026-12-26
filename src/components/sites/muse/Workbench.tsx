@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import "./goods-panel.css";
+import { sendCustomerReply } from "./customer-reply";
 import { ApiError, adminRequest } from "./admin-request";
 import { byDisplayOrder, byTierOrder, displaySection, hasTierProducts, tierLabel, type DisplayOrder } from "@/lib/catalog-order";
 import type { EditableProduct } from "./ProductManager";
@@ -1837,9 +1838,21 @@ function CustomerTimeline({order,onClose}:{order:AdminOrder;onClose:()=>void}) {
   const ref=useRef<HTMLDialogElement>(null); const [data,setData]=useState<TimelineData|null>(null),[error,setError]=useState(""),[replyTo,setReplyTo]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const load=useCallback(async()=>{try{setData(await api("customer-timeline",{id:order.id}));setError("");}catch(e){setError(e instanceof Error?e.message:"读取失败");}},[order.id]);
   useEffect(()=>{ref.current?.showModal();let active=true;void api("customer-timeline",{id:order.id}).then(value=>{if(active){setData(value);setError("");}}).catch(cause=>{if(active)setError(cause instanceof Error?cause.message:"读取失败");});return()=>{active=false;};},[order.id]);
-  async function send(e:FormEvent){e.preventDefault();if(!message.trim()||busy)return;setBusy(true);setError("");try{await api("customer-reply",{id:order.id,messageId:replyTo,message,requestId:crypto.randomUUID()});setMessage("");setReplyTo("");setNotice("回复已提交 Gmail；请刷新时间线确认。");await load();}catch(e){setError(e instanceof Error?e.message:"发送结果未确认，请核查发件箱");}finally{setBusy(false);}}
+  const replying = useRef(false);
+  async function send(e:FormEvent) {
+    e.preventDefault();
+    if (!message.trim() || !replyTo || replying.current) return;
+    replying.current=true; setBusy(true); setError(""); setNotice("");
+    try {
+      await sendCustomerReply(api, {id:order.id, messageId:replyTo, message:message.trim()});
+      setMessage(""); setReplyTo(""); setNotice("回复已提交 Gmail，请刷新时间线确认。");
+      await load();
+    } catch (cause) {
+      setError((cause instanceof Error ? cause.message : "回复结果未确认") + "。请先核查 Gmail 发件箱，确认未发送后再重试。");
+    } finally { replying.current=false; setBusy(false); }
+  }
   const entries=[...(data?.orders||[]).map(item=>({kind:"order" as const,time:item.createdAt,item})),...(data?.messages||[]).map(item=>({kind:"mail" as const,time:item.date,item}))].sort((a,b)=>a.time-b.time);
-  return <dialog ref={ref} className="wb-dialog wb-mail-dialog" onCancel={e=>{if(busy)e.preventDefault();else onClose();}}><button type="button" className="wb-close" aria-label="关闭" disabled={busy} onClick={onClose}><X size={18}/></button><h2>客户邮件与订单</h2><p>{data?.email || "正在读取…"}</p><p>按同一邮箱展示订单与邮件；未标注订单的邮件需人工确认归属。</p>{data?.mailError&&<p role="alert" className="wb-error">{data.mailError}</p>}{error&&<p role="alert" className="wb-error">{error}</p>}{notice&&<p role="status">{notice}</p>}<div style={{maxHeight:"48vh",overflow:"auto"}}>{entries.map(entry=>entry.kind==="order"?<article key={`o-${entry.item.id}`} style={{padding:"12px",margin:"8px 0",background:"#eef3fa",borderRadius:8}}><strong>订单 {entry.item.code} · {entry.item.title}</strong><p>{date(entry.time)} · {labels[entry.item.status]||entry.item.status}</p></article>:<article key={`m-${entry.item.id}`} style={{padding:"12px",margin:"8px 0",border:"1px solid #e2e8f0",borderRadius:8}}><strong>{entry.item.direction==="received"?"收到":"已发送（不代表送达）"} · {date(entry.time)}</strong><p>{entry.item.subject} · {entry.item.matchedOrder?`疑似订单 ${entry.item.matchedOrder}`:"同邮箱，订单待确认"}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontFamily:"inherit"}}>{entry.item.text}</pre>{entry.item.canReply&&<button type="button" className="wb-action" onClick={()=>{setReplyTo(entry.item.id);setMessage("");}}>回复此邮件</button>}</article>)}</div>{data&&!entries.length&&<p>暂无关联订单或邮件。</p>}{replyTo&&<form onSubmit={send}><label>回复内容<textarea rows={5} maxLength={3000} required value={message} onChange={e=>setMessage(e.target.value)}/></label><button className="wb-primary" disabled={busy||!message.trim()}>{busy?"发送中…":"发送回复"}</button><button type="button" onClick={()=>setReplyTo("")}>取消</button></form>}</dialog>;
+  return <dialog ref={ref} className="wb-dialog wb-mail-dialog" onCancel={e=>{if(busy)e.preventDefault();else onClose();}}><button type="button" className="wb-close" aria-label="关闭" disabled={busy} onClick={onClose}><X size={18}/></button><h2>客户邮件与订单</h2><p>{data?.email || "正在读取…"}</p><p>按同一邮箱展示订单与邮件；未标注订单的邮件需人工确认归属。</p>{data?.mailError&&<p role="alert" className="wb-error">{data.mailError}</p>}{error&&<p role="alert" className="wb-error">{error}</p>}{notice&&<p role="status">{notice}</p>}<div style={{maxHeight:"48vh",overflow:"auto"}}>{entries.map(entry=>entry.kind==="order"?<article key={`o-${entry.item.id}`} style={{padding:"12px",margin:"8px 0",background:"#eef3fa",borderRadius:8}}><strong>订单 {entry.item.code} · {entry.item.title}</strong><p>{date(entry.time)} · {labels[entry.item.status]||entry.item.status}</p></article>:<article key={`m-${entry.item.id}`} style={{padding:"12px",margin:"8px 0",border:"1px solid #e2e8f0",borderRadius:8}}><strong>{entry.item.direction==="received"?"收到":"已发送（不代表送达）"} · {date(entry.time)}</strong><p>{entry.item.subject} · {entry.item.matchedOrder?`疑似订单 ${entry.item.matchedOrder}`:"同邮箱，订单待确认"}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",fontFamily:"inherit"}}>{entry.item.text}</pre>{entry.item.canReply&&<button type="button" className="wb-action" disabled={busy} onClick={()=>{setReplyTo(entry.item.id);setMessage("");}}>回复此邮件</button>}</article>)}</div>{data&&!entries.length&&<p>暂无关联订单或邮件。</p>}{replyTo&&<form onSubmit={send}><label>回复内容<textarea disabled={busy} rows={5} maxLength={3000} required value={message} onChange={e=>setMessage(e.target.value)}/></label><button className="wb-primary" disabled={busy||!message.trim()}>{busy?"发送中…":"发送回复"}</button><button type="button" disabled={busy} onClick={()=>setReplyTo("")}>取消</button></form>}</dialog>;
 }
 
 function GeminiInventoryImport({ onChange }: { onChange: () => void }) {
