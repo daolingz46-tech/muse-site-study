@@ -4,10 +4,11 @@ const browser=await chromium.launch({channel:"msedge"});
 try {
   for(const width of [390,1280]){
     const page=await browser.newPage({viewport:{width,height:850},serviceWorkers:"block"});
+    page.on("pageerror",error=>console.error(error.message));
     const requests=[];
     let release;
     const gate=new Promise(resolve=>{release=resolve});
-    let sent;
+    let sent, template=null;
     await page.route("**/*",async route=>{
       const req=route.request(),path=new URL(req.url()).pathname;
       if(!path.startsWith("/api/")){
@@ -15,6 +16,14 @@ try {
         return existsSync(file)?route.fulfill({path:file}):route.abort();
       }
       let json={};
+      if(path.endsWith("/tutorial"))json={title:"测试",blocks:[],updatedAt:null};
+      if(path.endsWith("/manual-template")){
+        if(req.method()==="POST"){
+          const body=req.postDataJSON();
+          template=body.action==="delete"?null:{...body,updatedAt:Date.now()};
+        }
+        json={template};
+      }
       if(path.endsWith("/orders")){
         const summary={total:1,awaiting:0,processing:1,completed:0,revenueCents:1500,todayCents:1500};
         json={orders:[{id:"mock-order",code:"0123",product:"gpt",title:"测试",amountCents:1500,target:"buyer@example.test",method:"alipay",status:"processing",paidAt:Date.now(),createdAt:Date.now()}],count:{total:1},page:0,summary,business:summary};
@@ -31,9 +40,25 @@ try {
       return route.fulfill({json});
     });
     await page.goto("https://store.test/admin/");
+    page.setDefaultTimeout(5000);
+    await page.locator(".owner-nav button").nth(3).click();
+    await page.getByRole("button",{name:"发货教程"}).click();
+    const editor=page.locator(".wb-template-settings");
+    await editor.getByText("创建模板").click();
+    await editor.locator("textarea").first().fill("测试公开说明");
+    await editor.getByText("保存模板").click();
+    await editor.getByText("停用模板").click();
+    await editor.getByText("启用模板").click();
+    await expect(editor.getByText("已启用")).toBeVisible();
+    await page.locator(".owner-nav button").first().click();
     await page.getByRole("button",{name:"手动发货",exact:true}).first().click();
     const dialog=page.locator(".wb-mail-dialog");
     await dialog.locator("textarea").first().fill("test");
+    const selector=dialog.locator(".wb-quick-guide select");
+    await expect(selector).toHaveValue("");
+    await selector.selectOption("manual");
+    await expect(dialog.getByText("测试公开说明")).toBeVisible();
+    await expect(dialog.locator("textarea").first()).toHaveValue("test");
     const drop=dialog.locator(".wb-drop-files");
     await expect(drop).toBeVisible();
     await drop.evaluate(el=>{
@@ -56,6 +81,7 @@ try {
     await expect(dialog.locator(".wb-file-row")).toHaveCount(4);
     await dialog.locator(".wb-mail-submit").click();
     await expect.poll(()=>sent?.fileIds).toEqual(["图一.png","图二.png","粘贴.png","选取.png"]);
+    expect(sent.templateVersion).toBe(template.updatedAt);
     console.log(width,"OK");
     await page.close();
   }

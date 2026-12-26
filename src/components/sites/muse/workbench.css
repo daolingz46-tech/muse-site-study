@@ -193,3 +193,13 @@
 .wb-mail-dialog .wb-upload-item{display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:10px;font-size:13px;color:#294662;overflow-wrap:anywhere}
 .wb-upload-preview{width:42px;height:42px;border-radius:7px;background:center/cover no-repeat}
 .wb-upload-item progress{display:block;width:100%;height:6px;accent-color:#178750;margin-top:4px}
+
+.wb-template-settings fieldset { min-width:0; border:0; padding:0; margin:0 0 18px; }
+.wb-template-settings fieldset > .wb-tutorial-tools { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-top:10px; }
+.wb-template-settings fieldset > .wb-tutorial-tools button:last-child { color:#ab3030; }
+.wb-quick-guide { min-width:0; border-radius:12px; padding:14px; background:#f3f7fa; }
+.wb-quick-guide details { margin-top:12px; overflow-wrap:anywhere; font-size:14px; }
+.wb-quick-guide summary { cursor:pointer; font-weight:600; }
+.wb-mail-dialog .wb-quick-guide details p { white-space:pre-wrap; line-height:1.8; margin:12px 0; }
+.wb-quick-guide figure { margin:12px 0; }
+.wb-quick-guide img { width:100%; height:auto; border-radius:8px; }

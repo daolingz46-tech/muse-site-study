@@ -1662,6 +1662,37 @@ async function fulfillmentInventoryProducts(env: Env, order: Row): Promise<strin
   return costs.map(item=>item.product);
 }
 
+async function manualTemplate(env: Env) {
+  const row = await env.DB.prepare("SELECT title,blocks,updatedAt FROM tutorials WHERE id='gpt-manual'")
+    .first<{title:string; blocks:string; updatedAt:number}>();
+  if (!row) return null;
+  const { enabled, blocks } = JSON.parse(row.blocks);
+  return { title: row.title, updatedAt: row.updatedAt, enabled: enabled === true, blocks: validateTutorial(blocks) };
+}
+
+async function saveManualTemplate(env: Env, input: Record<string,unknown>) {
+  const current = await manualTemplate(env);
+  const conflict = () => new HttpError(409, "模板已更改，请刷新后重试");
+  if ((current?.updatedAt ?? null) !== input.updatedAt) throw conflict();
+  if (input.action === "delete" && current) {
+    const result = await env.DB.prepare("DELETE FROM tutorials WHERE id='gpt-manual' AND updatedAt=?").bind(current.updatedAt).run();
+    if (!result.meta.changes) throw conflict();
+    return json({template:null});
+  }
+  const title = str(input.title,100), blocks = validateTutorial(input.blocks);
+  if (!title || !blocks.length || typeof input.enabled !== "boolean") throw new HttpError(400,"请填写模板标题和至少一段内容");
+  const copy = [title,...blocks.map(b=>b.type==="text"?b.content:b.caption)].join("\n");
+  if (/(?:密码|卡密|验证码|2fa(?:\s*密钥)?|收件链接)\s*[:：]\s*\S|----|[\w.+-]+@[\w.-]+\.[a-z]+|[?&](?:key|token)=|\b[A-Z2-7]{24,}\b/i.test(copy))
+    throw new HttpError(400,"通用模板只能保存公开说明，请移除账号、密钥或订单信息");
+  const updatedAt = Math.max(Date.now(), (current?.updatedAt ?? 0)+1);
+  const data = JSON.stringify({enabled:input.enabled,blocks});
+  const result = current
+    ? await env.DB.prepare("UPDATE tutorials SET title=?,blocks=?,updatedAt=? WHERE id='gpt-manual' AND updatedAt=?").bind(title,data,updatedAt,current.updatedAt).run()
+    : await env.DB.prepare("INSERT OR IGNORE INTO tutorials(id,title,blocks,updatedAt) VALUES('gpt-manual',?,?,?)").bind(title,data,updatedAt).run();
+  if (!result.meta.changes) throw conflict();
+  return json({template:{title,blocks,updatedAt,enabled:input.enabled}});
+}
+
 async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
   const id = str(input.id, 64), card = str(input.card, 4000);
   const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first<Row>();
@@ -1704,14 +1735,22 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
   if (resend && !card && !files.length && !(order.product === "muse" && input.includeTutorial !== false)) throw new HttpError(400,"请填写教程或选择附件后再发送");
   if (files.reduce((sum, file) => sum + file.size, 0) > maxMailBytes) throw new HttpError(413, "单封邮件附件合计不能超过 20 MB");
   if (files.length && !await hasAttachmentDelivery(env)) throw new HttpError(503, "请先更新 Google 邮件脚本，才能发送附件");
+  let selectedTemplate = null;
+  if (input.templateVersion != null) {
+    if (order.product !== "gpt" || resend || !freeText) throw new HttpError(400,"快捷模板仅用于 GPT 首次手动发货");
+    selectedTemplate = await manualTemplate(env);
+    if (!selectedTemplate?.enabled || selectedTemplate.updatedAt !== input.templateVersion)
+      throw new HttpError(409,"模板已修改或停用，请重新打开手动发货核对");
+  }
   const tutorial = order.product !== "muse" || order.supplierPlan === muse310.id || basicMuse || resellerProduct || input.includeTutorial === false ? null : await env.DB.prepare("SELECT title,blocks FROM tutorials WHERE id='muse-account'").first<{ title: string; blocks: string }>();
-  const blocks = tutorial ? validateTutorial(JSON.parse(tutorial.blocks)) : [];
+  const blocks = selectedTemplate?.blocks ?? (tutorial ? validateTutorial(JSON.parse(tutorial.blocks)) : []);
+  const guide = selectedTemplate ?? tutorial;
   const tutorialHtml = blocks.map(block => block.type === "text"
     ? `<p style="white-space:pre-wrap">${escapeHtml(block.content)}</p>`
     : `<figure style="margin:18px 0"><img src="${block.url}" alt="${escapeHtml(block.caption || "教程图片")}" style="max-width:100%;height:auto;border-radius:8px"><figcaption>${escapeHtml(block.caption)}</figcaption></figure>`).join("");
   const tutorialText = blocks.map(block => block.type === "text" ? block.content : `${block.caption || "教程图片"}：${block.url}`).join("\n\n");
   const support=await emailSupport(env,order.id);
-  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: card || "请查看下方教程或附件。", includeMuseRebindGuide: order.product === "muse", preserveCard: freeText || order.supplierPlan === muse310.id || order.quantity > 1, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份。` : "", support ? instructions.replaceAll("联系店主","联系售后") : instructions].filter(Boolean).join("\n"), extraHtml: tutorial && blocks.length ? `<h3>${escapeHtml(tutorial.title)}</h3>${tutorialHtml}` : "", extraText: tutorial && blocks.length ? `${tutorial.title}\n${tutorialText}` : "" });
+  const { html, text } = deliveryEmail({ support, title: order.title, code: order.code, card: card || "请查看下方教程或附件。", includeMuseRebindGuide: order.product === "muse", preserveCard: freeText || order.supplierPlan === muse310.id || order.quantity > 1, instructions: [order.quantity > 1 ? `本单共 ${order.quantity} 份。` : "", support ? instructions.replaceAll("联系店主","联系售后") : instructions].filter(Boolean).join("\n"), extraHtml: guide && blocks.length ? `<h3>${escapeHtml(guide.title)}</h3>${tutorialHtml}` : "", extraText: guide && blocks.length ? `${guide.title}\n${tutorialText}` : "" });
   const previous = await env.DB.prepare("SELECT status FROM delivery_emails WHERE orderId=?").bind(order.id).first<{ status: string }>();
   const claimed = resend && previous
     ? await env.DB.prepare("UPDATE delivery_emails SET status='sending' WHERE orderId=? AND status IN ('sent','external','unknown')").bind(order.id).run()
@@ -3138,6 +3177,10 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
   if (path === "/api/admin/announcement" && request.method === "POST") {
     const saved = await saveSiteAnnouncement(env.DB, await body(request));
     return json({ ok: true, announcement: saved });
+  }
+  if (path === "/api/admin/manual-template") {
+    if (request.method === "GET") return json({template:await manualTemplate(env)});
+    if (request.method === "POST") return saveManualTemplate(env,await body(request));
   }
   if (path === "/api/admin/tutorial" && request.method === "GET") {
     const row = await env.DB.prepare("SELECT title,blocks,updatedAt FROM tutorials WHERE id='muse-account'").first<{ title: string; blocks: string; updatedAt: number }>();
