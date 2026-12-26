@@ -2380,11 +2380,11 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
       if (sms && !smsReady(env)) throw new HttpError(503,"请先检查手机号绑定服务");
     }
     return json(await reviewApplication(env.DB,input,async (attempt,email,code,password)=>{
-      const title="卡密大王 · 二级代理开通通知";
+      const title="卡密大王 · 推广代理开通通知";
       const instructions=partnerInstructions(sms);
-      const text=["你的二级代理已开通",instructions,"代理工作台："+agentLoginUrl,"代理编号："+code,"初始密码（卡密）："+password,"请妥善保管登录信息，不要转发本邮件。"].join("\n\n");
+      const text=["你的推广代理账号已开通",instructions,"代理工作台："+agentLoginUrl,"代理编号："+code,"初始密码（卡密）："+password,"请妥善保管登录信息，不要转发本邮件。"].join("\n\n");
       const html=`<div style="max-width:540px;margin:auto;padding:24px;font:16px/1.7 sans-serif;color:#233756">
-        <strong>卡密大王　·　推广合作</strong><h2>你的二级代理已开通</h2><p>${instructions}</p>
+        <strong>卡密大王　·　推广合作</strong><h2>你的推广代理账号已开通</h2><p>${instructions}</p>
         <div style="background:#f2f6fc;padding:18px;border-radius:12px;overflow-wrap:anywhere">
         代理编号<br><code>${code}</code><br>初始密码（卡密）<br><code style="white-space:pre-wrap">${escapeHtml(password)}</code></div>
         <p><a href="${agentLoginUrl}">进入代理工作台 →</a></p><small>请妥善保管登录信息，不要转发本邮件。</small></div>`;

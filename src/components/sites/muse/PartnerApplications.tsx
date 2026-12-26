@@ -12,7 +12,7 @@ type Application = {
   name:string|null; parentName:string|null; referralCode:string|null; mailAt:number|null;
   mailState:"sending"|"sent"|"failed"|null; canResend:number; bound:number;
 };
-type Queue = {rows:Application[]; parents:{id:string;name:string}[]; more:boolean; sms:boolean};
+type Queue = {rows:Application[]; more:boolean; sms:boolean};
 type Api = (path:string,input?:unknown,timeout?:number)=>Promise<unknown>;
 type Result = {mailState?:"failed"|"sent"};
 const endpoint="partner-applications";
@@ -32,7 +32,7 @@ function statusText(row:Application) {
 function Approval({row,queue,api,close,done}:{row:Application;queue:Queue;api:Api;close:()=>void;done:(result:Result)=>void}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const resend=row.status==="approved";
-  const [parent,setParent]=useState(queue.parents.length===1 ? queue.parents[0].id : "");
+
   const [name,setName]=useState(row.applicant || row.intro.slice(0,80));
   const [code,setCode]=useState(()=>row.referralCode || generate());
   const [password,setPassword]=useState(generate);
@@ -55,25 +55,21 @@ function Approval({row,queue,api,close,done}:{row:Application;queue:Queue;api:Ap
       setError("");
       try {
         const input=resend ? {action:"resend",id:row.id,mailAt:row.mailAt,password} :
-          {action:"approve",id:row.id,partnerId:parent,name,code,password};
+          {action:"approve",id:row.id,name,code,password};
         done(await api(endpoint,input,90000) as Result);
       } catch (e) {
         setError(e instanceof Error ? e.message : "请刷新核对申请状态");
         setBusy(false);
       }
     }}>
-      <header><h2 id="pa-title">{resend?"补发登录信息":"开通二级代理"}</h2>
+      <header><h2 id="pa-title">{resend?"补发登录信息":"开通平台直属代理"}</h2>
         <button type="button" aria-label="关闭" onClick={close} disabled={busy}><X size={20}/></button>
       </header>
       <p className="pa-email"><Mail size={17}/> {row.email}</p>
       <fieldset disabled={busy}>
-        {resend ? <p>将为「{row.name}」重设密码并发送至申请邮箱。旧密码会失效，账号和上级不变。</p> : <>
+        {resend ? <p>将为「{row.name}」重设密码并发送至申请邮箱。旧密码会失效，账号和归属不变。</p> : <>
           <label>代理名称<input autoFocus required maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></label>
-          <label>所属一级合伙人<select required value={parent} onChange={e=>setParent(e.target.value)}>
-            <option value="">请选择上级</option>
-            {queue.parents.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
-          </select></label>
-          <small>{queue.parents.length?"归属确定后不能更换。由一级合伙人设置分成并结算。":"当前没有可用的一级合伙人，暂时无法开通。"}</small>
+          <small>平台直属 · 由店主直接管理和结算，不挂靠任何代理，也不参与团队分成。</small>
         </>}
         <label>登录账号（代理编号）<span className="pa-control pa-account">
           <input required readOnly={resend} autoCapitalize="none" spellCheck={false} maxLength={32} pattern="[0-9a-f]{32}" aria-label="登录账号（代理编号）" title="32 位数字或小写字母 a 至 f" value={code} onChange={e=>setCode(e.target.value.toLowerCase())}/>
@@ -93,7 +89,7 @@ function Approval({row,queue,api,close,done}:{row:Application;queue:Queue;api:Ap
       </div>
       {error && <p role="alert">{error}</p>}
       <footer><button type="button" disabled={busy} onClick={close}>取消</button>
-        <button className="pa-main" disabled={busy || (!resend && !parent)}><Send size={16}/>{busy?"正在处理…":resend?"重设密码并补发":"开通并发送邮件"}</button>
+        <button className="pa-main" disabled={busy}><Send size={16}/>{busy?"正在处理…":resend?"重设密码并补发":"开通并发送邮件"}</button>
       </footer>
     </form>
   </dialog>;
@@ -158,7 +154,7 @@ export function PartnerApplications({api,refreshCounts}:{api:Api;refreshCounts:(
         <div className="pa-kind"><strong>{row.kind==="api"?"API 接入":"推广合作"}</strong> · {row.channel} <time>{timestamp.format(row.createdAt)}</time></div>
         <h3>{row.applicant || row.email}</h3>
         {row.applicant && <p>{row.email}</p>}<p>{row.intro}</p>
-        {row.referralCode && <p>二级代理　{row.name}　·　上级　{row.parentName}<br/>代理编号　<code>{row.referralCode}</code></p>}
+        {row.referralCode && <p>{row.name}　·　{row.parentName ? "上级："+row.parentName : "平台直属"}<br/>代理编号　<code>{row.referralCode}</code></p>}
       </div>
       <div className="pa-actions">
         <span data-state={row.mailState||row.status}>{statusText(row)}</span>
@@ -178,7 +174,7 @@ export function PartnerApplications({api,refreshCounts}:{api:Api;refreshCounts:(
     </footer>}
     {selected && queue && <Approval row={selected} queue={queue} api={api} close={()=>setSelected(null)} done={result=>{
       setMessage(result.mailState==="failed"?"账号已开通，邮件发送未确认。请在待处理中补发。":
-        (selected.status==="pending"?"二级代理已开通，邮件已发送至 ":"已重设密码并发送至 ")+selected.email);
+        (selected.status==="pending"?"平台直属代理已开通，邮件已发送至 ":"已重设密码并发送至 ")+selected.email);
       setSelected(null);
       refresh();
     }}/>}

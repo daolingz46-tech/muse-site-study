@@ -29,8 +29,7 @@ export async function listApplications(db:D1Database, url:URL) {
   if (!["open","all","api","promotion"].includes(filter)) throw new ApplicationError(400,"类型无效");
   const cutoff = Date.now()-retryDelay;
   const args = filter==="open" ? [cutoff] : filter==="all" ? [] : [filter];
-  const [rows,parents] = await Promise.all([
-    db.prepare(`SELECT p.id,p.kind,p.email,p.applicant,p.channel,p.intro,p.createdAt,p.status,p.reviewedAt,
+  const rows = await db.prepare(`SELECT p.id,p.kind,p.email,p.applicant,p.channel,p.intro,p.createdAt,p.status,p.reviewedAt,
       p.mailState,p.mailAt,a.name,a.referralCode,b.name AS parentName,
       CASE WHEN p.status='approved' AND (p.mailState!='sending' OR p.mailAt<=?) AND ${canReplace}
         THEN 1 ELSE 0 END AS canResend,
@@ -39,10 +38,8 @@ export async function listApplications(db:D1Database, url:URL) {
       FROM partner_applications p LEFT JOIN agents a ON p.memberId=a.id
       LEFT JOIN agent_team t ON t.memberId=a.id LEFT JOIN agents b ON t.partnerId=b.id
       WHERE ${where} AND instr(lower(p.email||' '||p.applicant||' '||p.intro||' '||ifnull(a.name,'')),?)>0
-      ORDER BY p.createdAt DESC,p.id LIMIT 21 OFFSET ?`).bind(cutoff,...args,q,page*20).all(),
-    db.prepare("SELECT id,name FROM active_agent_links WHERE isPartner=1 AND partnerId IS NULL ORDER BY name").all(),
-  ]);
-  return {rows:rows.results.slice(0,20),more:rows.results.length>20,parents:parents.results};
+      ORDER BY p.createdAt DESC,p.id LIMIT 21 OFFSET ?`).bind(cutoff,...args,q,page*20).all();
+  return {rows:rows.results.slice(0,20),more:rows.results.length>20};
 }
 
 export async function reviewApplication(db:D1Database, input:Input, send:Send) {
@@ -60,7 +57,7 @@ export async function reviewApplication(db:D1Database, input:Input, send:Send) {
     if (!updated.meta.changes) throw conflict();
     return {ok:true};
   }
-  if (row.kind!=="promotion" || (action!=="approve" && action!=="resend")) throw new ApplicationError(400,"仅推广合作可开通二级代理");
+  if (row.kind!=="promotion" || (action!=="approve" && action!=="resend")) throw new ApplicationError(400,"仅推广合作可开通直属代理");
   if (typeof password!=="string" || password.length<12 || password.length>256 || password.trim()!==password || /[\r\n\0]/.test(password))
     throw new ApplicationError(400,"请设置 12 至 256 位密码，首尾不能有空格");
   const attempt=crypto.randomUUID(), salt=crypto.randomUUID().replaceAll("-","");
@@ -69,8 +66,8 @@ export async function reviewApplication(db:D1Database, input:Input, send:Send) {
   if (action==="approve") {
     if (row.status!=="pending") throw conflict();
     const name = typeof input.name==="string" ? input.name.trim() : "";
-    const parent = typeof input.partnerId==="string" ? input.partnerId : "";
-    if (!name || name.length>80 || /[\r\n]/.test(name) || !parent) throw new ApplicationError(400,"请填写代理名称并选择一级合伙人");
+    if (input.partnerId != null) throw new ApplicationError(400,"官网申请仅可开通平台直属代理，请刷新后重试");
+    if (!name || name.length>80 || /[\r\n]/.test(name)) throw new ApplicationError(400,"请填写代理名称");
     if (typeof input.code!=="string" || !/^[a-f0-9]{32}$/.test(input.code)) throw new ApplicationError(400,"代理编号应为 32 位小写十六进制字符");
     code=input.code;
     const member=crypto.randomUUID();
@@ -79,10 +76,8 @@ export async function reviewApplication(db:D1Database, input:Input, send:Send) {
     try {
       await db.batch([
         db.prepare(`INSERT INTO agents(id,name,referralCode,status,createdAt)
-          SELECT ?,?,?,'active',? FROM partner_applications WHERE id=? AND status='pending'
-          AND EXISTS (SELECT 1 FROM active_agent_links WHERE id=? AND isPartner=1 AND partnerId IS NULL)`)
-          .bind(member,name,code,now,id,parent),
-        db.prepare("INSERT INTO agent_team(memberId,partnerId) VALUES(?,?)").bind(member,parent),
+          SELECT ?,?,?,'active',? FROM partner_applications WHERE id=? AND status='pending'`)
+          .bind(member,name,code,now,id),
         db.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)")
           .bind(member,salt,digest,now),
         db.prepare(`UPDATE partner_applications SET status='approved',memberId=?,reviewedAt=?,mailState='sending',
@@ -91,7 +86,7 @@ export async function reviewApplication(db:D1Database, input:Input, send:Send) {
       ]);
     } catch (error) {
       const message=String(error);
-      if (message.includes("partner_applications.email")) throw new ApplicationError(409,"该邮箱已开通过二级代理，请查看原申请。");
+      if (message.includes("partner_applications.email")) throw new ApplicationError(409,"该邮箱已开通过代理，请查看原申请。");
       if (message.includes("agents.referralCode")) throw new ApplicationError(409,"该代理编号已存在，请重新生成。");
       if (message.includes("constraint")) throw conflict();
       throw error;
