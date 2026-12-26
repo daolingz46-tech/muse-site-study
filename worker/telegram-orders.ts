@@ -288,8 +288,13 @@ async function handleAdminOrderActions(db: D1Database, bot: Bot, callback: NonNu
     text, protect_content: true, reply_markup: { inline_keyboard: keyboard },
   });
   if (!order) { await reply("订单不存在或消息已失效，请发 /todo 重新查看。"); return true; }
+  const redemptionCard = order.product === "muse-token" && order.title === "Muse Token · 300亿 Token";
+  if (action === "charged" && redemptionCard) {
+    await reply("此订单需交付兑换卡，请在工作台核对发货记录。");
+    return true;
+  }
   if (action !== "order") {
-    if ((action === "paid" && order.status !== "reported") || (action === "charged" && (order.status !== "processing" || order.product !== "muse-token"))) {
+    if ((action === "paid" && order.status !== "reported") || (action === "charged" && (order.status !== "processing" || order.stage !== "processing" || order.product !== "muse-token"))) {
       await reply("订单状态已变化，请重新查看。", [[{ text: "查看最新状态", callback_data: `order:${ref}` }]]);
       return true;
     }
@@ -304,7 +309,9 @@ async function handleAdminOrderActions(db: D1Database, bot: Bot, callback: NonNu
     rows.push([{ text: "确认已到账", callback_data: `paid:${ref}` }]);
   }
   if (order.status === "processing") {
-    if (order.product === "muse-token") {
+    if (redemptionCard) {
+      lines.push("请在工作台交付兑换卡。");
+    } else if (order.product === "muse-token") {
       lines.push(`Muse 邀请码：${order.target}`);
       if (order.stage === "processing") rows.push([{ text: "确认充值已到账", callback_data: `charged:${ref}` }]);
     } else if (order.manualEmail) {

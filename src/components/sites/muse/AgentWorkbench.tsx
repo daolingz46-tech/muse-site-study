@@ -13,13 +13,13 @@ import {
 } from "lucide-react";
 import { catalogEarnings, memberShare, stockLabels, type StockStatus, type AgentPrice, type EarningsEstimate, type ShareMode } from "@/lib/agent-earnings";
 import { storeApiUrl } from "./store-api";
+import { readWithdrawals, withdrawalKey, recoverWithdrawal, checkLegacyWithdrawal, type Withdrawal, type PendingWithdrawal } from "./withdrawal-recovery";
 import "./agent-workbench.css";
 
 type Agent = { bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
 type AgentOrder = { memberId?:string;amountCents?:number; memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
-type Withdrawal = { id: string; amountCents: number; status: string; requestedAt: number; dueAt: number | null };
-type PendingWithdrawal = { requestId: string; amountCents: number; uncertain: boolean; payoutCodeId: string };
+
 const statusNames: Record<string, string> = { pending: "待付款", reported: "待核款", processing: "处理中", complete: "已完成", expired: "已过期", cancelled: "已取消" };
 
 class AgentRequestError extends Error {
@@ -57,21 +57,8 @@ function readBalance(value: unknown, agentId: string): Balance {
   if (typeof data.hasHold !== "boolean" || !["availableCents", "pendingCents", "reservedCents", "paidCents", "debtCents", "reserveShortfallCents"].every(key => Number.isSafeInteger(data[key]) && Number(data[key]) >= 0)) throw new Error("余额数据异常，请联系店主");
   return data as Balance;
 }
-function readWithdrawals(value: unknown, agentId: string): Withdrawal[] {
-  if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("withdrawals" in value) || !Array.isArray(value.withdrawals)) throw new Error("提现记录读取失败，请重新登录");
-  if (!value.withdrawals.every(w => w && typeof w.id === "string" && Number.isSafeInteger(w.amountCents) && w.amountCents > 0 && typeof w.status === "string" && Number.isFinite(w.requestedAt) && (w.dueAt == null || Number.isFinite(w.dueAt)))) throw new Error("提现记录异常，请联系店主");
-  return value.withdrawals as Withdrawal[];
-}
 function money(cents: number) { return `¥${(cents / 100).toFixed(2)}`; }
 function displayDate(value: number) { return new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }); }
-function withdrawalKey(agentId: string) { return `agent-withdrawal-${agentId}`; }
-function recoverWithdrawal(agentId: string): PendingWithdrawal | null {
-  try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(withdrawalKey(agentId)) || "null");
-    if (!value || typeof value !== "object" || !("requestId" in value) || typeof value.requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(value.requestId) || !("amountCents" in value) || !Number.isSafeInteger(value.amountCents) || Number(value.amountCents) <= 0 || !("uncertain" in value) || typeof value.uncertain !== "boolean" || !("payoutCodeId" in value) || typeof value.payoutCodeId !== "string") return null;
-    return value as PendingWithdrawal;
-  } catch { return null; }
-}
 const withdrawalStatus: Record<string, string> = { pending: "待店主审核", approved: "已批准，等待人工打款", paying: "打款处理中", paid: "已打款", rejected: "已拒绝", unknown: "待店主核实" };
 
 
@@ -926,6 +913,7 @@ export function AgentWorkbench() {
   }
   const [withdrawalAmount, setWithdrawalAmount] = useState("");
   const [pendingWithdrawal, setPendingWithdrawal] = useState<PendingWithdrawal | null>(null);
+  const [verifiedMissing, setVerifiedMissing] = useState("");
   const withdrawalInFlight = useRef(false);
   const payoutFile = useRef<HTMLInputElement>(null);
 
@@ -987,10 +975,30 @@ export function AgentWorkbench() {
     event.preventDefault();
     if (!agent || !balance || busy || withdrawalInFlight.current) return;
     let attempt = pendingWithdrawal;
-    if (!attempt) {
+    if (attempt && !attempt.payoutCodeId && verifiedMissing !== attempt.requestId) {
+      withdrawalInFlight.current = true;
+      setBusy(true); setError(""); setNotice("");
+      try {
+        const response = await agentRequest("/api/agent/withdrawals?requestId=" + encodeURIComponent(attempt.requestId));
+        const existing = checkLegacyWithdrawal(response, agent.id, attempt);
+        if (!existing) {
+          setVerifiedMissing(attempt.requestId);
+          setPayoutImage(null);
+          setNotice("未查到旧申请，请上传收款码后使用原申请编号重试。");
+          return;
+        }
+        sessionStorage.removeItem(withdrawalKey(agent.id));
+        setPendingWithdrawal(null);
+        setNotice("已查到旧申请，无需重复提交。状态为" + (withdrawalStatus[existing.status] || "待核实"));
+        await refresh(true);
+      } catch (cause) { setError(errorMessage(cause)); }
+      finally { withdrawalInFlight.current = false; setBusy(false); }
+      return;
+    }
+    if (!attempt?.payoutCodeId) {
       const match = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(withdrawalAmount.trim());
-      if (!match) { setError("请输入有效的提现金额，最多保留两位小数。"); return; }
-      const amountCents = Number(match[1]) * 100 + Number((match[2] || "").padEnd(2, "0"));
+      if (!match && !attempt) { setError("请输入有效的提现金额，最多保留两位小数。"); return; }
+      const amountCents = attempt?.amountCents ?? (Number(match?.[1]) * 100 + Number((match?.[2] || "").padEnd(2, "0")));
       if (!Number.isSafeInteger(amountCents) || amountCents <= 0 || amountCents > balance.availableCents) { setError("提现金额须大于零且不超过可申请金额。"); return; }
       if (!payoutImage || payoutImage.size > 500000 || !["image/png","image/jpeg"].includes(payoutImage.type)) { setError("请上传 500 KB 以内的 PNG 或 JPG 收款码。"); return; }
       withdrawalInFlight.current=true; setBusy(true); setError("");
@@ -999,7 +1007,7 @@ export function AgentWorkbench() {
         const response=await fetch(storeApiUrl("/api/agent/payout-code"),{method:"POST",credentials:"include",cache:"no-store",body:form,signal:AbortSignal.timeout(15000)});
         const result=await response.json() as {id?:string;message?:string};
         if (!response.ok || !result.id) throw new Error(result.message || "收款码上传失败");
-        attempt = { requestId: crypto.randomUUID(), amountCents, uncertain: false, payoutCodeId:result.id };
+        attempt = { requestId: attempt?.requestId ?? crypto.randomUUID(), amountCents, uncertain: false, payoutCodeId:result.id };
       } catch (cause) { setError(errorMessage(cause));return; } finally { withdrawalInFlight.current=false;setBusy(false); }
     }
     const previous = attempt;
@@ -1112,7 +1120,8 @@ export function AgentWorkbench() {
         <p className="agent-hint">可申请 {money(balance.availableCents)}，店主审核通过后次日安排人工打款。请确认收款码与所选方式一致。</p>
         <div className="agent-settlement-layout">
           <form className="agent-withdraw" onSubmit={submitWithdrawal}>
-            {pendingWithdrawal ? <p className="agent-error" role="alert">上一笔 {money(pendingWithdrawal.amountCents)} 申请结果尚未确认。请重试同一申请或联系店主核实，避免重复申请。</p> : <>
+            {pendingWithdrawal ? <p className="agent-error" role="alert">上一笔 {money(pendingWithdrawal.amountCents)} 申请结果尚未确认。请重试同一申请或联系店主核实，避免重复申请。</p> : null}
+            {(!pendingWithdrawal || (!pendingWithdrawal.payoutCodeId && verifiedMissing === pendingWithdrawal.requestId)) && <>
               <fieldset className="agent-payout-methods" disabled={busy}>
                 <legend>收款方式</legend>
                 {(["alipay", "wechat"] as const).map(method => <label className="agent-payout-method" key={method}>
@@ -1143,7 +1152,7 @@ export function AgentWorkbench() {
               <input id="withdraw-amount" type="text" inputMode="decimal" value={pendingWithdrawal ? (pendingWithdrawal.amountCents / 100).toFixed(2) : withdrawalAmount}
                 onChange={event => setWithdrawalAmount(event.target.value)} disabled={busy || !!pendingWithdrawal} placeholder="输入提现金额"/>
               <button type="submit" className="agent-primary" disabled={busy || (!pendingWithdrawal && balance.availableCents <= 0)}>
-                {busy ? "处理中…" : pendingWithdrawal ? "重试同一申请" : "申请提现"}
+                {busy ? "处理中…" : pendingWithdrawal ? (!pendingWithdrawal.payoutCodeId && verifiedMissing !== pendingWithdrawal.requestId ? "核对旧申请" : "重试同一申请") : "申请提现"}
               </button>
             </div>
           </form>

@@ -70,6 +70,19 @@ test("Telegram order messages, alerts, owner actions and recovery", async t => {
   assert.match(events.at(-1).payload.text, /已核实收款/);
   await webhook(ownerAction(confirm));
   assert.match(events.at(-1).payload.text, /订单状态已变化/);
+
+  const detail = confirm.replace(/^paid:/, "order:");
+  const usePlan = (product, title) => db.prepare("UPDATE orders SET product=?,title=? WHERE id='private-order'").bind(product, title).run();
+  await usePlan("muse-token", "Muse Token · 300亿 Token");
+  await webhook(ownerAction(detail));
+  assert.match(events.at(-1).payload.text, /交付兑换卡/);
+  assert.doesNotMatch(JSON.stringify(events.at(-1).payload), /charged:|邀请码/);
+  await webhook(ownerAction(confirm.replace(/^paid:/, "charged:")));
+  assert.match(events.at(-1).payload.text, /需交付兑换卡/);
+  await usePlan("muse-token", "Muse Token · 100亿 Token");
+  await webhook(ownerAction(detail));
+  assert.match(JSON.stringify(events.at(-1).payload.reply_markup), /charged:/);
+  await usePlan("muse", "测试商品");
   events.length = 0;
 
   await change("processing");
