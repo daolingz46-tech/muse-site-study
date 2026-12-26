@@ -1,0 +1,8 @@
+.admin-security { max-width:720px; margin:20px auto; color:#223453; line-height:1.65; }
+.admin-security fieldset { margin:20px 0; padding:18px; min-width:0; background:white; border:1px solid #dde5ef; border-radius:16px; }
+.admin-security legend { font-size:16px; font-weight:650; }
+.admin-security p { margin:10px 0; font-size:14px; }
+.admin-security code,.admin-security pre { display:block; padding:12px; user-select:all; overflow-wrap:anywhere; white-space:pre-wrap; background:#eff5ff; border-radius:10px; }
+.admin-security input[inputmode] { display:block; margin:12px 0; padding:10px; border:1px solid #b1c1de; border-radius:10px; }
+.admin-security [role=status] { color:#1746b8; font-weight:600; }
+.admin-security button { margin:6px 6px 0 0; }
