@@ -19,6 +19,7 @@ export function isReportedSource(value: unknown): value is ReportedSource {
   return reportedSources.some(([source]) => source === value);
 }
 
+export const visitorPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 export const trafficId = /^[a-f0-9-]{36}$/i;
 export function campaignLabel(value: unknown): string {
   return typeof value === "string" && /^[\p{L}\p{N}_.-]{1,64}$/u.test(value) ? value.toLowerCase() : "";
