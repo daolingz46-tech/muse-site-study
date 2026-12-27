@@ -7,11 +7,13 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatMoney } from "./catalog";
 import { storeApiUrl } from "./store-api";
 
-type Agent = { applicationEmail?:string|null; selfEmail?:string|null; phoneBound?:number; hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
+import { partnerMemberships } from "@/lib/products";
+
+type Agent = { membership?:{tier:string;rateBps:number}; applicationEmail?:string|null; selfEmail?:string|null; phoneBound?:number; hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
 type Rule = { productKey: string; amountCents: number; updatedAt: number };
 type Product = { provisionalUnitCents?: number; productKey: string; name: string; priceCents: number; category: string };
 type ProductRate = { agentId: string; productKey: string; rateBps: number };
-type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin"|"phoneBound"|"applicationEmail"|"selfEmail">;
+type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin"|"phoneBound"|"applicationEmail"|"selfEmail"|"membership">;
 type AgentData = { canDelete?:boolean; smsEnabled?:boolean; members?:(LoginAccount & {partnerId:string})[]; rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
 type Api = (path: string, input?: unknown) => Promise<unknown>;
 type Withdrawal = { id: string; agentId: string; agentName: string; amountCents: number; status: string; requestedAt: number; approvedAt: number | null; dueAt: number | null; paidAt: number | null; payoutMethod: "alipay" | "wechat" | null; payoutCodeId:string|null };
@@ -419,7 +421,7 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
   const activeAccounts = [...agents.filter(a=>a.status==="active" && a.hasLogin),
     ...(data?.members??[]).filter(m=>m.status==="active" && m.hasLogin && agents.some(a=>a.id===m.partnerId && a.status==="active"))];
   const childrenOf=(id:string)=>data?.members?.filter(m=>m.partnerId===id)??[];
-  const matches=(a:LoginAccount)=>[a.name,a.referralCode].some(s=>s.toLowerCase().includes(search.trim().toLowerCase()));
+  const matches=(a:LoginAccount)=>[a.name,a.referralCode,a.applicationEmail??"",partnerMemberships.find(p=>p.id===a.membership?.tier)?.label??""].some(s=>s.toLowerCase().includes(search.trim().toLowerCase()));
   const visibleAgents = agents.filter(agent => (!filter || (filter==="team"?childrenOf(agent.id).length>0:agent.status===filter)) && (matches(agent)||childrenOf(agent.id).some(matches)));
   return <section className="wb-visitors wb-agents" id="agent-management" aria-label="代理管理">
     <WorkspaceView active={view==="commission-review"}><CommissionControls onRefund={()=>void load()}/><RefundedOrders api={api}/></WorkspaceView>
@@ -443,21 +445,22 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
         <button className="wb-primary" disabled={busy}>{busy ? "处理中…" : "确认创建"}</button>
       </form>}
       {agents.length > 0 && <div className="desk-filter-result">
-        <input type="search" className="owner-agent-search" aria-label="搜索代理名称" placeholder="搜索一级、二级名称或账号" value={search} onChange={e => setSearch(e.target.value)} />
+        <input type="search" className="owner-agent-search" aria-label="搜索代理名称" placeholder="搜索名称、邮箱、账号或合伙人档位" value={search} onChange={e => setSearch(e.target.value)} />
         <select aria-label="一级代理筛选" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">全部一级代理</option><option value="active">启用中</option><option value="disabled">已停用</option><option value="team">有二级团队</option></select>
         {(filter || search) && <button type="button" className="desk-reset" onClick={()=>{setFilter("");setSearch("");}}>清空筛选</button>}
       </div>}
       {agents.length > 0 && !visibleAgents.length && <p role="status">没有匹配的代理</p>}
       {!agents.length ? <p className="wb-agent-help">还没有代理，点击“创建代理”开始。</p> : <div className="wb-agent-list">{visibleAgents.map(agent => {
         const link = `https://musetoken.store/?ref=${encodeURIComponent(agent.referralCode)}`;
-        return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><div className="wb-agent-card-actions"><button className="wb-action" type="button" disabled={busy} data-toggle={agent.status} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用代理" : "重新启用"}</button>{deleteButton(agent)}</div></div>
+        return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong>{agent.membership && <span className="paid-tier-badge" data-tier={agent.membership.tier}>{partnerMemberships.find(p=>p.id===agent.membership?.tier)?.label} · {agent.membership.rateBps/100}%</span>}<span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><div className="wb-agent-card-actions"><button className="wb-action" type="button" disabled={busy} data-toggle={agent.status} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用代理" : "重新启用"}</button>{deleteButton(agent)}</div></div>
+          {agent.membership && agent.applicationEmail && <p>开通邮箱　{agent.applicationEmail}</p>}
           <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p>{agent.status==="active" ? <><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button></div></> : <p>登录与推广已暂停，重新启用后可复制链接。</p>}
           <LoginDetails reload={load} account={agent} api={api}/>
           {childrenOf(agent.id).length>0 && <details className="wb-agent-orders" open={!!search.trim()}>
             <summary>二级账号管理 · 共 {childrenOf(agent.id).length} 位</summary>
             {childrenOf(agent.id).filter(m=>matches(agent) || matches(m)).map(m=><div key={m.id}><LoginDetails reload={load} account={m} member api={api}/>{deleteButton(m)}</div>)}
           </details>}
-          <AgentRate data={data} agent={agent} busy={busy} save={saveRate}/><AgentOrders agent={agent} api={api}/></article>;
+          {!agent.membership && <AgentRate data={data} agent={agent} busy={busy} save={saveRate}/>} <AgentOrders agent={agent} api={api}/></article>;
       })}</div>}
       </WorkspaceView>
       <WorkspaceView active={view==="agent-rules"}>

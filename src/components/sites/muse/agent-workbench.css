@@ -364,3 +364,4 @@
 .agent-sms-number .agent-secondary { white-space:nowrap; padding-inline:12px; }
 .agent-bind-dialog .agent-bind-exit { margin-top:8px; width:100%; }
 .agent-page:has(.agent-bind-dialog[open]) { overflow:hidden; }
+.agent-upgrade-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:18px}.agent-upgrade-options button{display:flex;align-items:center;justify-content:space-between;gap:10px}.agent-upgrade-options small{font-weight:700}.agent-upgrade-pay{display:grid;justify-items:center;gap:10px;margin-top:18px;text-align:center}.agent-upgrade-pay img{border:10px solid #fff;border-radius:12px;box-shadow:0 8px 24px rgba(30,49,84,.12)}

@@ -33,6 +33,12 @@ export const partnerMemberships = [
   { id: "api-max", title: "API 合伙人 · 旗舰版", priceCents: 12900, shareBps: 8500, label: "旗舰 API 合伙人", details: ["永久有效", "毛利分成 85%"] },
 ] as const;
 
+export const partnerUpgradePlans = [
+  { id: "upgrade-basic-pro", title: "合伙人升级 · 标准→高级", priceCents: 4000, fromTier: "partner-basic", toTier: "partner-pro", shareBps: 6000, label: "标准升高级" },
+  { id: "upgrade-basic-max", title: "合伙人升级 · 标准→旗舰", priceCents: 7900, fromTier: "partner-basic", toTier: "partner-max", shareBps: 8000, label: "标准升旗舰" },
+  { id: "upgrade-pro-max", title: "合伙人升级 · 高级→旗舰", priceCents: 3900, fromTier: "partner-pro", toTier: "partner-max", shareBps: 8000, label: "高级升旗舰" },
+] as const;
+
 export const tokenPlans = [
   { id: "300", label: "300亿 Token", amountCents: 3990 },
   token30,

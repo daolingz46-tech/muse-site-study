@@ -227,3 +227,8 @@
 .wb-plus-list>div { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; padding:10px 0; border-bottom:1px solid #eee; }
 .wb-plus-list small { color:#53657b; margin-left:auto; }
 .wb-plus-order { overflow-wrap:anywhere; }
+
+.owner-desk .wb-agent-card-heading .paid-tier-badge {display:inline-flex;align-items:center;white-space:nowrap;font-size:12px;font-weight:650;padding:4px 10px;border-radius:20px;background:#e6eeff;color:#254aaf}
+.owner-desk .wb-agent-card-heading .paid-tier-badge[data-tier=partner-pro] {background:#f4eaff;color:#7534ae}
+.owner-desk .wb-agent-card-heading .paid-tier-badge[data-tier=partner-max] {background:#fff0cd;color:#8c430d}
+html[data-skin=goat] .owner-desk .wb-agent-card-heading .paid-tier-badge:not([data-tier=partner-max]) {background:#ffe6db;color:#9d1b18}

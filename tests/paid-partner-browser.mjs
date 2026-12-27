@@ -103,7 +103,7 @@ try {
     await page.getByLabel("推广渠道").selectOption("内容平台");
     await page.getByLabel("渠道名称或简介").fill("数码分享");
     await page.getByLabel("联系邮箱").fill("demo@example.com");
-    await page.getByRole("checkbox").check();
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
     await page.screenshot({path:"temp/form-"+width+".png"});
     await page.getByRole("button",{name:/支付宝支付/}).click();
     await expect(page.locator(".pay-amount")).toHaveText("¥59.90");

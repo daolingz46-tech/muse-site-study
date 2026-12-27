@@ -132,16 +132,14 @@ function start(choice) {
       </div>
       <label>${api?"店铺名称或网址":"渠道名称或简介"}<input name="intro" required maxlength="120" pattern=".*\\S.*" placeholder="${api?"请输入店铺名称或网址":"例如，数码产品交流群"}"></label>
       <label>联系邮箱<input type="email" name="email" required maxlength="254" autocomplete="email" pattern=".+@.+[.].+" placeholder="${api?"用于联系店主对接":"用于登录和接收激活邮件"}"></label>
-      <label class="membership-terms"><input type="checkbox" required>我已核对邮箱和档位，${api?"付款后需联系店主完成 API 对接。":"仅限新账号开通。"}按有效订单的正毛利分成，不保证收益。自购、退款和合伙人开通订单不计佣金。</label>
       <button class="btn" type="submit"></button><p role="alert"></p>
     </form>`,planId);
   pane.querySelector("h2").textContent = tier.querySelector("h2").textContent;
-  pane.querySelector(".plan-summary").textContent = tier.querySelector("p").textContent+" · 永久有效"+(api?" · 付款后联系店主":" · 核款后自动开通");
+  pane.querySelector(".plan-summary").textContent = tier.querySelector("p").textContent+" · 永久有效"+(api?" · 付款后联系店主":" · 每个邮箱限开通一次");
   const form = pane.querySelector("form");
   if (reserve) {
     pane.querySelector("h2").textContent += "预约";
     pane.querySelector(".plan-summary").textContent = "免费预约，开放后由店主联系你。预约不会扣款或自动开通。";
-    form.querySelector(".membership-terms").remove();
   }
   for (const channel of api ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"])
     form.elements.channel.add(new Option(channel,channel));
@@ -180,7 +178,7 @@ function start(choice) {
         return;
       }
       const order = await post("",{...details,requestId,product:"partner",planId,
-        expectedUnitPriceCents:price,method:"alipay",acceptedTerms:true,quantity:1});
+        expectedUnitPriceCents:price,method:"alipay",quantity:1});
       if (identify(order) !== choice) throw Error("plan");
       const ref = {id:order.id,token:order.token,planId};
       remember(ref);
@@ -210,12 +208,6 @@ function renderQr(order) {
     image.onerror = generate;
     image.src = qr;
   } else generate();
-  if (url && /^(https|alipays):\/\//.test(url)) {
-    const link = pane.querySelector(".open-alipay");
-    link.href = url;
-    if (url.startsWith("https:")) link.target = "_blank";
-    link.hidden = false;
-  }
 }
 
 function markActive(choice) {
@@ -291,7 +283,6 @@ function checkout(ref,initial) {
       rendered = true;
     }
     view.querySelector(".pay-qr").hidden = !pending;
-    if (!pending) view.querySelector(".open-alipay").hidden = true;
     status.textContent = expired ? "请勿继续扫码。若已付款，请查询支付结果。" :
       order.vibePay.checkFailed ? "核款暂时延迟，正在重试，请勿重复支付。" :
       pending ? "付款后本页会自动显示开通结果" : "正在确认开通结果，请勿重复付款。";

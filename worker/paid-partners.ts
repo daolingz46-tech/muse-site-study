@@ -1,5 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { partnerMemberships } from "../src/lib/products";
+import { partnerMemberships, partnerUpgradePlans } from "../src/lib/products";
 import { deriveAgentPassword } from "./agent-ledger";
 import { invite } from "./agent-access";
 
@@ -20,6 +20,33 @@ export async function activateMembership(db: D1Database, id: string, send: Param
     WHERE id=? AND product='partner' AND status='processing' AND paidAt IS NOT NULL AND quantity=1`)
     .bind(id).first<{target:string;supplierPlan:string;amountCents:number;applicant:string|null;channel:string|null;intro:string|null}>();
   if (!order) return;
+  const upgrade = partnerUpgradePlans.find(item => item.id === order.supplierPlan);
+  if (upgrade) {
+    if (upgrade.priceCents !== order.amountCents) throw Error("membership_upgrade_price");
+    const now = Date.now();
+    const current = await db.prepare(`SELECT p.agentId,p.tier FROM paid_partners p
+      JOIN agent_email e ON e.agentId=p.agentId
+      WHERE e.email=? AND p.tier=? AND e.verified=1`).bind(order.target, upgrade.fromTier).first<{agentId:string;tier:string}>();
+    if (!current) throw Error("membership_upgrade_source");
+    const payment = await db.prepare(`SELECT 1 FROM order_vibe_pay v JOIN orders o ON o.id=v.orderId
+      WHERE v.orderId=? AND v.confirmedAt IS NOT NULL AND v.decision='ALLOW' AND o.status='processing' AND o.paidAt IS NOT NULL`).bind(id).first();
+    if (!payment) return;
+    const [claimed] = await db.batch([
+      db.prepare(`INSERT OR IGNORE INTO partner_upgrades(orderId,agentId,fromTier,toTier,appliedAt)
+        VALUES(?,?,?,?,NULL)`).bind(id,current.agentId,upgrade.fromTier,upgrade.toTier),
+      db.prepare(`UPDATE paid_partners SET tier=?,rateBps=?,orderId=?
+        WHERE agentId=? AND tier=? AND EXISTS (SELECT 1 FROM partner_upgrades WHERE orderId=? AND agentId=?)`)
+        .bind(upgrade.toTier,upgrade.shareBps,id,current.agentId,upgrade.fromTier,id,current.agentId),
+    ]);
+    if (!claimed.meta.changes) return;
+    await db.batch([
+      db.prepare("UPDATE partner_upgrades SET appliedAt=? WHERE orderId=? AND appliedAt IS NULL").bind(now,id),
+      db.prepare("INSERT INTO agent_audit(action,agentId,productKey,amountCents,rateBps,createdAt) VALUES('membership_upgrade',?,?,?,?,?)")
+        .bind(current.agentId,upgrade.id,order.amountCents,upgrade.shareBps,now),
+      db.prepare("UPDATE orders SET status='complete',completedAt=?,updatedAt=?,stockIssue=0 WHERE id=? AND status='processing'").bind(now,now,id),
+    ]);
+    return;
+  }
   const plan = partnerMemberships.find(item => item.id === order.supplierPlan);
   // Existing checkouts retain their original price. Creation accepts only the current catalog price.
   const legacyBasic = plan?.id === "partner-basic" && order.amountCents === 990;

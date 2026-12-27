@@ -16,7 +16,7 @@ import { geminiInventory, geminiOfferQuery, getGeminiOffer, getGeminiSupplierSto
 import { displaySection } from "../src/lib/catalog-order";
 import { orderedTabs, storeTabs } from "../src/lib/store-tabs";
 import { activateMembership, apiMembershipAvailable, membershipAvailable } from "./paid-partners";
-import { partnerMemberships, christmasGift, codexPhone, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
+import { partnerMemberships, partnerUpgradePlans, christmasGift, codexPhone, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { cleanInstructions, deliveryEmail } from "./delivery-email";
@@ -791,7 +791,7 @@ async function giftAvailability(db: Env["DB"]) {
 async function createOrder(env: Env, request: Request, input: Record<string, unknown>, ctx: ExecutionContextLike) {
   const requestId = str(input.requestId, 64);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) throw new HttpError(400, "请重新提交订单");
-  if (input.acceptedTerms !== true) throw new HttpError(400, "请先同意购买须知");
+  if (input.product !== "partner" && input.acceptedTerms !== true) throw new HttpError(400, "请先同意购买须知");
   if (input.method !== "wechat" && input.method !== "alipay") throw new HttpError(400, "请选择支付方式");
   const quantity = input.quantity === undefined ? 1 : input.quantity;
   if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > maxOrderQuantity) {
@@ -805,6 +805,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const gemini = input.product === "gpt" && input.planId === geminiPro.id;
   let title: string, amount: number, target: string;
   let apiPlan: typeof partnerMemberships[number] | undefined;
+  let upgradePlan: typeof partnerUpgradePlans[number] | undefined;
+  let upgradeAgentId = "";
   let profile: { applicant:string; channel:string; intro:string } | undefined;
   let custom: {id:string;title:string;priceCents:number;goodsNo:string;instructions:string;active:number}|null=null;
   if (input.product === "gpt" && typeof input.planId === "string" && input.planId.startsWith("custom:")) { custom=await env.DB.prepare("SELECT id,title,priceCents,goodsNo,instructions,active FROM custom_products WHERE id=?").bind(input.planId.slice(7)).first(); if (!custom || !custom.active) { const prior=await env.DB.prepare("SELECT * FROM orders WHERE requestHash=? AND supplierPlan=?").bind(await hash(requestId),input.planId).first<Row>(); if (!prior) throw new HttpError(400,"商品已下架或不存在"); custom={id:input.planId.slice(7),title:prior.title,priceCents:(prior.amountCents - (prior.paymentTailCents ?? 0))/prior.quantity,goodsNo:prior.customGoodsNo || "",instructions:prior.customInstructions || "",active:0}; } }
@@ -843,18 +845,35 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   }
   else if (input.product === "partner") {
     const plan = partnerMemberships.find(item => item.id === input.planId);
-    if (!plan || quantity !== 1 || input.method !== "alipay" || input.expectedUnitPriceCents !== plan.priceCents)
-      throw new HttpError(400, "请重新确认合伙人等级和金额，每个邮箱限购一份，仅支持支付宝。");
-    const applicant = str(input.applicant,60), channel = str(input.channel,12), intro = str(input.intro,120);
-    if (plan.id.startsWith("api-")) apiPlan = plan;
-    const channels = apiPlan ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"];
-    if (!applicant || !intro || /[\r\n\0]/.test(applicant + intro) || !channels.includes(channel))
-      throw new HttpError(400,apiPlan ? "请补全称呼、店铺类型和店铺名称或网址。" : "请补全称呼、推广渠道和渠道名称或简介。");
-    profile = {applicant,channel,intro};
-    target = address(input.email);
-    title = plan.label + " · 永久有效";
-    amount = plan.priceCents;
+    upgradePlan = partnerUpgradePlans.find(item => item.id === input.planId);
+    upgradeAgentId = str(input.upgradeAgentId,64);
+    if ((!plan && !upgradePlan) || quantity !== 1 || input.method !== "alipay" || input.expectedUnitPriceCents !== (upgradePlan?.priceCents ?? plan?.priceCents))
+      throw new HttpError(400, "合伙人档位或金额无效，每个邮箱仅限一次开通，仅支持支付宝。");
+    if (upgradePlan) {
+      if (!/^[a-f0-9-]{36}$/.test(upgradeAgentId)) throw new HttpError(400,"升级请求无效，请从代理工作台重新发起");
+      target = address(input.email);
+      if (!target) throw new HttpError(400,"代理账号缺少绑定邮箱，请先绑定邮箱");
+      const member = await env.DB.prepare(`SELECT 1 FROM paid_partners p JOIN agent_email e ON e.agentId=p.agentId
+        WHERE p.agentId=? AND e.email=? AND e.verified=1 AND p.tier=?`).bind(upgradeAgentId,target,upgradePlan.fromTier).first();
+      if (!member) throw new HttpError(409,"\u5f53\u524d\u5408\u4f19\u4eba\u7b49\u7ea7\u4e0e\u5347\u7ea7\u6863\u4f4d\u4e0d\u5339\u914d\uff0c\u8bf7\u5237\u65b0\u4ee3\u7406\u5de5\u4f5c\u53f0");
+      const pending = await env.DB.prepare(`SELECT 1 FROM orders WHERE product='partner' AND target=? AND supplierPlan=?
+        AND status IN ('pending','reported','processing') AND (status<>'pending' OR expiresAt>?)`).bind(target,upgradePlan.id,Date.now()).first();
+      if (pending) throw new HttpError(409,"该升级订单正在处理中，请先查单");
+      title = upgradePlan.title + " · 永久有效";
+      amount = upgradePlan.priceCents;
+    } else {
+      const applicant = str(input.applicant,60), channel = str(input.channel,12), intro = str(input.intro,120);
+      if (plan!.id.startsWith("api-")) apiPlan = plan;
+      const channels = apiPlan ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"];
+      if (!applicant || !intro || /[\r\n\0]/.test(applicant + intro) || !channels.includes(channel))
+        throw new HttpError(400,apiPlan ? "\u8bf7\u8865\u5145\u79f0\u547c\u3001\u5e97\u94fa\u7c7b\u578b\u548c\u5e97\u94fa\u540d\u79f0\u6216\u7f51\u5740\u3002" : "\u8bf7\u8865\u5145\u79f0\u547c\u3001\u63a8\u5e7f\u6e20\u9053\u548c\u6e20\u9053\u540d\u79f0\u6216\u7b80\u4ecb\u3002");
+      profile = {applicant,channel,intro};
+      target = address(input.email);
+      title = plan!.label + " · 永久有效";
+      amount = plan!.priceCents;
+    }
   }
+
   else throw new HttpError(400, "商品不存在");
   const supplierPlan = input.product === "gpt" || input.product === "partner" ? String(input.planId) : input.product === "muse" ? (input.planId === museOld.id || input.planId === muse310.id ? input.planId : "museWarranty") : null;
   const key = supplyKey(supplierPlan, title);
@@ -908,13 +927,13 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   } | null = null;
   // The ordinary Plus payment link is priced independently. Gifts use the unique four-digit payment remark.
   const mappedOutProductId = supplierPlan && !gift ? vibePayOutProductIdForKey(env, supplierPlan) : null;
-  const availability = apiPlan ? apiMembershipAvailable : membershipAvailable;
-  const partnerArgs = apiPlan ? [target,now] : [target, target, target, now];
-  const partnerBusy = apiPlan ? "该邮箱已有 API 合伙人资格或待支付订单，请先查单或联系店主。" : "该邮箱已有账号或未完成的合伙人订单，请先登录、查单或等待付款窗口结束。";
+  const availability = upgradePlan ? "1=1" : apiPlan ? apiMembershipAvailable : membershipAvailable;
+  const partnerArgs = upgradePlan ? [] : apiPlan ? [target,now] : [target, target, target, now];
+  const partnerBusy = upgradePlan ? "该升级订单正在处理中，请先查单" : apiPlan ? "该邮箱已有 API 合伙人资格或待支付订单，请先查单或联系店主。" : "该邮箱已开通或有待付款订单。每个邮箱仅限首次开通一次，请在代理工作台升级或先查单。";
   if (input.product === "partner") {
     if (!await env.DB.prepare("SELECT 1 WHERE " + availability).bind(...partnerArgs).first())
       throw new HttpError(409,partnerBusy);
-    if (!hasEmailConfig(env)) throw new HttpError(503,"开通邮件暂不可用，请稍后重试。");
+    if (!upgradePlan && !hasEmailConfig(env)) throw new HttpError(503,"开通邮件暂不可用，请稍后重试。");
     if (!mappedOutProductId || !(await queryVibePayProductEntry(env,key,mappedOutProductId)).enabled)
       throw new HttpError(503,"合伙人支付暂不可用，请稍后重试。");
   }
@@ -1384,10 +1403,25 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   if (path === "/api/agent/me" && request.method === "GET") {
     const support = bindingRequired ? null : await env.DB.prepare("SELECT wechat,qq,qrKey FROM agent_support WHERE agentId=?").bind(agent.id).first();
     const paid = agent.isPartner ? await env.DB.prepare("SELECT tier,rateBps FROM paid_partners WHERE agentId=?").bind(agent.id).first() : null;
-    return json({membership:paid,emailBound:!!agent.emailBound,keyCount:agent.keyCount,totp:!!agent.totp,canTotp:!!env.ADMIN_FACTOR_KEY,stepUp:true,bindingRequired,phoneBound:!!agent.phoneBound,smsEnabled,support,id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"},200,{"Cache-Control":"no-store"});
+    const upgradePlans = agent.isPartner && !agent.partnerId ? partnerUpgradePlans.map(plan => ({id:plan.id,configured:Boolean(vibePayOutProductIdForKey(env,plan.id))})) : [];
+    return json({membership:paid,upgradePlans,emailBound:!!agent.emailBound,keyCount:agent.keyCount,totp:!!agent.totp,canTotp:!!env.ADMIN_FACTOR_KEY,stepUp:true,bindingRequired,phoneBound:!!agent.phoneBound,smsEnabled,support,id:agent.id,name:agent.name,referralCode:agent.referralCode,role:agent.partnerId?"member":agent.isPartner?"partner":"agent"},200,{"Cache-Control":"no-store"});
   }
   if (bindingRequired && !(request.method === "POST" && ["/api/agent/phone-code","/api/agent/bind-phone","/api/agent/logout"].includes(path))) {
     throw new HttpError(403,"请先绑定手机号再进入代理工作台");
+  }
+  if (path === "/api/agent/upgrade" && request.method === "POST") {
+    if (!agent.isPartner || agent.partnerId) throw new HttpError(403,"\u4ec5\u4e00\u7ea7\u5408\u4f19\u4eba\u53ef\u4ee5\u5347\u7ea7");
+    const input = await body(request);
+    const plan = partnerUpgradePlans.find(item => item.id === input.planId);
+    if (!plan || input.expectedUnitPriceCents !== plan.priceCents) throw new HttpError(400,"\u5347\u7ea7\u6863\u4f4d\u6216\u91d1\u989d\u65e0\u6548\uff0c\u8bf7\u5237\u65b0\u540e\u91cd\u8bd5");
+    const email = await env.DB.prepare("SELECT email FROM agent_email WHERE agentId=? AND verified=1 ORDER BY email LIMIT 1")
+      .bind(agent.id).first<{email:string}>();
+    if (!email) throw new HttpError(409,"\u8bf7\u5148\u7ed1\u5b9a\u5e76\u9a8c\u8bc1\u5408\u4f19\u4eba\u90ae\u7bb1");
+    const requestId = typeof input.requestId === "string" && input.requestId ? input.requestId : crypto.randomUUID();
+    return await createOrder(env, request, {
+      requestId, product:"partner", planId:plan.id, expectedUnitPriceCents:plan.priceCents,
+      method:"alipay", quantity:1, email:email.email, upgradeAgentId:agent.id,
+    }, ctx);
   }
   if (smsEnabled && (path === "/api/agent/phone-code" || path === "/api/agent/bind-phone") && request.method === "POST") {
     const input = await body(request);
@@ -1448,7 +1482,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     return json({agentId:agent.id,items:await agentEstimates(env,agent,new URL(request.url).searchParams.get("stock")==="1")},200,{"Cache-Control":"private,no-store"});
   }
   if (path === "/api/agent/team") {
-    if (!agent.isPartner || agent.partnerId) throw new HttpError(403,"仅一级合伙人可管理二级代理");
+    if (!agent.isPartner || agent.partnerId) throw new HttpError(403,"\u4ec5\u4e00\u7ea7\u5408\u4f19\u4eba\u53ef\u7ba1\u7406\u4e8c\u7ea7\u4ee3\u7406");
     if (request.method === "GET") {
       const [members,rules,products]=await Promise.all([
         env.DB.prepare(`SELECT a.id,a.name,a.referralCode,a.status,${phoneBoundSql}
@@ -2949,11 +2983,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     const products=(await agentProducts(env.DB)).map(p=>({
       ...p, provisionalUnitCents: policies.get(agentSupplyKey(p.productKey,p.name))?.unitCents,
     }));
-    const paid = await env.DB.prepare("SELECT agentId,rateBps FROM paid_partners WHERE agentId NOT IN (SELECT agentId FROM agent_removals)").all();
+    const paid = await env.DB.prepare("SELECT agentId,tier,rateBps FROM paid_partners WHERE agentId NOT IN (SELECT agentId FROM agent_removals)").all<{agentId:string;tier:string;rateBps:number}>();
+    const memberships = new Map(paid.results.map(({agentId,tier,rateBps})=>[agentId,{tier,rateBps}]));
     for (const member of paid.results) {
-      for (const product of products) rates.results.push({...member,productKey:product.productKey});
+      for (const product of products) rates.results.push({agentId:member.agentId,rateBps:member.rateBps,productKey:product.productKey});
     }
-    return json({canDelete:owner,smsEnabled:env.AGENT_SMS_ENABLED==="true" && smsReady(env),agents:agents.results,members:members.results,rules:rules.results,rates:rates.results,products},200,{"Cache-Control":"private, no-store"});
+    return json({canDelete:owner,smsEnabled:env.AGENT_SMS_ENABLED==="true" && smsReady(env),agents:agents.results.map(a=>({...a,membership:memberships.get(String(a.id))})),members:members.results,rules:rules.results,rates:rates.results,products},200,{"Cache-Control":"private, no-store"});
   }
   if (path === "/api/admin/refunded-agent-orders" && request.method === "GET") {
     const params=new URL(request.url).searchParams, page=Number(params.get("page") || 0); if(!Number.isSafeInteger(page)||page<0||page>10000) throw new HttpError(400,"页码无效");

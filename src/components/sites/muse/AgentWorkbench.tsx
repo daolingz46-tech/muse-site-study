@@ -8,16 +8,17 @@ import QRCode from "qrcode";
 import Image from "next/image";
 import { qrUrl, type Contact } from "./SupportContact";
 import {
-  ArrowRight, Bell, Check, ChevronDown, CircleCheck, Clock3, Copy, Download, Eye, EyeOff,
+  ArrowRight, ArrowUpCircle, Bell, Check, ChevronDown, CircleCheck, Clock3, Copy, Download, Eye, EyeOff,
   FileImage, HandCoins, Link2, LogOut, MessageCircle, ReceiptText, RefreshCw, Search,
   ShieldCheck, Smartphone, Store, Tags, Users, UploadCloud, Wallet, Trash2, PauseCircle, PlayCircle, KeyRound,
 } from "lucide-react";
 import { catalogEarnings, memberShare, stockLabels, type StockStatus, type AgentPrice, type EarningsEstimate, type ShareMode } from "@/lib/agent-earnings";
+import { partnerUpgradePlans } from "@/lib/products";
 import { storeApiUrl } from "./store-api";
 import { readWithdrawals, withdrawalKey, recoverWithdrawal, checkLegacyWithdrawal, type Withdrawal, type PendingWithdrawal } from "./withdrawal-recovery";
 import "./agent-workbench.css";
 
-type Agent = { membership?:{tier:string;rateBps:number}; emailBound?:boolean;stepUp?:boolean;totp?:boolean;canTotp?:boolean;keyCount?:number;bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
+type Agent = { membership?:{tier:string;rateBps:number}; upgradePlans?:{id:string;configured:boolean}[]; emailBound?:boolean;stepUp?:boolean;totp?:boolean;canTotp?:boolean;keyCount?:number;bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
 type AgentOrder = { memberId?:string;amountCents?:number; memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 
@@ -46,7 +47,7 @@ async function agentRequest(path: string, body?: object): Promise<unknown> {
 function readAgent(value: unknown): Agent {
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !("name" in value) || typeof value.name !== "string" || !("referralCode" in value) || typeof value.referralCode !== "string" || !/^[a-f0-9]{32}$/.test(value.referralCode)) throw new Error("代理资料读取失败，请稍后重试");
   const security=value as Agent;
-  return {membership:(value as Agent).membership,emailBound:security.emailBound,keyCount:security.keyCount,totp:security.totp,canTotp:security.canTotp,stepUp:security.stepUp,bindingRequired:(value as Agent).bindingRequired===true, phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
+  return {membership:(value as Agent).membership,upgradePlans:(value as Agent).upgradePlans,emailBound:security.emailBound,keyCount:security.keyCount,totp:security.totp,canTotp:security.canTotp,stepUp:security.stepUp,bindingRequired:(value as Agent).bindingRequired===true, phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
 }
 function readOrders(value: unknown, agentId: string): AgentOrder[] {
   if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("orders" in value) || !Array.isArray(value.orders)) throw new Error("代理账号状态已变化，请重新登录");
@@ -863,6 +864,54 @@ function AgentPhonePrompt({account, onBound, onLogout, busy, error}: {
   </>;
 }
 
+function PartnerUpgrade({ agent, onDone }: { agent: Agent; onDone: () => Promise<void> }) {
+  const [order, setOrder] = useState<{ id: string; token: string; vibePay?: { purchaseUrl?: string; purchaseQrCode?: string }; status?: string } | null>(null);
+  const [qr, setQr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const plans = partnerUpgradePlans.filter(plan => plan.fromTier === agent.membership?.tier && agent.upgradePlans?.some(item => item.id === plan.id && item.configured));
+  useEffect(() => {
+    if (!order || order.status === "complete") return;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await agentRequest("/api/orders/lookup", { id: order.id, token: order.token, forceVerify: true }) as typeof order;
+        if (active) {
+          setOrder(next);
+          if (next.status === "complete") await onDone();
+        }
+      } catch { /* keep polling */ }
+    }, 3500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [order, onDone]);
+  async function start(plan: typeof partnerUpgradePlans[number]) {
+    if (busy) return;
+    setBusy(true); setError("");
+    try {
+      const result = await agentRequest("/api/agent/upgrade", { planId: plan.id, expectedUnitPriceCents: plan.priceCents, requestId: crypto.randomUUID() }) as typeof order;
+      if (!result?.id || !result.token) throw new Error("无法创建升级订单");
+      setOrder(result);
+      const source = result.vibePay?.purchaseQrCode || result.vibePay?.purchaseUrl;
+      if (source) setQr(await QRCode.toDataURL(source, { width: 260, margin: 1 }));
+    } catch (cause) { setError(errorMessage(cause)); }
+    finally { setBusy(false); }
+  }
+  if (!agent.membership || agent.membership.tier === "partner-max") return <section className="agent-card" id="agent-upgrade"><h2><ArrowUpCircle/>升级合伙人</h2><p className="agent-hint">当前已是旗舰合伙人，无需继续升级。</p></section>;
+  return <section className="agent-card" id="agent-upgrade">
+    <h2><ArrowUpCircle/>升级合伙人</h2>
+    <p className="agent-hint">按当前档位补差价，付款确认后立即切换更高分成比例。</p>
+    {!plans.length && !error && <p className="agent-hint">升级支付宝商品尚未配置，请联系店主。</p>}
+    {error && <p className="agent-error" role="alert">{error}</p>}
+    {order ? <div className="agent-upgrade-pay">
+      {qr && <Image unoptimized src={qr} width={260} height={260} alt="支付宝升级二维码"/>}
+      <strong>{order.status === "complete" ? "已升级" : "请使用支付宝完成补差价"}</strong>
+      <p className="agent-hint">付款后本页会自动更新，期间请勿重复下单。</p>
+    </div> : <div className="agent-upgrade-options">{plans.map(plan => <button key={plan.id} type="button" className="agent-primary" disabled={busy} onClick={() => void start(plan)}>
+      <span>{plan.label}</span><small>补差 ¥{(plan.priceCents / 100).toFixed(0)}</small><ArrowRight/>
+    </button>)}</div>}
+  </section>;
+}
+
 export function AgentWorkbench() {
   const [smsEnabled,setSmsEnabled] = useState(false);
   const [method,setMethod]=useState("email");
@@ -1043,6 +1092,7 @@ export function AgentWorkbench() {
   const pages = ["agent-orders", "agent-share", "agent-catalog"];
   if (agent?.role !== "member") pages.push("agent-settlement");
   if (agent?.role === "partner") pages.push("agent-team");
+  if (agent?.role === "partner" && agent.membership?.tier !== "partner-max") pages.push("agent-upgrade");
   const { view, link } = useWorkspaceView(pages);
   if (!agent||token) return <main className="agent-page agent-auth">
     <section className="agent-card agent-login">
@@ -1106,6 +1156,7 @@ export function AgentWorkbench() {
         <a {...link("agent-orders")}><ReceiptText/>最近订单</a>
         {agent.role!=="member" && <a {...link("agent-settlement")}><HandCoins/>佣金提现</a>}
         {agent.role==="partner" && <a {...link("agent-team")}><Users/>二级代理</a>}
+        {agent.role==="partner" && agent.membership?.tier !== "partner-max" && <a {...link("agent-upgrade")}><ArrowUpCircle/>{"\u5347\u7ea7\u5408\u4f19\u4eba"}</a>}
         <a {...link("agent-catalog")}><Tags/>商品佣金</a>
       </nav>
       <DeskFeedback error={error} message={notice} close={()=>{setError("");setNotice("");}}/>
@@ -1115,6 +1166,9 @@ export function AgentWorkbench() {
       </WorkspaceView>
       {agent.role==="partner" && <WorkspaceView active={view==="agent-team"}>
         <TeamManager key={agent.id} agentId={agent.id}/>
+      </WorkspaceView>}
+      {agent.role==="partner" && <WorkspaceView active={view==="agent-upgrade"}>
+        <PartnerUpgrade key={`${agent.id}-${agent.membership?.tier}`} agent={agent} onDone={async () => { await refresh(); setNotice("\u5347\u7ea7\u6210\u529f\uff0c\u65b0\u7684\u5206\u6210\u6bd4\u4f8b\u5df2\u751f\u6548"); }} />
       </WorkspaceView>}
       <WorkspaceView active={view==="agent-orders"}>
         <OrderHistory orders={orders} member={agent.role==="member"} partner={agent.role==="partner"}/>
