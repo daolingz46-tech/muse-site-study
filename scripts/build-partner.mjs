@@ -1,0 +1,10 @@
+import { build } from "esbuild";
+
+// The standalone static page shares the store's receipt storage and offline QR encoder.
+await build({
+  entryPoints: ["public/partner/plans.js"],
+  outfile: "public/partner/checkout.js",
+  bundle: true,
+  platform: "browser",
+  minify: true,
+});

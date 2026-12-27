@@ -3110,8 +3110,12 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const id=randomUUID(), partnerId=randomUUID(), code=randomUUID().replaceAll("-","");
       const entry={id,applicant:"小林",intro:"数码分享",channel:"社群",kind:"promotion",email:"apply@example.test"};
       const api={...entry,id:randomUUID(),kind:"api",channel:"独立网站"};
-      assert.equal((await call(submit,{...entry,email:"a@a.test,b@b.test"})).status,400);
-      for(const item of [entry,entry,api]) assert.equal((await call(submit,item)).status,200);
+      assert.equal((await call(submit,{...api,email:"a@a.test,b@b.test"})).status,400);
+      assert.equal((await call(submit,entry)).status,410);
+      const legacy = key=>database.prepare(`INSERT INTO partner_applications(id,kind,applicant,channel,intro,email,createdAt)
+        VALUES(?,'promotion',?,?,?,?,?)`).bind(key,entry.applicant,entry.channel,entry.intro,entry.email,Date.now()).run();
+      await legacy(id);
+      for(const item of [api,api]) assert.equal((await call(submit,item)).status,200);
       assert.equal((await call(list)).status,401);
       assert.equal((await review()).data.rows.length,2);
       const create={action:"approve",id,name:"小林"};
@@ -3191,7 +3195,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const archived=(await call(list+"?filter=all",undefined,owner)).data.rows.find(r=>r.id===id);
       assert.ok(archived.removedAt && !archived.canResend);
       const nextId=randomUUID();
-      assert.equal((await call(submit,{...entry,id:nextId})).status,200);
+      await legacy(nextId);
       assert.equal((await review({...create,id:nextId})).status,200);
       const leader=randomUUID(),child=randomUUID();
       for(const key of [leader,child])await database.prepare("INSERT INTO agents VALUES(?,?,?,'disabled',?)").bind(key,"sample",randomUUID().replaceAll("-",""),Date.now()).run();

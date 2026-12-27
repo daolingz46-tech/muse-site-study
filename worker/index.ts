@@ -613,8 +613,8 @@ async function queryVibePayProductEntry(env: Env, productKey: string, outProduct
   }
 }
 
-async function finishMembership(env: Env, id: string) {
-  try { await activateMembership(env.DB,id,agentMail(env,"partner-invite:"+id)); }
+async function finishMembership(env: Env, id: string, ctx?: ExecutionContextLike) {
+  try { await activateMembership(env.DB,id,agentMail(env,"partner-invite:"+id),ctx); }
   catch {
     await env.DB.prepare("UPDATE orders SET stockIssue=1,updatedAt=? WHERE id=? AND status='processing' AND product='partner'").bind(Date.now(),id).run();
     console.error("partner_activation_failed");
@@ -655,7 +655,7 @@ async function syncVibePayOrder(
           .bind(checkedAt, checkedAt, checkedAt, row.id),
         ...(row.supplierPlan==="vietnamPlus30" ? [reservePlus(env,row.id)] : []),
       ]);
-      if (orderUpdate.meta.changes && row.product === "partner") await finishMembership(env,row.id);
+      if (orderUpdate.meta.changes && row.product === "partner") await finishMembership(env,row.id,ctx);
       const updated = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>();
       if (orderUpdate.meta.changes) {
         const targetRow = updated ?? row;
@@ -722,7 +722,7 @@ async function publicOrder(env:Env, row: Row, token: string, checkFailed = false
       : Promise.resolve(null),
   ]);
   return { support, ...(sent ? { deliveryText: sent.text } : {}), id: row.id, token, code: row.code, product: row.product, title: row.title,
-    ...(row.supplierPlan === geminiPro.id || row.supplierPlan === codexPhone.id ? { planId: row.supplierPlan } : {}),
+    ...(row.product === "partner" || row.supplierPlan === geminiPro.id || row.supplierPlan === codexPhone.id ? { planId: row.supplierPlan } : {}),
     ...(row.christmasGift ? { christmasGift: true } : {}),
     amountCents: row.amountCents - (row.paymentTailCents ?? 0), quantity: row.quantity, feeCents: row.paymentTailCents ?? 0, method: row.method, status,
     createdAt: row.createdAt, expiresAt: row.expiresAt, reportedAt: row.reportedAt, stockIssue: row.stockIssue === 1,
@@ -804,6 +804,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   }
   const gemini = input.product === "gpt" && input.planId === geminiPro.id;
   let title: string, amount: number, target: string;
+  let profile: { applicant:string; channel:string; intro:string } | undefined;
   let custom: {id:string;title:string;priceCents:number;goodsNo:string;instructions:string;active:number}|null=null;
   if (input.product === "gpt" && typeof input.planId === "string" && input.planId.startsWith("custom:")) { custom=await env.DB.prepare("SELECT id,title,priceCents,goodsNo,instructions,active FROM custom_products WHERE id=?").bind(input.planId.slice(7)).first(); if (!custom || !custom.active) { const prior=await env.DB.prepare("SELECT * FROM orders WHERE requestHash=? AND supplierPlan=?").bind(await hash(requestId),input.planId).first<Row>(); if (!prior) throw new HttpError(400,"商品已下架或不存在"); custom={id:input.planId.slice(7),title:prior.title,priceCents:(prior.amountCents - (prior.paymentTailCents ?? 0))/prior.quantity,goodsNo:prior.customGoodsNo || "",instructions:prior.customInstructions || "",active:0}; } }
   if (input.product === "muse" && (input.planId === muse310.id || input.planId === museOld.id)) {
@@ -843,6 +844,10 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const plan = partnerMemberships.find(item => item.id === input.planId);
     if (!plan || quantity !== 1 || input.method !== "alipay" || input.expectedUnitPriceCents !== plan.priceCents)
       throw new HttpError(400, "请重新确认合伙人等级和金额，每个邮箱限购一份，仅支持支付宝。");
+    const applicant = str(input.applicant,60), channel = str(input.channel,12), intro = str(input.intro,120);
+    if (!applicant || !intro || /[\r\n\0]/.test(applicant + intro) || !["社群","内容平台","个人网站"].includes(channel))
+      throw new HttpError(400,"请补全称呼、推广渠道和渠道名称或简介。");
+    profile = {applicant,channel,intro};
     target = address(input.email);
     title = plan.label + " · 永久有效";
     amount = plan.priceCents;
@@ -858,12 +863,14 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const contactEmail = input.product === "muse-token" && input.email ? str(input.email, 254) : "";
   if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) throw new HttpError(400, "请填写有效邮箱");
   const requestHash = await hash(requestId), token = await hash(`order-lookup:${requestId}`);
-  const inputHash = await hash(JSON.stringify(contactEmail ? [input.product, title, amount, target, input.method, contactEmail] : [input.product, title, amount, target, input.method]));
+  const inputHash = profile ? await hash(JSON.stringify([input.product,title,amount,target,input.method,profile]))
+    : await hash(JSON.stringify(contactEmail ? [input.product, title, amount, target, input.method, contactEmail] : [input.product, title, amount, target, input.method]));
   const legacyInputHash = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", amount, target, input.method])) : "";
   const matchesInput = async (row: Row) => {
     if (row.quantity !== quantity || Boolean(row.christmasGift) !== gift) return false;
     const originalAmount = row.amountCents - (row.paymentTailCents ?? 0);
     if ((row.supplierPlan === museOld.id) !== (input.product === "muse" && input.planId === museOld.id)) return false;
+    if (profile) return row.inputHash === inputHash;
     if (row.inputHash === inputHash || row.inputHash === legacyInputHash) return true;
     if (custom && row.supplierPlan === input.planId) { const original=await hash(JSON.stringify([input.product,row.title,originalAmount,target,input.method])); if (row.inputHash===original) return true; }
     const originalTitle = input.product === "muse" && row.supplierPlan === "museWarranty" && (input.planId === "warranty" || input.planId === undefined)
@@ -918,8 +925,9 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const callbackOrigin = reqUrl.protocol === "https:" && reqUrl.hostname !== "api.musetoken.store" && !reqUrl.hostname.endsWith(".workers.dev")
       ? reqUrl.origin
       : "https://musetoken.store";
-    // Keep callback_url <= 128 chars (107 chars) while preserving the full 256-bit order lookup token.
-    const callbackUrl = `${callbackOrigin}/#o=${encodeURIComponent(id)}&tb=${hexToBase64Url(token)}`;
+    // Preserve the compact lookup token within the 128-character callback limit.
+    const callbackPath = profile ? "/partner/" : "/";
+    const callbackUrl = `${callbackOrigin}${callbackPath}#o=${encodeURIComponent(id)}&tb=${hexToBase64Url(token)}`;
     try {
       const consult = await consultVibePayPurchase(env, {
         outProductId: mappedOutProductId,
@@ -1004,6 +1012,9 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const provisional = supply?.unitCents;
     const [result] = await env.DB.batch([
       orderInsert,
+      ...(profile ? [env.DB.prepare(`INSERT INTO partner_checkout_profiles(orderId,applicant,channel,intro)
+        SELECT id,?,?,? FROM orders WHERE id=? AND requestHash=? AND changes()=1`)
+        .bind(profile.applicant,profile.channel,profile.intro,id,requestHash)] : []),
       ...(referralCode ? [
         recordSelfOrder(env.DB,request,id,referralCode,input.product==="muse-token" ? contactEmail : target,now),
         env.DB.prepare(`INSERT INTO agent_order_attribution(orderId,agentId,productKey,commissionCents,ruleVersion,createdAt,rateBps,memberId,splitMode,splitValue)
@@ -4208,16 +4219,17 @@ const worker = {
       if (path === "/api/partner-application") {
         await limit(env, request, "partner-application", 5, 3600);
         const id = str(input.id, 36), email = str(input.email, 160), intro = str(input.intro, 120);
-        const channel = str(input.channel, 12), api = input.kind === "api", applicant = str(input.applicant, 60);
-        const choices = api ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"];
-        if ((!api && input.kind !== "promotion") || !choices.includes(channel) || (input.applicant!==undefined && !applicant) ||
+        if (input.kind === "promotion") throw new HttpError(410,"推广合伙人请刷新页面后选择档位直接开通。");
+        const channel = str(input.channel, 12), applicant = str(input.applicant, 60);
+        const choices = ["独立网站","移动应用","正在搭建"];
+        if (input.kind !== "api" || !choices.includes(channel) || (input.applicant!==undefined && !applicant) ||
             !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
             !/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(email) || !intro || /[\r\n]/.test(intro+applicant)) {
           throw new HttpError(400, "请核对申请资料");
         }
-        const subject = api ? "合伙人申请 · API 接入" : "合伙人申请 · 推广合作";
+        const subject = "合伙人申请 · API 接入";
         const inserted = await env.DB.prepare(`INSERT INTO partner_applications(id,kind,applicant,channel,intro,email,createdAt)
-          VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(id,api?"api":"promotion",applicant,channel,intro,email,Date.now()).run();
+          VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(id,"api",applicant,channel,intro,email,Date.now()).run();
         if (inserted.meta.changes) {
           const message = [subject, applicant, channel, intro, email, "https://musetoken.store/admin/?view=partner-applications"].filter(Boolean).join("\n");
           ctx.waitUntil(sendEmail(env, "partner:" + id, subject, "<p>" + escapeHtml(message).replaceAll("\n", "<br>") + "</p>", message)

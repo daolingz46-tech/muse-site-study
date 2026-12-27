@@ -323,20 +323,39 @@ html.partner-page[data-skin=goat] .hero::after {
 html.partner-page[data-skin=goat] .hero :is(p,.tag) { color:#fff0cd; }
 html.partner-page[data-skin=goat] .tag::before { background:#ffda76; }
 html.partner-page[data-skin=goat] .links :is(a,.back) { color:#932014; }
-html.partner-page[data-skin=goat] article {
+html.partner-page[data-skin=goat] .tier {
+  border:1px solid #ffdfb1;
+  box-shadow:inset 0 1px white,0 10px 30px #95331010;
+}
+html.partner-page[data-skin=goat] .tier > span {
+  justify-self:start;
+  padding:2px 9px;
+  border-radius:16px;
+  background:var(--tint);
+}
+html.partner-page[data-skin=goat] :is(.tier p,.plan-note) { color:var(--fest-muted); }
+html.partner-page[data-skin=goat] :is(.plan-note a,dialog .secondary) { color:#a52718; }
+html.partner-page[data-skin=goat] dialog { --accent:#b5231d; --tint:#ffe9d4; }
+html.partner-page[data-skin=goat] :is(article,.tier) {
   --accent:#b5231d;
   --tint:#ffe5d4;
   background: linear-gradient(155deg,#fff2dd,white 48%);
   border-color:#ffe4bd;
 }
-html.partner-page[data-skin=goat] article + article { --accent:#985208; --tint:#ffefce; background:linear-gradient(155deg,#ffefcb,white 48%); }
-html.partner-page[data-skin=goat] body :is(.actions .btn,dialog .btn) {
+html.partner-page[data-skin=goat] .tier:nth-child(2) { --accent:#ae1327; --tint:#ffdfd8; background:linear-gradient(155deg,#ffe4d9,white 55%); }
+html.partner-page[data-skin=goat] :is(article + article,.tier:nth-child(3)) { --accent:#985208; --tint:#ffefce; background:linear-gradient(155deg,#ffefcb,white 48%); }
+html.partner-page[data-skin=goat] body :is(.actions .btn,.tier .btn,dialog .btn) {
   --top:#f55332;
   --base:#c41921;
   --edge:#941827;
   --shadow:#bb211d33;
 }
-html.partner-page[data-skin=goat] body :is(article+article .actions .btn,dialog.api .btn) {
+html.partner-page[data-skin=goat] body :is(.tier:nth-child(2) .btn,dialog[data-plan=partner-pro] .btn) {
+  --top:#ef4151;
+  --base:#b10e28;
+  --edge:#840e23;
+}
+html.partner-page[data-skin=goat] body :is(article+article .actions .btn,.tier:nth-child(3) .btn,dialog.api .btn,dialog[data-plan=partner-max] .btn) {
   --top:#f7bb48;
   --base:#b1550b;
   --edge:#824213;
@@ -344,7 +363,7 @@ html.partner-page[data-skin=goat] body :is(article+article .actions .btn,dialog.
 }
 html.partner-page[data-skin=goat] :is(details,dialog) { background:#fffdf8; border-color:#ffdfbb; }
 html.partner-page[data-skin=goat] :is(dt,footer,details p,article p,dialog p,small) { color:var(--fest-muted); }
-html.partner-page[data-skin=goat] :is(dl,details,summary,input,textarea) { border-color:var(--fest-line); }
+html.partner-page[data-skin=goat] :is(dl,details,summary,input,select,textarea) { border-color:var(--fest-line); }
 @media(max-width:720px) {
   html.partner-page[data-skin=goat] .hero::before { width:29%; right:3%; top:0; bottom:23%; }
   html.partner-page[data-skin=goat] .hero p { max-width:68%; }
