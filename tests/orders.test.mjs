@@ -134,7 +134,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   for (const migration of readdirSync("migrations").filter(f => f.endsWith(".sql")).sort()) for (const statement of readFileSync(`migrations/${migration}`, "utf8").split(";").filter(s => s.trim())) await db.prepare(statement).run();
   const client = (headers = {}) => async (path, payload, cookie = "", origin = "https://shop.example") => {
     const response = await mf.dispatchFetch(`https://shop.example${path}`, { method: payload === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie, ...headers }, body: payload === undefined ? undefined : JSON.stringify(payload) });
-    return { status: response.status, data: await response.json(), cookie: response.headers.get("set-cookie")?.split(";")[0] };
+    return { status: response.status, data: await response.json(), cookie: response.headers.get("set-cookie")?.split(";")[0], setCookie: response.headers.get("set-cookie") };
   };
   const call = client();
   const input = { product: "muse-token", planId: "10", inviteCode: "TEST-INVITE", method: "wechat", acceptedTerms: true, requestId: randomUUID(), amountCents: 1 };
@@ -157,6 +157,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/admin/login",{}, "", "https://daolingz46-tech.github.io")).status,403);
     for(let i=0;i<5;i++) assert.equal((await call("/api/admin/login",{})).status,401);
     const login = await call("/api/admin/login",{password});
+    assert.match(login.setCookie || "", /Max-Age=604800/);
+    const loginToken = login.cookie.split("=")[1];
+    const storedSession = await db.prepare("SELECT expiresAt FROM sessions WHERE hash=?").bind(createHash("sha256").update(loginToken).digest("hex")).first();
+    assert.ok(Number(storedSession.expiresAt) - Date.now() > 6 * 24 * 3600000);
     assert.deepEqual((await call(url,undefined,login.cookie)).data,{login:5,purchase:0});
     await db.prepare("UPDATE rate_limits SET expiresAt=0 WHERE key='incident:login'").run();
     assert.equal((await call(url,undefined,login.cookie)).data.login,0);
