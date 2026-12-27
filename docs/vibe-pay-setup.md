@@ -9,7 +9,7 @@
   - 标准合伙人 19.90 元（`partner-basic`）→ `DIRECT_9c684f954e963e718b41791096d973c9`
   - 高级合伙人 59.90 元（`partner-pro`）→ `DIRECT_a304dcd5739e30fe989ad582090fc3b9`
   - 旗舰合伙人 99.00 元（`partner-max`）→ `DIRECT_15406e1a16b830caab3e9f7d03fb1c76`
-- API 标准、高级、旗舰使用 `VIBE_PAY_PRODUCTS` 中的 `api-basic`、`api-pro`、`api-max`，单价分别为 25.87、77.87、128.70 元。未配置或金额不匹配时不可付款。
+- API 标准、高级、旗舰使用 `VIBE_PAY_PRODUCTS` 中的 `api-basic`、`api-pro`、`api-max`，单价分别为 26、78、129 元。未配置或金额不匹配时仅允许免费预约，记录进入后台 API 接入列表。
 - 也支持通过 `VIBE_PAY_PRODUCTS`（JSON 映射）额外扩展更多商品。
 - 服务端接口前缀：`alipay.aipay.nowpaydirect.`
   - 查询商品能力：`alipay.aipay.nowpaydirect.charge.query`

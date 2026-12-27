@@ -4083,12 +4083,27 @@ const worker = {
       if (path === "/api/announcement" && request.method === "GET") {
         return withCors(json({ announcement: await readSiteAnnouncement(env.DB) }, 200, { "Cache-Control": "no-store" }));
       }
+      if (path === "/api/partner-earnings" && request.method === "GET") {
+        await limit(env,request,"partner-earnings",60,60);
+        const [products,policies] = await Promise.all([agentProducts(env.DB),supplyMap(env)]);
+        const items = products.flatMap(({productKey,name,priceCents,available})=>{
+          const key = agentSupplyKey(productKey,name);
+          const policy = policies.get(key);
+          if (!available || !policy?.fixedCost || policy.unitCents == null) return [];
+          const profit = Math.max(0,priceCents-policy.unitCents);
+          const shares = Object.fromEntries(partnerMemberships.map(plan=>
+            [plan.id, Math.floor((profit*plan.shareBps+5000)/10000)]));
+          return [{key,name,priceCents,shares}];
+        });
+        return withCors(json({items}));
+      }
       if (path === "/api/vibe-pay/product" && request.method === "GET") {
         await limit(env, request, "vibe-pay-product", 60, 60);
         const productsMap = vibePayProductsMap(env);
-        const plans = url.searchParams.get("memberships") === "1";
+        const plans = url.searchParams.get("memberships");
         const entries = await Promise.all(
-          Object.entries(productsMap).filter(([key])=>!plans || partnerMemberships.some(plan=>plan.id===key)).map(async ([productKey, outProductId]) =>
+          Object.entries(productsMap).filter(([key])=>plans==="api" ? key.startsWith("api-") :
+            plans!=="1" || partnerMemberships.some(plan=>plan.id===key)).map(async ([productKey, outProductId]) =>
             [productKey, await queryVibePayProductEntry(env, productKey, outProductId, 10000)] as const),
         );
         const products = Object.fromEntries(entries);
@@ -4226,6 +4241,22 @@ const worker = {
       }
       if (request.method !== "POST") throw new HttpError(405, "请求方式无效");
       const input = await body(request);
+      if (path === "/api/partner-reservations") {
+        await limit(env,request,"partner-reserve",8,3600);
+        const plan = partnerMemberships.find(p=>p.id===input.planId && p.id.startsWith("api-"));
+        const applicant=str(input.applicant,60),channel=str(input.channel,12),intro=str(input.intro,120);
+        if (!plan || !applicant || !intro || /[\r\n\0]/.test(applicant+intro) ||
+            !["独立网站","移动应用","正在搭建"].includes(channel))
+          throw new HttpError(400,"请核对预约档位、称呼和店铺信息。");
+        const email=address(input.email);
+        const prefix="预约 · "+plan.label+" · ";
+        // One open request per email and tier. A reservation never creates an order or grants access.
+        await env.DB.prepare(`INSERT INTO partner_applications(id,kind,applicant,channel,intro,email,createdAt)
+          SELECT ?,'api',?,?,?,?,? WHERE NOT EXISTS (
+            SELECT 1 FROM partner_applications WHERE kind='api' AND status='pending' AND email=? AND instr(intro,?)=1
+          )`).bind(crypto.randomUUID(),applicant,channel,prefix+intro,email,Date.now(),email,prefix).run();
+        return withCors(json({ok:true}));
+      }
       if (path === "/api/partner-application")
         throw new HttpError(410,"请刷新合伙人页面，选择对应档位开通。");
       if (path === "/api/product-request") {

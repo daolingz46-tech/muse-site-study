@@ -8,7 +8,7 @@ try {
   for (const width of [390,1280]) {
     const page = await browser.newPage({viewport:{width,height:940},serviceWorkers:"block"});
     page.setDefaultTimeout(6500);
-    let order, payload, state = "pending", creates = 0, failLookup = false;
+    let reservation, order, payload, state = "pending", creates = 0, failLookup = false;
     const errors = [];
     page.on("pageerror", e=>errors.push(e.message));
     await page.route("**/*",async route=>{
@@ -20,6 +20,14 @@ try {
         return existsSync(file)?route.fulfill({path:file}):route.abort();
       }
       if(path==="/api/skin") return route.fulfill({json:{skin:"goat",revision:Date.now()}});
+      if(path==="/api/partner-earnings") return route.fulfill({json:{items:[
+        {key:"museWarranty",name:"Muse AI 新号",priceCents:800,shares:{"partner-basic":200,"partner-pro":300,"partner-max":400,"api-basic":225,"api-pro":325,"api-max":425}},
+        {key:"another",name:"示例商品",priceCents:1600,shares:{"partner-basic":400,"partner-pro":600,"partner-max":800,"api-basic":450,"api-pro":650,"api-max":850}},
+      ]}});
+      if(path==="/api/partner-reservations"){
+        reservation=request.postDataJSON();
+        return route.fulfill({json:{ok:true}});
+      }
       if(path==="/api/vibe-pay/product"){
         return route.fulfill({json:{products:{
           "partner-basic":{enabled:false,priceCents:990},
@@ -56,11 +64,13 @@ try {
     }
     await expect(page.getByRole("button",{name:/申请 API 接入/})).toHaveCount(0);
     await expect(page.locator(".tier")).toHaveCount(6);
-    await expect(page.locator(".tier .btn:disabled")).toHaveCount(4);
+    await expect(page.locator(".tier .btn:disabled")).toHaveCount(0);
     await expect(page.locator(".tier b")).toHaveText(["40%","60%","80%","45%","65%","85%"]);
-    await expect(page.locator(".tier .btn span:first-child")).toHaveText(["¥19.90","¥59.90","¥99.00","¥25.87","¥77.87","¥128.70"]);
-    await expect(page.locator(".api-plans .btn span:last-child")).toHaveText(Array(3).fill("暂未开放"));
-    await expect(page.locator('[data-tier="partner-basic"]')).toContainText("调价中");
+    await expect(page.locator(".tier .btn span:first-child")).toHaveText(["¥19.90","¥59.90","¥99.00","¥26","¥78","¥129"]);
+    await expect(page.locator(".api-plans .btn span:last-child")).toHaveText(Array(3).fill("免费预约"));
+    await expect(page.locator('[data-tier="partner-basic"]')).toContainText("开通标准版");
+    await expect(page.locator(".earnings").first()).toContainText("¥2.00");
+    await expect(page.locator(".api-plans .earnings").first()).toContainText("¥5.75");
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.waitForTimeout(1100);
@@ -71,7 +81,20 @@ try {
     await page.getByRole("button",{name:"试算 API 分成"}).click();
     await expect(page.locator("output div")).toHaveText(["标准 45%　¥2.25","高级 65%　¥3.25","旗舰 85%　¥4.25"]);
     await page.locator(".close").click();
-    for (const tier of ["max","pro"]) {
+    await page.locator(".product-picker select").first().selectOption("another");
+    await expect(page.locator(".api-plans .retail")).toHaveText("售价 ¥16.00");
+    await expect(page.locator(".api-plans .earnings").first()).toContainText("¥11.50");
+    await page.locator('[data-tier="api-pro"]').click();
+    await page.getByLabel("怎么称呼你").fill("小林");
+    await page.getByLabel("店铺名称或网址").fill("测试店铺");
+    await page.getByLabel("联系邮箱").fill("reserve@example.com");
+    await page.getByRole("button",{name:"确认免费预约"}).click();
+    await expect(page.locator("#title")).toHaveText("已预约");
+    expect(reservation.planId).toBe("api-pro");
+    expect(creates).toBe(0);
+    await page.locator(".close").click();
+    await expect(page.locator('[data-tier="api-pro"]')).toContainText("已预约");
+    for (const tier of ["basic","max","pro"]) {
       await page.locator('[data-tier="partner-'+tier+'"]').click();
       await expect(page.locator("dialog form")).toBeVisible();
       if(tier!=="pro") await page.locator(".close").click();

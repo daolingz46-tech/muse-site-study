@@ -130,7 +130,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
   const alipayKeys = createTestKeyPair();
   const adminPassword = randomUUID() + randomUUID();
 
-  const apiTiers = [["api-basic",2587,4500],["api-pro",7787,6500],["api-max",12870,8500]];
+  const apiTiers = [["api-basic",2600,4500],["api-pro",7800,6500],["api-max",12900,8500]];
   const apiIds = Object.fromEntries(apiTiers.map(([key])=>[key,"DIRECT_"+randomUUID().replaceAll("-","")]));
   const chargePrices = new Map([
     ...apiTiers.map(([key,cents])=>[apiIds[key],(cents/100).toFixed(2)]),
@@ -559,6 +559,28 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(fallbackOrder.amountCents, 9500);
 
     await db.prepare("DELETE FROM rate_limits").run();
+    const earnings = async ()=>(await (await mf.dispatchFetch("https://musetoken.store/api/partner-earnings")).json()).items.find(p=>p.key==="museWarranty");
+    await db.prepare("UPDATE product_supply SET fixedCost=0,unitCents=300 WHERE productKey='museWarranty'").run();
+    assert.equal(await earnings(),undefined);
+    await db.prepare("UPDATE product_supply SET fixedCost=1 WHERE productKey='museWarranty'").run();
+    const preview=await earnings();
+    assert.equal(preview.priceCents,800);
+    assert.deepEqual(preview.shares,{"partner-basic":200,"partner-pro":300,"partner-max":400,"api-basic":225,"api-pro":325,"api-max":425});
+    assert.deepEqual(Object.keys(preview).sort(),["key","name","priceCents","shares"]);
+    await db.prepare("UPDATE product_supply SET unitCents=900 WHERE productKey='museWarranty'").run();
+    assert.ok(Object.values((await earnings()).shares).every(n=>n===0));
+
+    const reserve = input=>postJson(mf,"/api/partner-reservations",input);
+    const reservation = {applicant:"小林",channel:"独立网站",intro:"测试店铺",email:"reserve@example.com",planId:"api-basic"};
+    assert.equal((await reserve({...reservation,planId:"partner-basic"})).status,400);
+    assert.equal((await reserve({...reservation,email:"invalid"})).status,400);
+    const count=(await db.prepare("SELECT COUNT(*) n FROM orders").first()).n;
+    const requests=await Promise.all([reserve(reservation),reserve(reservation)]);
+    assert.ok(requests.every(r=>r.status===200));
+    const pending=await db.prepare("SELECT intro FROM partner_applications WHERE email=? AND kind='api' AND status='pending'").bind(reservation.email).all();
+    assert.equal(pending.results.length,1);
+    assert.match(pending.results[0].intro,/预约 · 标准 API 合伙人/);
+    assert.equal((await db.prepare("SELECT COUNT(*) n FROM orders").first()).n,count);
     const partnerOrder = (planId, expectedUnitPriceCents) => ({
       product:"partner", method:"alipay", planId, expectedUnitPriceCents,
       applicant:"小林",channel:"社群",intro:"数码分享",
