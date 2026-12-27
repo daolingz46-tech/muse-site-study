@@ -1209,6 +1209,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
 }
 function cookie(request: Request) { return request.headers.get("Cookie")?.match(/(?:^|;\s*)muse_admin=([a-f0-9]{64})(?:;|$)/)?.[1] || ""; }
 function adminSession(request: Request) { return cookie(request) || request.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] || ""; }
+const ADMIN_SESSION_TTL_MS = 7 * 24 * 3600000;
+const ADMIN_SESSION_TTL_SECONDS = 7 * 24 * 3600;
 function cookieHeader(request: Request, value: string, age: number) { const secure = new URL(request.url).protocol === "https:"; return `muse_admin=${value}; HttpOnly; SameSite=Lax; Path=/api/admin; Max-Age=${age}${secure ? "; Secure" : ""}`; }
 async function requireAdmin(env: Env, request: Request) {
   const session = adminSession(request);
@@ -1234,9 +1236,9 @@ async function telegramAdminLogin(env: Env, request: Request) {
   const sessionHash = await hash(session);
   const inserted = await env.DB.prepare(`INSERT INTO sessions(hash,expiresAt,telegramChatId)
     SELECT ?,?,chatId FROM telegram_delivery_partners WHERE chatId=? AND role='admin'`)
-    .bind(sessionHash, Date.now() + 8 * 3600000, invite.chatId).run();
+    .bind(sessionHash, Date.now() + ADMIN_SESSION_TTL_MS, invite.chatId).run();
   if (!inserted.meta.changes) throw new HttpError(401, "工作台权限已撤销");
-  return json({ destination: invite.destination }, 200, { "Set-Cookie": cookieHeader(request, session, 28800) });
+  return json({ destination: invite.destination }, 200, { "Set-Cookie": cookieHeader(request, session, ADMIN_SESSION_TTL_SECONDS) });
 }
 function activeGptProducts() {
   return Object.entries(GPT_SUPPLIER_PRODUCTS).filter(([key]) => key !== "halfPriceAccount" && !unlistedGptPlans.has(key));
@@ -2828,11 +2830,11 @@ async function ownerSession(env:Env,request:Request,owner:string,method:string,m
   const session=await hash(crypto.randomUUID()+crypto.randomUUID());
   const id=await hash(session),now=Date.now();
   const device=mini?"小程序":/iPhone|iPad/.test(request.headers.get("User-Agent")||"")?"苹果移动设备":/Android/.test(request.headers.get("User-Agent")||"")?"安卓设备":"电脑或浏览器";
-  const writes=[env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(id,now+28800000)];
+  const writes=[env.DB.prepare("INSERT INTO sessions(hash,expiresAt) VALUES(?,?)").bind(id,now+ADMIN_SESSION_TTL_MS)];
   if(owner) writes.push(env.DB.prepare("INSERT INTO admin_login_history VALUES(?,?,?,?)").bind(owner,now,method,device),
     env.DB.prepare("INSERT INTO admin_devices VALUES(?,?,?,?,?)").bind(id,owner,now,method,device));
   await env.DB.batch(writes);
-  return mini ? json({ok:true,session}) : json({ok:true},200,{"Set-Cookie":cookieHeader(request,session,28800)});
+  return mini ? json({ok:true,session}) : json({ok:true},200,{"Set-Cookie":cookieHeader(request,session,ADMIN_SESSION_TTL_SECONDS)});
 }
 
 async function admin(env: Env, request: Request, path: string, syncTelegram: () => void, ctx: ExecutionContextLike) {
