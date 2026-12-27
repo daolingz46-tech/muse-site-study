@@ -4,6 +4,7 @@ import {
   LogOut, Settings2, ShieldCheck, Truck, Users, Volume2, VolumeX, Wallet,
 } from "lucide-react";
 import { formatMoney, storeName } from "./catalog";
+import type { ProfitDay } from "./DailyProfit";
 
 const sections = [
   { id: "orders", icon: ClipboardList, label: "订单", short: "订单", title: "订单工作台" },
@@ -86,10 +87,12 @@ export type OrderSummary = {
   todayCents: number;
 };
 
-export function OrderOverview({ summary, filter, select }: {
+export function OrderOverview({ summary, todayProfit, filter, select, openStats }: {
   summary: OrderSummary;
+  todayProfit?: ProfitDay;
   filter: string;
   select: (status: string) => void;
+  openStats: () => void;
 }) {
   return (
     <section className="owner-overview" aria-label="订单概览">
@@ -111,6 +114,18 @@ export function OrderOverview({ summary, filter, select }: {
         <span>今日确认收款</span>
         <strong>¥{formatMoney(summary.todayCents)}</strong>
       </article>
+      <button type="button" className="owner-summary owner-profit" onClick={openStats}>
+        <span className="owner-figure"><Wallet size={20} /></span>
+        <span>今日毛利</span>
+        <strong>{todayProfit?.gross == null ? "待核实" : `¥${formatMoney(todayProfit.gross)}`}</strong>
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>
+      <button type="button" className="owner-summary owner-net-profit" onClick={openStats}>
+        <span className="owner-figure"><Wallet size={20} /></span>
+        <span>今日分佣后利润</span>
+        <strong>{todayProfit?.profit == null ? "待核实" : `¥${formatMoney(todayProfit.profit)}`}</strong>
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>
     </section>
   );
 }

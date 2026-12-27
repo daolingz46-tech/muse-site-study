@@ -1,4 +1,5 @@
 import { markAgentCheckout, recordSelfOrder } from "./self-purchase";
+import { businessDay, profitDays, profitQuery, reviewFilter, reviewRange } from "./daily-profit";
 import { ApplicationError, listApplications, reviewApplication } from "./partner-applications";
 import {access as agentAccess,address,invite} from "./agent-access";
 import { manageFactors, signInKey, signInOptions, verifyFactor } from "./admin-factors";
@@ -3291,16 +3292,21 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     await expire(env);
     const url = new URL(request.url); const search = str(url.searchParams.get("q")); const status = str(url.searchParams.get("status"), 20); const page = Math.max(0, Math.min(100000, Number(url.searchParams.get("page")) || 0));
     const telegramRef = url.searchParams.get("telegramRef");
-    const specialStage = status === "attention" || status === "delivery" || status === "christmas";
+    const today = businessDay(Date.now());
+    const days = url.searchParams.get("days") === "30" ? 30 : 1;
+    const review = reviewRange(status);
+    if (review && !owner) throw new HttpError(403, "仅店主可查看利润明细");
+    const specialStage = !!review || status === "attention" || status === "delivery" || status === "christmas";
     const where = "WHERE (?='' OR code=? OR id=? OR target LIKE ? ESCAPE '\\') AND (?='' OR status=?)";
-    const filters = where +
+    const filters = where + (review ? reviewFilter : "") +
       (status === "christmas" ? " AND christmasGift=1 AND paidAt IS NOT NULL" : "") +
       (telegramRef === null ? "" : " AND id=(SELECT orderId FROM telegram_order_messages WHERE ref=?)") +
       (status === "attention" ? " AND id IN (SELECT id FROM telegram_order_status WHERE stage IN ('purchase_unknown','mail_unknown','stock_issue'))" : "") +
       (status === "delivery" ? " AND id IN (SELECT id FROM telegram_order_status WHERE status='processing' AND stage NOT IN ('purchase_unknown','mail_unknown','stock_issue'))" : "");
-    const values = [search, search, search, `%${search.replace(/[\\%_]/g, "\\$&")}%`, specialStage ? "" : status, status];
+    const values: (string | number)[] = [search, search, search, `%${search.replace(/[\\%_]/g, "\\$&")}%`, specialStage ? "" : status, status];
+    if (review) values.push(...review);
     if (telegramRef !== null) values.push(/^[0-9a-f]{32}$/.test(telegramRef) ? telegramRef : "");
-    const [rows, counts, summaries, business, supply, notes] = await env.DB.batch<Record<string, string | number | null>>([
+    const [rows, counts, summaries, business, supply, notes, profit] = await env.DB.batch<Record<string, string | number | null>>([
       env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,
         CASE WHEN status='processing' AND ${owner ? 1 : 0} THEN (${canCancelConfirmation}) ELSE 0 END AS canCancelConfirmation,
         (SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT reason FROM agent_self_orders WHERE orderId=orders.id) AS selfReason,(SELECT g.name FROM agent_self_orders so JOIN agents g ON g.id=so.promoterId WHERE so.orderId=orders.id) AS selfPromoter,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
@@ -3309,9 +3315,10 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
       env.DB.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(status='complete'),0) AS completed,
         COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents,
         COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM business_orders`)
-        .bind(Math.floor((Date.now()+28800000)/86400000)*86400000-28800000),
+        .bind(today),
       env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply"),
       env.DB.prepare("SELECT productKey,note FROM owner_supply_notes WHERE note<>''"),
+      ...(owner ? [profitQuery(env.DB,today,days)] : []),
     ]);
     const count = counts.results[0], summary = summaries.results[0];
     const policies = new Map((supply.results as Supply[]).map(row => [row.productKey, row]));
@@ -3319,7 +3326,8 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     return json({ orders: rows.results.map(row=>{
       const key=supplyKey(row.supplierPlan as string|null,String(row.title));
       return {...row,sourceNote:privateNotes.get(key),upstreamEnabled:hasUpstream(key)?upstreamOn(key,policies.get(key)):null};
-    }), count, summary, business:business.results[0], page });
+    }), count, summary, business:business.results[0], page,
+      ...(profit ? { dailyProfit: profitDays(profit.results,today,days) } : {}) });
   }
   if (path === "/api/admin/visits" && request.method === "GET") {
     const now = Date.now(), day = Math.floor((now + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;

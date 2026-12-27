@@ -18,6 +18,7 @@ import {TrafficPanel,OrderTraffic} from "./TrafficPanel";
 import dynamic from "next/dynamic";
 import { WorkspaceTools, useWorkspaceView, WorkspaceView } from "./WorkspaceView";
 import { OrderOverview, OwnerHeader, type OrderSummary } from "./OwnerNavigation";
+import { DailyProfit, type ProfitDay } from "./DailyProfit";
 import { SkinEditor } from "./SkinEditor";
 import { AnnouncementEditor } from "./AnnouncementEditor";
 import { storeTabs, orderedTabs } from "@/lib/store-tabs";
@@ -53,7 +54,7 @@ type AdminOrder = {
   contactEmail?: string | null; contactedAt?: number | null; supplierPlan?: string | null; supplierProvider?: string | null;
 };
 type Result = { orders: AdminOrder[]; count: { total: number }; page: number;
-  summary: OrderSummary; business: Pick<OrderSummary,"total"|"completed"|"revenueCents"|"todayCents"> };
+  summary: OrderSummary; business: Pick<OrderSummary,"total"|"completed"|"revenueCents"|"todayCents">; dailyProfit?: ProfitDay[] };
 type Visit = { id: string; platform?: string; channel?: string; page: string; source: string; device: string; createdAt: number };
 type VisitResult = { summary: { total: number; today: number; last7Days: number }; recent: Visit[] };
 type TutorialBlock = { type: "text"; content: string } | { type: "image"; url: string; caption: string };
@@ -410,7 +411,7 @@ export function Workbench() {
       return true;
     }
   }, [playDing]);
-  const orderPath = `orders?q=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&page=${page}${telegramRef ? `&telegramRef=${telegramRef}` : ""}`;
+  const orderPath = `orders?q=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&page=${page}${telegramRef ? `&telegramRef=${telegramRef}` : ""}${section === "stats" ? "&days=30" : ""}`;
   const [displayedPath, setDisplayedPath] = useState("");
   const refreshing = displayedPath !== orderPath;
   const load = useCallback(async () => {
@@ -857,7 +858,7 @@ export function Workbench() {
       </div>
     </WorkspaceView>
     <div hidden={section !== "orders"}>
-      <OrderOverview summary={{...result.summary,todayCents:result.business.todayCents}} filter={search || telegramRef ? "" : status} select={filterOrders} />
+      <OrderOverview summary={{...result.summary,todayCents:result.business.todayCents}} todayProfit={result.dailyProfit?.[0]} filter={search || telegramRef ? "" : status} select={filterOrders} openStats={() => showSection("stats")} />
       <section className="wb-order-section" aria-busy={refreshing && !error}>
         <div className="wb-toolbar">
           <h2>订单列表 <span>{refreshing ? "…" : result.count.total}</span></h2>
@@ -902,6 +903,7 @@ export function Workbench() {
             <option value="christmas">圣诞已核款 {result.summary.gifts ?? 0} / 10</option>
             <option value="delivery">待发货（排除异常）</option>
             <option value="attention">异常待处理</option>
+            {status.startsWith("review:") && <option value={status}>待核实利润（{status.slice(7)}）</option>}
           </select>
           <button type="submit" className="wb-primary">查询</button>
         </form>
@@ -1027,7 +1029,7 @@ export function Workbench() {
                       {!!order.contactedAt && <span className="wb-done">已联系</span>}{order.status === "complete" && <span className="wb-done">已交付 · 可售后</span>}
                     </div>
                     <div className="owner-detail-bar">
-                      <details className="wb-cost"><summary>{order.costSource==="provisional" && "暂定成本 · "}{order.costCents == null ? "成本待核实" : order.agentId && (!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents || order.commissionControlState === "refunded") ? "毛利待核实" : `毛利 ¥${formatMoney(order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))} · 毛利率 ${order.amountCents ? (((order.amountCents-order.costCents-(order.agentId ? order.commissionCents! : 0))/order.amountCents)*100).toFixed(1) : "0.0"}%`}</summary><div className="wb-cost-details"><span>货源：{order.costSupplierName || "未填写"}</span><span>商品编号：{order.costGoodsNo || "未填写"}</span><span>{order.costSource==="provisional"?"暂定总成本":"采购总成本"}：{order.costCents == null ? "待核实" : `¥${formatMoney(order.costCents)}`}</span>{order.agentId && <span>代理佣金：{!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents ? "待核实" : `¥${formatMoney(order.commissionCents)}`}{order.commissionControlState === "refunded" ? "（已冲正，请核实）" : order.commissionControlState === "hold" ? "（已冻结）" : ""}</span>}<small>毛利按订单金额减采购成本{order.agentId ? "及代理佣金" : ""}计算；未扣其他费用</small>{["processing","complete"].includes(order.status) && <button className="wb-action" onClick={() => openCost(order)}>{order.costCents == null ? "补录成本" : "修改成本"}</button>}</div></details>
+                      <details className="wb-cost"><summary>{order.costCents == null ? "成本待核实" : order.costSource === "provisional" ? "暂定成本 · " : ""}{order.costCents != null && `毛利 ¥${formatMoney(order.amountCents-order.costCents)} · 分佣后 ${order.agentId && order.commissionCents != null && order.commissionControlState !== "hold" && order.commissionControlState !== "refunded" ? `¥${formatMoney(order.amountCents-order.costCents-order.commissionCents)}` : "待核实"}`}</summary><div className="wb-cost-details"><span>货源：{order.costSupplierName || "未填写"}</span><span>商品编号：{order.costGoodsNo || "未填写"}</span><span>{order.costSource==="provisional"?"暂定总成本":"采购总成本"}：{order.costCents == null ? "待核实" : `¥${formatMoney(order.costCents)}`}</span>{order.agentId && <span>代理佣金：{!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents ? "待核实" : `¥${formatMoney(order.commissionCents)}`}{order.commissionControlState === "refunded" ? "（已冲正）" : order.commissionControlState === "hold" ? "（已冻结）" : ""}</span>}<small>毛利 = 订单金额 − 采购成本。分佣后利润再扣代理佣金，未扣支付手续费和固定开支。</small>{["processing","complete"].includes(order.status) && <button className="wb-action" onClick={() => openCost(order)}>{order.costCents == null ? "补录成本" : "修改成本"}</button>}</div></details>
                       <details className="owner-actions">
                         <summary>更多操作<ChevronDown size={14}/></summary>
                         <div className="wb-order-actions">
@@ -1071,6 +1073,7 @@ export function Workbench() {
         <div><span>累计订单</span><strong>{result.business.total}</strong></div>
         <div><span>已完成</span><strong>{result.business.completed}</strong></div>
       </section>
+      {result.dailyProfit && <DailyProfit rows={result.dailyProfit} onReview={day => { filterOrders(`review:${day}`); showSection("orders"); }} />}
       <WorkspaceView active={section==="stats"}><TrafficPanel /></WorkspaceView>
     <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2>{visitsFailed && <p role="alert">访客数据未能更新，将自动重试。</p>}<p>这里按访问次数统计。直接打开网址或浏览器未提供来源且链接没有渠道标记时，显示“直接或未识别来源”。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map(visit => <div className="wb-visit-row" key={visit.id}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{(visit.channel !== "unknown" && visit.platform) || visitSourceLabels[visit.source] || "其他网站"}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
     </div>

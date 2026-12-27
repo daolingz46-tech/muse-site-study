@@ -35,6 +35,26 @@ button.owner-summary:hover,button.owner-summary[aria-pressed=true] { border-colo
 .owner-reported .owner-figure { background:#fff3e0; color:#b16000; }
 .owner-complete .owner-figure { background:#e3f8f0; color:#098062; }
 .owner-revenue .owner-figure { background:#f1ecff; color:#7444d6; }
+.owner-profit .owner-figure { background:#e8f7ef; color:#16815a; }
+.owner-net-profit .owner-figure { background:#e5f1ff; color:#245fbd; }
+.daily-profit { margin:22px 0; padding:20px; border:1px solid var(--owner-border); border-radius:16px; background:#fff; }
+.daily-profit header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.daily-profit header div { display:flex; gap:6px; }
+.daily-profit header button { border:1px solid var(--owner-border); background:#fff; color:#526483; border-radius:8px; padding:6px 10px; }
+.daily-profit header button[aria-pressed=true] { color:#fff; border-color:var(--owner-blue); background:var(--owner-blue); }
+.daily-profit > p { color:#667894; font-size:12px; margin:7px 0; }
+.daily-profit .profit-review { color:#a15c00; background:#fff8eb; border-radius:8px; padding:8px 10px; }
+.profit-scroll { overflow-x:auto; margin-top:12px; }
+.daily-profit table { width:100%; min-width:820px; border-collapse:collapse; text-align:right; font-size:12px; }
+.daily-profit th,.daily-profit td { padding:9px 8px; border-top:1px solid #edf0f5; white-space:nowrap; }
+.daily-profit thead th { color:#71819b; font-weight:600; border-top:0; }
+.daily-profit th:first-child,.daily-profit td:first-child { text-align:left; }
+.daily-profit tbody th { font-weight:650; color:#344866; }
+.daily-profit small { display:block; color:#8a96a8; font-size:10px; }
+.daily-profit button { border:0; background:none; color:#245fbd; cursor:pointer; }
+.daily-profit [data-loss=true] { color:#b23a3a; }
+.daily-profit footer { color:#7b8799; font-size:11px; line-height:1.7; margin-top:14px; }
+.daily-profit footer p { margin:4px 0; }
 .owner-desk .wb-primary { background:var(--owner-blue); }
 .owner-desk .wb-order-section, .owner-desk .wb-visitors { border-color:var(--owner-border); box-shadow:0 3px 14px #15245004; }
 .owner-desk .wb-toolbar { padding:20px 22px 14px; }
