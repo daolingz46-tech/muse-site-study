@@ -28,9 +28,9 @@ export const partnerMemberships = [
   { id: "partner-basic", title: "合伙人 · 标准版", priceCents: 1990, shareBps: 4000, label: "标准合伙人", details: ["永久有效", "毛利分成 40%"] },
   { id: "partner-pro", title: "合伙人 · 高级版", priceCents: 5990, shareBps: 6000, label: "高级合伙人", details: ["永久有效", "毛利分成 60%"] },
   { id: "partner-max", title: "合伙人 · 旗舰版", priceCents: 9900, shareBps: 8000, label: "旗舰合伙人", details: ["永久有效", "毛利分成 80%"] },
-  { id: "api-basic", title: "API 合伙人 · 标准版", priceCents: 2587, shareBps: 4500, label: "标准 API 合伙人", details: ["永久有效", "毛利分成 45%"] },
-  { id: "api-pro", title: "API 合伙人 · 高级版", priceCents: 7787, shareBps: 6500, label: "高级 API 合伙人", details: ["永久有效", "毛利分成 65%"] },
-  { id: "api-max", title: "API 合伙人 · 旗舰版", priceCents: 12870, shareBps: 8500, label: "旗舰 API 合伙人", details: ["永久有效", "毛利分成 85%"] },
+  { id: "api-basic", title: "API 合伙人 · 标准版", priceCents: 2600, shareBps: 4500, label: "标准 API 合伙人", details: ["永久有效", "毛利分成 45%"] },
+  { id: "api-pro", title: "API 合伙人 · 高级版", priceCents: 7800, shareBps: 6500, label: "高级 API 合伙人", details: ["永久有效", "毛利分成 65%"] },
+  { id: "api-max", title: "API 合伙人 · 旗舰版", priceCents: 12900, shareBps: 8500, label: "旗舰 API 合伙人", details: ["永久有效", "毛利分成 85%"] },
 ] as const;
 
 export const tokenPlans = [

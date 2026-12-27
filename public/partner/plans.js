@@ -7,27 +7,82 @@ const storageKey = "partner-checkout-v1";
 const sessions = new Map();
 let current;
 
-// Only enable a matching, verified one-time Alipay product. An existing order
-// can still be reopened even during a price change.
+// Promotion prices are verified on order creation. Until API plans have a
+// matching Alipay product their buttons only collect free reservations.
 async function refreshPrices() {
-  let products;
   try {
-    const response = await fetch("/api/vibe-pay/product?memberships=1",{cache:"no-store",signal:AbortSignal.timeout(12500)});
-    if (response.ok) products = (await response.json()).products;
-  } catch {}
-  for (const button of choices) {
-    const tier = button.dataset.tier;
-    if (sessions.has(tier) || button.dataset.active) continue;
-    const entry = products?.[tier];
-    const ready = entry?.enabled && entry.priceCents === Number(button.dataset.price);
-    const api = tier.startsWith("api-");
-    button.disabled = !ready;
-    button.lastElementChild.textContent = ready ? button.dataset.label :
-      api && !entry ? "暂未开放" : entry?.priceCents && entry.priceCents !== Number(button.dataset.price) ? "调价中" : "暂不可付";
-  }
-  if (choices.some(button=>button.disabled && !button.dataset.tier.startsWith("api-")))
-    setTimeout(refreshPrices,65000);
+    const response = await fetch("/api/vibe-pay/product?memberships=api",{cache:"no-store",signal:AbortSignal.timeout(12500)});
+    if (!response.ok) return;
+    const {products} = await response.json();
+    for (const button of choices) {
+      const tier = button.dataset.tier;
+      if (!tier.startsWith("api-") || sessions.has(tier) || button.dataset.active) continue;
+      const entry = products?.[tier];
+      if (entry?.enabled && entry.priceCents === Number(button.dataset.price)) {
+        delete button.dataset.reserve;
+        button.lastElementChild.textContent = button.dataset.label;
+      }
+    }
+  } catch { /* Free reservations remain available. */ }
 }
+
+const pickers = [...document.querySelectorAll(".product-picker select")];
+const money = cents => "¥"+(cents/100).toFixed(2);
+let selectedKey;
+function renderEarnings(items,key) {
+  const product = items.find(item=>item.key===key) ?? items[0];
+  selectedKey = product?.key;
+  for (const picker of pickers) {
+    picker.replaceChildren();
+    for (const item of items) picker.add(new Option(item.name,item.key));
+    if (product) picker.value = selectedKey;
+    else picker.add(new Option("暂无可预估的商品",""));
+    picker.disabled = !product;
+    picker.closest(".product-picker").querySelector(".retail").textContent =
+      product ? "售价 "+money(product.priceCents) : "";
+    picker.onchange = ()=>renderEarnings(items,picker.value);
+  }
+  for (const choice of choices) {
+    const output = choice.closest(".tier").querySelector(".earnings");
+    output.replaceChildren();
+    if (!product) continue;
+    const api = choice.dataset.tier.startsWith("api-");
+    const share = product.shares[choice.dataset.tier];
+    const line = (label,cents)=>{
+      const row = document.createElement("span");
+      const amount = document.createElement("strong");
+      amount.textContent = money(cents);
+      row.append(label,amount);
+      output.append(row);
+    };
+    if (api) line("参考拿货价",product.priceCents-share);
+    line(api?"预计分成":"每单预计佣金",share);
+  }
+}
+let loading = false, previousItems;
+async function loadEarnings() {
+  if (loading || document.hidden) return;
+  loading = true;
+  try {
+    const response = await fetch("/api/partner-earnings",{cache:"no-store",signal:AbortSignal.timeout(9000)});
+    if (!response.ok) throw Error();
+    const {items} = await response.json();
+    const snapshot = JSON.stringify(items);
+    if (snapshot !== previousItems) {
+      renderEarnings(items,selectedKey);
+      previousItems = snapshot;
+    }
+  } catch {
+    if (!selectedKey) {
+      previousItems = undefined;
+      for (const picker of pickers) picker.replaceChildren(new Option("暂时无法读取商品",""));
+    }
+  } finally { loading = false; }
+}
+loadEarnings();
+document.addEventListener("visibilitychange",loadEarnings);
+setInterval(loadEarnings,60000);
+
 function remember(ref) {
   sessions.set(ref.planId,ref);
   try { sessionStorage.setItem(storageKey,JSON.stringify(ref)); } catch {}
@@ -68,6 +123,7 @@ function start(choice) {
   const price = Number(choice.dataset.price);
   const planId = choice.dataset.tier;
   const api = planId.startsWith("api-");
+  const reserve = api && choice.hasAttribute("data-reserve");
   show(`<h2 id="title"></h2><p class="plan-summary"></p>
     <form class="profile">
       <div class="profile-row">
@@ -82,10 +138,15 @@ function start(choice) {
   pane.querySelector("h2").textContent = tier.querySelector("h2").textContent;
   pane.querySelector(".plan-summary").textContent = tier.querySelector("p").textContent+" · 永久有效"+(api?" · 付款后联系店主":" · 核款后自动开通");
   const form = pane.querySelector("form");
+  if (reserve) {
+    pane.querySelector("h2").textContent += "预约";
+    pane.querySelector(".plan-summary").textContent = "免费预约，开放后由店主联系你。预约不会扣款或自动开通。";
+    form.querySelector(".membership-terms").remove();
+  }
   for (const channel of api ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"])
     form.elements.channel.add(new Option(channel,channel));
   const button = form.querySelector("button");
-  const label = "支付宝支付 ¥"+(price/100).toFixed(2);
+  const label = reserve ? "确认免费预约" : "支付宝支付 ¥"+(price/100).toFixed(2);
   button.textContent = label;
   const feedback = form.querySelector("[role=alert]");
   let requestId,previous;
@@ -98,9 +159,26 @@ function start(choice) {
     if (key !== previous) requestId = crypto.randomUUID();
     previous = key;
     for (const field of form.elements) field.disabled = true;
-    button.textContent = "正在生成支付码…";
+    button.textContent = reserve ? "正在预约…" : "正在生成支付码…";
     feedback.textContent = "";
     try {
+      if (reserve) {
+        const response = await fetch("/api/partner-reservations",{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({...details,planId}),signal:AbortSignal.timeout(15000),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw Object.assign(Error(result.message || "未能完成预约，请重试。"),{status:response.status});
+        if (choice.dataset.reserve) {
+          choice.lastElementChild.textContent = "已预约";
+          try { sessionStorage.setItem("reserved-"+planId,"1"); } catch {}
+        }
+        if (box.open && form.isConnected) show(`<div class="pay-view success" role="status">
+          <div class="pay-check" aria-hidden="true">✓</div><h2 id="title">已预约</h2>
+          <p>已登记${tier.querySelector("h2").textContent}，无需付款。开放后请留意联系邮箱。</p>
+          <button class="btn" data-action="close">完成</button></div>`,planId);
+        return;
+      }
       const order = await post("",{...details,requestId,product:"partner",planId,
         expectedUnitPriceCents:price,method:"alipay",acceptedTerms:true,quantity:1});
       if (identify(order) !== choice) throw Error("plan");
@@ -109,7 +187,7 @@ function start(choice) {
       if (box.open && form.isConnected) checkout(ref,order);
       else saveOrder(order);
     } catch(error) {
-      feedback.textContent = error.status ? error.message : "未能确认订单，请再次点击查询原订单，切勿重复付款。";
+      feedback.textContent = error.status ? error.message : reserve ? "暂时无法确认预约，请重试。" : "未能确认订单，请再次点击查询原订单，切勿重复付款。";
       for (const field of form.elements) field.disabled = false;
       button.textContent = label;
     }
@@ -299,6 +377,11 @@ function restore() {
         else forget(ref);
       }).catch(()=>{});
     } else checkout(ref);
+  } catch {}
+}
+for (const choice of choices.filter(item=>item.dataset.reserve)) {
+  try {
+    if (sessionStorage.getItem("reserved-"+choice.dataset.tier)) choice.lastElementChild.textContent = "已预约";
   } catch {}
 }
 restore();
