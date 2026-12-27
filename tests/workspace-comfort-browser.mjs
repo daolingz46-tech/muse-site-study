@@ -119,7 +119,7 @@ try {
     await page.waitForFunction(()=>scrollY===0);
     await link("商品佣金");
     await page.locator(".agent-stock[data-stock=available]").first().waitFor();
-    await page.getByLabel("库存筛选").selectOption("available");
+    await page.getByLabel("销售状态筛选").selectOption("available");
     assert.equal(await page.locator(".catalog-list tbody tr").count(),1);
     await check("earnings");
     await link("佣金提现");

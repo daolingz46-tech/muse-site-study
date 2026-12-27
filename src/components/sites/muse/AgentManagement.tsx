@@ -3,16 +3,18 @@ import { DeskFeedback, WorkspaceView } from "./WorkspaceView";
 import Image from "next/image";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Eye, EyeOff } from "lucide-react";
+
 import { formatMoney } from "./catalog";
 import { storeApiUrl } from "./store-api";
 
-type Agent = { phoneBound?:number; hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
+import { partnerMemberships } from "@/lib/products";
+
+type Agent = { membership?:{tier:string;rateBps:number;source?:"bonus"|"christmas"|"paid";reversed?:number}; applicationEmail?:string|null; selfEmail?:string|null; phoneBound?:number; hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
 type Rule = { productKey: string; amountCents: number; updatedAt: number };
 type Product = { provisionalUnitCents?: number; productKey: string; name: string; priceCents: number; category: string };
 type ProductRate = { agentId: string; productKey: string; rateBps: number };
-type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin"|"phoneBound">;
-type AgentData = { smsEnabled?:boolean; members?:(LoginAccount & {partnerId:string})[]; rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
+type LoginAccount = Pick<Agent,"id"|"name"|"referralCode"|"status"|"hasLogin"|"phoneBound"|"applicationEmail"|"selfEmail"|"membership">;
+type AgentData = { canDelete?:boolean; smsEnabled?:boolean; members?:(LoginAccount & {partnerId:string})[]; rates?: ProductRate[]; agents: Agent[]; rules: Rule[]; products: Product[] };
 type Api = (path: string, input?: unknown) => Promise<unknown>;
 type Withdrawal = { id: string; agentId: string; agentName: string; amountCents: number; status: string; requestedAt: number; approvedAt: number | null; dueAt: number | null; paidAt: number | null; payoutMethod: "alipay" | "wechat" | null; payoutCodeId:string|null };
 type Commission = { orderId: string; code: string; title: string; saleCents: number; agentName: string; amountCents: number | null; payoutInFlight: boolean; state: "active" | "held" | "refunded" | "unconfigured" | "unpaid" | "review" };
@@ -200,7 +202,7 @@ function AgentRate({ agent, data, busy, save }: {
   const valid = rate !== null && rate <= 10000;
   return <details className="wb-agent-orders">
     <summary>商品分佣 · {rates.length ? rates.length + " 项专属比例" : "按商品默认佣金"}</summary>
-    <p>佣金 =（整单成交额 − 订单成本）× 比例。优先按实际成本，设有暂定成本的商品可按暂定成本计佣。亏损按 0 元计，缺成本暂不结算。</p>
+    <p>佣金 =（整单成交额 − 订单成本）× 比例。手动设置的商品成本优先，按下单时的单价计佣。亏损按 0 元计，缺成本暂不结算。</p>
     <label>选择商品
       <select value={key} disabled={busy} onChange={event => { setKey(event.target.value); setDraft(null); }}>
         <option value="">请选择商品</option>
@@ -218,7 +220,7 @@ function AgentRate({ agent, data, busy, save }: {
       <p>{all ? (current?"当前统一按毛利的 "+current.rateBps/100+"% 分佣。":rates.length?"各商品按单独规则分佣。":"当前使用商品默认佣金。")+"保存将覆盖在售商品规则，新品需另设。" : current ? "当前按毛利的 " + current.rateBps / 100 + "% 分佣" : "当前使用商品默认佣金"}</p>
       <label>毛利分佣比例（%）<input inputMode="decimal" value={value} placeholder="例如 12.5" onChange={event => setDraft(event.target.value)} disabled={busy}/></label>
       {valid && product?.provisionalUnitCents!=null
-        ? <p>售价 ¥{formatMoney(product.priceCents)} · 暂定成本 ¥{formatMoney(product.provisionalUnitCents)} · 预计佣金 ¥{formatMoney(Math.round(Math.max(0,product.priceCents-product.provisionalUnitCents)*rate/10000))}</p>
+        ? <p>售价 ¥{formatMoney(product.priceCents)} · 商品成本 ¥{formatMoney(product.provisionalUnitCents)} · 预计佣金 ¥{formatMoney(Math.round(Math.max(0,product.priceCents-product.provisionalUnitCents)*rate/10000))}</p>
         : valid ? <p>例如成交 ¥100，成本 ¥60，佣金 ¥{formatMoney(Math.round(rate * 0.4))}</p> : <p>请输入 0 到 100，最多两位小数。</p>}
       <div className="wb-agent-card-actions">
         <button className="wb-action" disabled={busy || !valid || rate === current?.rateBps}>{current && current.rateBps===rate?"✓ 已保存":all ? "应用到全部商品" : "保存比例"}</button>
@@ -239,10 +241,47 @@ function RuleEditor({ product, rule, disabled, save }: { product: Product; rule?
     await save(product.productKey, cents);
   }
   return <form className="wb-agent-rule" onSubmit={submit}>
-    <div><strong>{product.name}</strong><span>售价 ¥{formatMoney(product.priceCents)}{product.provisionalUnitCents!=null && " · 暂定成本 ¥"+formatMoney(product.provisionalUnitCents)} · {rule ? `当前佣金 ¥${formatMoney(rule.amountCents)}` : "未配置（订单暂按 0 元记录）"}</span>{rule && rule.amountCents > product.priceCents && <p className="wb-error" role="alert">当前佣金高于商品售价，请及时调整。</p>}</div>
+    <div><strong>{product.name}</strong><span>售价 ¥{formatMoney(product.priceCents)}{product.provisionalUnitCents!=null && " · 商品成本 ¥"+formatMoney(product.provisionalUnitCents)} · {rule ? `当前佣金 ¥${formatMoney(rule.amountCents)}` : "未配置（订单暂按 0 元记录）"}</span>{rule && rule.amountCents > product.priceCents && <p className="wb-error" role="alert">当前佣金高于商品售价，请及时调整。</p>}</div>
     <div className="wb-agent-rule-input"><label htmlFor={`rule-${product.productKey}`}>每单佣金（元）</label><input id={`rule-${product.productKey}`} inputMode="decimal" value={value} placeholder="0.00" onChange={e => setValue(e.target.value)} disabled={disabled}/><button className="wb-action" disabled={disabled || moneyCents(value.trim())===rule?.amountCents}>{rule && moneyCents(value.trim())===rule.amountCents?"✓ 已保存":"保存"}</button></div>
     {error && <p className="wb-error" role="alert">{error}</p>}
   </form>;
+}
+
+function SelfEmail({account,api,reload}:{account:LoginAccount;api:Api;reload:()=>Promise<boolean>}) {
+  const [email,setEmail]=useState(account.selfEmail || "");
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  const saved=account.selfEmail || "";
+  const application=account.applicationEmail;
+  if (application===undefined) return null;
+  async function save(event:FormEvent) {
+    event.preventDefault();
+    if (busy || email.trim()===saved) return;
+    if (!email.trim() && !window.confirm("清除补录的本人邮箱？已关联的邮箱仍用于识别自购。")) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await api("agent-self-email",{id:account.id,email:email.trim()});
+      setEmail(email.trim());
+      setMessage(await reload() ? "已保存，仅对新订单生效。" : "已保存，请刷新查看。");
+    } catch (e) { setMessage(e instanceof Error ? e.message : "保存失败，请刷新后重试。"); }
+    finally { setBusy(false); }
+  }
+  return <details className="wb-agent-orders">
+    <summary>自购不分佣 · {application || saved ? "已登记本人邮箱" : "补录本人邮箱"}</summary>
+    <form onSubmit={save}>
+      <p className="wb-agent-help">本人登录状态或本人邮箱匹配时，使用自己的推广链接下单不计佣金。只影响新订单。</p>
+      {application && <p className="wb-agent-help">关联邮箱　{application}</p>}
+      <label>{application ? "补充本人邮箱" : "代理本人邮箱"}
+        <input type="email" maxLength={254} autoComplete="off" placeholder="填写已核实的邮箱" value={email}
+          onChange={e=>{setEmail(e.target.value);setMessage("");}} disabled={busy}/>
+      </label>
+      <div className="wb-agent-card-actions">
+        <button className="wb-action" disabled={busy || email.trim()===saved}>{busy?"保存中…":!email.trim() && saved?"清除补录邮箱":"保存邮箱"}</button>
+        {message && <small role="status">{message}</small>}
+      </div>
+    </form>
+  </details>;
 }
 
 function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<boolean>;account:LoginAccount;api:Api;member?:boolean}) {
@@ -258,7 +297,7 @@ function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<bool
     return ()=>{clearTimeout(timer);window.removeEventListener("pagehide",clear);};
   },[issued]);
   async function reset() {
-    if (busy || !window.confirm("确定为 "+account.name+" 生成新密码？旧密码、手机号绑定和现有登录会立即失效，新密码仅在本次显示。")) return;
+    if (busy || !window.confirm("确定为 "+account.name+" 生成新密码？旧密码、手机、邮箱、通行密钥、验证器和现有登录会立即失效，新密码仅在本次显示。")) return;
     const password=crypto.randomUUID().replaceAll("-","");
     setBusy(true);setMessage("");
     try {await api("agent-reset",{id:account.id,password});setIssued(password);setConfigured(true);void reload();}
@@ -270,13 +309,14 @@ function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<bool
     catch {setMessage("请手动选择并复制");}
   }
   return <div className="wb-login-detail">
-    <label>{member?"二级 · "+account.name+(account.status==="disabled"?"（停用）":""):"一级代理"} · 登录账号
+    <SelfEmail key={account.id} account={account} api={api} reload={reload}/>
+    <label>{member?"二级 · "+account.name+(account.status==="disabled"?"（停用）":""):"代理"} · 代理编号
       <input readOnly value={account.referralCode} onFocus={e=>e.currentTarget.select()}/>
     </label>
     <div className="wb-agent-card-actions">
       <button type="button" className="wb-action" onClick={()=>void copy(account.referralCode,"账号")}>复制账号</button>
       <span>{account.phoneBound && !issued ? "手机号已绑定" : "手机号未绑定"}</span>
-      {!issued && <><span>{configured || account.hasLogin?"密码已设置":"密码未设置"}</span>
+      {!issued && <><span>{configured || account.hasLogin?"登录已开通":"未开通登录"}</span>
         <button type="button" disabled={busy} className="wb-action" onClick={()=>void reset()}>{busy?"保存中…":configured || account.hasLogin?"重置密码":"生成密码"}</button></>}
     </div>
     {issued && <><label>新密码 · 两分钟后隐藏<input readOnly autoComplete="off" value={issued} onFocus={e=>e.currentTarget.select()}/></label>
@@ -288,8 +328,8 @@ function LoginDetails({account,api,reload,member=false}:{reload:()=>Promise<bool
 
 export function AgentManagement({ api, view }: { api: Api; view: string }) {
   const [data, setData] = useState<AgentData | null>(null);
-  const [name, setName] = useState(""), [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [name, setName] = useState(""), [email, setEmail] = useState("");
+
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const isDirectory=view==="agent-list" || view==="agent-rules";
   const [noticeView, setNoticeView] = useState(view);
@@ -302,22 +342,45 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
   useEffect(() => {
     if(!isDirectory) return;
     const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
+    const sync=()=>void load();
+    window.addEventListener("partner-update",sync);
+    return () => { window.clearTimeout(timer);window.removeEventListener("partner-update",sync); };
   }, [load,isDirectory]);
 
   async function create(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (!name.trim() || password.length < 12 || password.length > 256) { setError("请输入代理名称和至少 12 位密码。"); return; }
+    if (!name.trim() || !email.trim()) { setError("请输入代理名称和本人邮箱。"); return; }
     setBusy(true); setError(""); setNotice("");
     try {
-      const created = await api("agent-create", { name: name.trim(), password }) as { name: string; referralCode: string };
-      setPassword(""); setShowPassword(false); setName(""); setCreateOpen(false);setSearch("");setFilter("");
-      setNotice(`已创建 ${created.name}。请在下方复制推广链接；代理登录账号为推广码，密码由你安全告知代理。`);
+      const created = await api("agent-create", { name: name.trim(), email:email.trim() }) as { name: string; referralCode: string;sent:boolean };
+      setEmail(""); setName(""); setCreateOpen(false);setSearch("");setFilter("");
+      setNotice(`已创建 ${created.name}。${created.sent?"激活链接已发送至本人邮箱。":"邮件发送未确认，可用开通邮箱验证码登录。"}`);
       await load();
     } catch (cause) { await load(); setError(agentActionError(cause, "创建结果未确认，请先检查上方代理列表，再决定是否重试。")); }
     finally { setBusy(false); }
   }
+  async function removeAgent(account:LoginAccount) {
+    if(busy || !data?.canDelete)return;
+    const children=childrenOf(account.id);
+    if(children.length){
+      setNotice("");
+      setError("「"+account.name+"」还有 "+children.length+" 位二级代理，请先在该代理下方的二级账号管理中处理。");
+      return;
+    }
+    if(!window.confirm("确定删除「"+account.name+"」（编号尾号 "+account.referralCode.slice(-6)+"）？\n\n删除后无法重新启用，登录、已绑定的验证方式和推广链接将失效。历史订单、佣金和提现记录保留。"))return;
+    setBusy(true);setError("");setNotice("");
+    try {
+      await api("agent-delete",{id:account.id,status:account.status,confirmed:true});
+      setNotice("已删除「"+account.name+"」，历史交易记录已保留。");
+      await load();
+    } catch(cause) {
+      await load();
+      setError(cause instanceof Error && "status" in cause ? cause.message : "删除结果未确认，请刷新后核对。");
+    } finally {setBusy(false)}
+  }
+  const deleteButton=(account:LoginAccount)=>data?.canDelete&&<button className="wb-action" style={{color:"#af2335",borderColor:"#efb8bd"}} type="button" disabled={busy}
+    aria-label={"删除代理 "+account.name} onClick={()=>void removeAgent(account)}>删除代理</button>;
   async function toggle(agent: Agent) {
     if (busy || !window.confirm(agent.status === "active" ? `确定停用“${agent.name}”？停用后其推广链接和登录将无法使用。` : `确定启用“${agent.name}”？`)) return;
     setBusy(true); setError(""); setNotice("");
@@ -360,7 +423,7 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
   const activeAccounts = [...agents.filter(a=>a.status==="active" && a.hasLogin),
     ...(data?.members??[]).filter(m=>m.status==="active" && m.hasLogin && agents.some(a=>a.id===m.partnerId && a.status==="active"))];
   const childrenOf=(id:string)=>data?.members?.filter(m=>m.partnerId===id)??[];
-  const matches=(a:LoginAccount)=>[a.name,a.referralCode].some(s=>s.toLowerCase().includes(search.trim().toLowerCase()));
+  const matches=(a:LoginAccount)=>[a.name,a.referralCode,a.applicationEmail??"",partnerMemberships.find(p=>p.id===a.membership?.tier)?.label??""].some(s=>s.toLowerCase().includes(search.trim().toLowerCase()));
   const visibleAgents = agents.filter(agent => (!filter || (filter==="team"?childrenOf(agent.id).length>0:agent.status===filter)) && (matches(agent)||childrenOf(agent.id).some(matches)));
   return <section className="wb-visitors wb-agents" id="agent-management" aria-label="代理管理">
     <WorkspaceView active={view==="commission-review"}><CommissionControls onRefund={()=>void load()}/><RefundedOrders api={api}/></WorkspaceView>
@@ -374,31 +437,36 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
     {data && <>
       <WorkspaceView active={view==="agent-list"}>
       <div className="wb-agent-summary"><div><span>一级代理</span><strong>{agents.length}</strong></div><div><span>二级代理</span><strong>{data.members?.length ?? 0}</strong></div><div><span>一级启用中</span><strong>{agents.filter(a => a.status === "active").length}</strong></div><div><span>代理订单</span><strong>{agents.reduce((sum,a) => sum + (a.orderCount || 0), 0)}</strong></div><div><span>已完成</span><strong>{agents.reduce((sum,a) => sum + (a.completedOrderCount || 0), 0)}</strong></div><div><span>已冲正</span><strong>{agents.reduce((sum,a)=>sum+(a.refundedOrderCount || 0),0)}</strong></div></div>
-      {data.smsEnabled && <p className="wb-agent-help">短信登录已开放 · 有效账号已绑定 {activeAccounts.filter(a=>a.phoneBound).length} / {activeAccounts.length}。首次请用代理编号和密码登录并绑定本人手机号。 <button type="button" className="wb-action" onClick={()=>void copy("https://musetoken.store/agent/")}>复制登录入口</button></p>}
+      {data.smsEnabled && <p className="wb-agent-help">短信登录已开放 · 有效账号已绑定 {activeAccounts.filter(a=>a.phoneBound).length} / {activeAccounts.length}。新账号通过邮件激活，可选绑手机或通行密钥。 <button type="button" className="wb-action" onClick={()=>void copy("https://musetoken.store/agent/")}>复制登录入口</button></p>}
       <p className="wb-agent-help">一级代理最多显示 200 位。已完成笔数不含冲正订单。</p>
-      <div className="wb-agent-section-title"><h3 id="agent-list">代理列表 · {visibleAgents.length} 位</h3><button className="wb-primary" type="button" onClick={() => { setCreateOpen(!createOpen); setShowPassword(false); setError(""); }} disabled={busy}>{createOpen ? "取消创建" : "创建代理"}</button></div>
+      <div className="wb-agent-section-title"><h3 id="agent-list">代理列表 · {visibleAgents.length} 位</h3><button className="wb-primary" type="button" onClick={() => { setCreateOpen(!createOpen); setEmail(""); setError(""); }} disabled={busy}>{createOpen ? "取消创建" : "创建代理"}</button></div>
       {createOpen && <form className="wb-agent-create" onSubmit={create}>
         <label>代理名称<input value={name} onChange={e => setName(e.target.value)} maxLength={80} required autoComplete="off"/></label>
-        <div><label htmlFor="new-agent-password">设置登录密码</label><div className="wb-agent-password"><input id="new-agent-password" type={showPassword ? "text" : "password"} value={password} onChange={e => setPassword(e.target.value)} minLength={12} maxLength={256} required autoComplete="new-password"/><button type="button" aria-label={showPassword ? "隐藏密码" : "显示密码"} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={18}/> : <Eye size={18}/>}</button></div></div>
-        <p>密码至少 12 位。代理登录账号为创建后显示的推广码；密码不会再次显示，请安全交给代理。</p>
+        <label>登录邮箱<input type="email" required autoComplete="off" maxLength={254} placeholder="请填写代理本人邮箱" value={email} onChange={e=>setEmail(e.target.value)}/></label>
+        <p>创建后自动发送激活链接，无需分配密码。</p>
         <button className="wb-primary" disabled={busy}>{busy ? "处理中…" : "确认创建"}</button>
       </form>}
       {agents.length > 0 && <div className="desk-filter-result">
-        <input type="search" className="owner-agent-search" aria-label="搜索代理名称" placeholder="搜索一级、二级名称或账号" value={search} onChange={e => setSearch(e.target.value)} />
+        <input type="search" className="owner-agent-search" aria-label="搜索代理名称" placeholder="搜索名称、邮箱、账号或合伙人档位" value={search} onChange={e => setSearch(e.target.value)} />
         <select aria-label="一级代理筛选" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">全部一级代理</option><option value="active">启用中</option><option value="disabled">已停用</option><option value="team">有二级团队</option></select>
         {(filter || search) && <button type="button" className="desk-reset" onClick={()=>{setFilter("");setSearch("");}}>清空筛选</button>}
       </div>}
       {agents.length > 0 && !visibleAgents.length && <p role="status">没有匹配的代理</p>}
       {!agents.length ? <p className="wb-agent-help">还没有代理，点击“创建代理”开始。</p> : <div className="wb-agent-list">{visibleAgents.map(agent => {
         const link = `https://musetoken.store/?ref=${encodeURIComponent(agent.referralCode)}`;
-        return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong><span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><button className="wb-action" type="button" disabled={busy} data-toggle={agent.status} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用代理" : "重新启用"}</button></div>
+        return <article className="wb-agent-card" key={agent.id}><div className="wb-agent-card-heading"><div><strong>{agent.name}</strong>{agent.membership && <span className="paid-tier-badge" data-tier={agent.membership.tier}>{partnerMemberships.find(p=>p.id===agent.membership?.tier)?.label} · {agent.membership.rateBps/100}%</span>}<span className={agent.status === "active" ? "wb-agent-active" : "wb-agent-disabled"}>{agent.status === "active" ? "启用中" : "已停用"}</span></div><div className="wb-agent-card-actions"><button className="wb-action" type="button" disabled={busy} data-toggle={agent.status} onClick={() => void toggle(agent)}>{agent.status === "active" ? "停用代理" : "重新启用"}</button>{deleteButton(agent)}</div></div>
+          {agent.membership?.source==="bonus" && <p>{agent.membership.reversed
+            ? "满额赠送的原订单已撤销或退款。重新启用前，请核实资格及已付升级款。"
+            : "单笔消费超过 ¥100 赠送"}</p>}
+          {agent.membership?.source==="christmas" && <p>圣诞优惠开通 · ¥4.90</p>}
+          {agent.membership && agent.applicationEmail && <p>开通邮箱　{agent.applicationEmail}</p>}
           <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p>{agent.status==="active" ? <><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button></div></> : <p>登录与推广已暂停，重新启用后可复制链接。</p>}
           <LoginDetails reload={load} account={agent} api={api}/>
           {childrenOf(agent.id).length>0 && <details className="wb-agent-orders" open={!!search.trim()}>
             <summary>二级账号管理 · 共 {childrenOf(agent.id).length} 位</summary>
-            {childrenOf(agent.id).filter(m=>matches(agent) || matches(m)).map(m=><LoginDetails reload={load} key={m.id} account={m} member api={api}/>)}
+            {childrenOf(agent.id).filter(m=>matches(agent) || matches(m)).map(m=><div key={m.id}><LoginDetails reload={load} account={m} member api={api}/>{deleteButton(m)}</div>)}
           </details>}
-          <AgentRate data={data} agent={agent} busy={busy} save={saveRate}/><AgentOrders agent={agent} api={api}/></article>;
+          {!agent.membership && <AgentRate data={data} agent={agent} busy={busy} save={saveRate}/>} <AgentOrders agent={agent} api={api}/></article>;
       })}</div>}
       </WorkspaceView>
       <WorkspaceView active={view==="agent-rules"}>

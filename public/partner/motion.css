@@ -17,7 +17,7 @@
 html.partner-page::view-transition-old(root){animation:none;mix-blend-mode:normal}
 html.partner-page::view-transition-new(root){animation:portal .54s cubic-bezier(.45,0,.18,1) both;mix-blend-mode:normal}
 @keyframes portal{from{clip-path:circle(0 at var(--origin,82% 12%))}to{clip-path:circle(145vmax at var(--origin,82% 12%))}}
-body :is(.muse-header .partner-entry,.muse-storefront .muse-orders-link,.muse-storefront .muse-buy-action:enabled,.muse-storefront .muse-primary,.muse-storefront .muse-reward-action,.actions .btn,dialog .btn){
+body :is(.muse-header .partner-entry,.muse-storefront .muse-orders-link,.muse-storefront .muse-buy-action:enabled,.muse-storefront .muse-primary,.muse-storefront .muse-reward-action,.actions .btn,.tier .btn,dialog .btn){
 --top:#498bff;--base:#114ad5;--edge:#103bab;--shadow:#144de63d;
 position:relative;isolation:isolate;overflow:hidden;
 background:radial-gradient(ellipse 70px 35px at var(--hot,32%) 0%,#ffffff54,transparent),linear-gradient(175deg,var(--top),var(--base) 82%)!important;

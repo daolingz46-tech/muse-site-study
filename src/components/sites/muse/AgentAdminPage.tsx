@@ -9,7 +9,7 @@ export function AgentAdminPage() {
     const url = new URL(window.location.href);
     if (!/\/admin\/agents\/?$/.test(url.pathname)) return;
     const selected = url.hash.slice(1) || url.searchParams.get("view") || "";
-    const view = ["agent-rules", "commission-review", "payout-review"].includes(selected) ? selected : "agent-list";
+    const view = ["partner-applications", "agent-rules", "commission-review", "payout-review"].includes(selected) ? selected : "agent-list";
     history.replaceState(null, "", url.pathname.replace(/agents\/?$/, "") + "?view=" + view);
     window.dispatchEvent(new Event("workspace-view"));
   }, []);

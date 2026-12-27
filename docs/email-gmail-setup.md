@@ -4,9 +4,10 @@
 
 ## 1. 部署邮件桥接脚本
 
-1. 用 `daolingz46@gmail.com` 登录 [Google Apps Script](https://script.google.com/) 并新建项目。
+1. 用 店主收件账号 登录 [Google Apps Script](https://script.google.com/) 并新建项目。
 2. 将项目中的 [`email-notifier-gas/Code.gs`](../email-notifier-gas/Code.gs) 完整内容粘贴到编辑器，保存。
-3. 在项目设置的“脚本属性”添加 `BRIDGE_TOKEN`。生成随机令牌可在 PowerShell 执行：
+3. 在项目设置的“脚本属性”设置 `OWNER_NOTIFICATION_EMAIL` 为店主收件邮箱。Worker 同名 Secret 需与其一致。指定货源售后联系邮箱单独设为 Worker 的 `SUPPLIER_SUPPORT_EMAIL` Secret。真实地址仅保存在各自的私有配置中。
+   在项目设置的“脚本属性”添加 `BRIDGE_TOKEN`。生成随机令牌可在 PowerShell 执行：
 
    ```powershell
    [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))

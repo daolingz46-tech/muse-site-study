@@ -288,7 +288,8 @@ async function handleAdminOrderActions(db: D1Database, bot: Bot, callback: NonNu
     text, protect_content: true, reply_markup: { inline_keyboard: keyboard },
   });
   if (!order) { await reply("订单不存在或消息已失效，请发 /todo 重新查看。"); return true; }
-  const redemptionCard = order.product === "muse-token" && order.title === "Muse Token · 300亿 Token";
+  const autoCard = order.product === "muse-token" && order.title === "Muse Token · 30亿 Token";
+  const redemptionCard = autoCard || (order.product === "muse-token" && order.title === "Muse Token · 300亿 Token");
   if (action === "charged" && redemptionCard) {
     await reply("此订单需交付兑换卡，请在工作台核对发货记录。");
     return true;
@@ -304,11 +305,12 @@ async function handleAdminOrderActions(db: D1Database, bot: Bot, callback: NonNu
   const rows: OrderButton[][] = [];
   const lines = [stages[order.stage], order.title.replace(/\s+/g, " ").slice(0, 160),
     `订单码 ${order.code} · ¥${(order.amountCents / 100).toFixed(2)} · ${order.method === "alipay" ? "支付宝" : "微信支付"}`];
-  if (order.status === "reported") {
+  if (order.product === "partner") lines.push("支付宝核款后自动开通合伙人，异常请在工作台核查。");
+  else if (order.status === "reported") {
     lines.push("请核对实际到账金额（含尾数）、支付方式和付款时间后，再确认收款。");
-    rows.push([{ text: "确认已到账", callback_data: `paid:${ref}` }]);
+    rows.push([{ text: autoCard ? "确认到账并自动发卡" : "确认已到账", callback_data: `paid:${ref}` }]);
   }
-  if (order.status === "processing") {
+  if (order.product !== "partner" && order.status === "processing") {
     if (redemptionCard) {
       lines.push("请在工作台交付兑换卡。");
     } else if (order.product === "muse-token") {

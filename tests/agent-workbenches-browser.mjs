@@ -59,6 +59,7 @@ try {
     if (url.pathname === "/api/admin/tutorial") return respond({ title: "教程", blocks: [], updatedAt: null });
     return respond({});
   });
+  context.setDefaultTimeout(5500);
   const admin = await context.newPage();
   admin.on("pageerror", error => { throw error; });
   admin.on("dialog", dialog => dialog.accept());
@@ -92,7 +93,7 @@ try {
   await admin.getByRole("link",{name:"代理列表"}).click();
   await section.getByRole("button", { name: "创建代理" }).click();
   await section.getByLabel("代理名称").fill("测试代理");
-  await section.getByLabel("设置登录密码").fill("Test-password-2026");
+  await section.getByLabel("登录邮箱").fill("partner@example.com");
   await section.getByRole("button", { name: "确认创建" }).click();
   await expect(section.locator(".wb-agent-list").getByText("测试代理", { exact: true })).toBeVisible();
   await section.locator("summary").filter({hasText:"商品分佣"}).click();
@@ -122,6 +123,7 @@ try {
   await expect(admin.getByRole("heading",{name:"订单工作台"})).toBeVisible();
   const agent = await context.newPage();
   await agent.goto(`${base}/agent/`);
+  await agent.getByRole("button",{name:"账号密码",exact:true}).click();
   await agent.getByLabel("代理编号").fill(referralCode);
   await agent.getByLabel("登录密码").fill("Test-password-2026");
   await agent.getByRole("button", { name: "登录", exact: true }).click();

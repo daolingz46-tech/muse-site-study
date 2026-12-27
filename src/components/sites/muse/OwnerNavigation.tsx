@@ -4,6 +4,7 @@ import {
   LogOut, Settings2, ShieldCheck, Truck, Users, Volume2, VolumeX, Wallet,
 } from "lucide-react";
 import { formatMoney, storeName } from "./catalog";
+import { money, profitNote, type ProfitDay } from "./DailyProfit";
 
 const sections = [
   { id: "orders", icon: ClipboardList, label: "订单", short: "订单", title: "订单工作台" },
@@ -17,14 +18,14 @@ export type OwnerSection = typeof sections[number]["id"];
 type HeaderProps = {
   section: OwnerSection;
   onSelect: (next: OwnerSection) => void;
-  payouts: number;
+  pendingReviews: number;
   sound: boolean;
   onSound: () => void;
   onLogout: () => void;
   offline: boolean;
 };
 
-function OwnerTopbar({ section, onSelect, payouts, onLogout }: Pick<HeaderProps, "section" | "onSelect" | "payouts" | "onLogout">) {
+function OwnerTopbar({ section, onSelect, pendingReviews, onLogout }: Pick<HeaderProps, "section" | "onSelect" | "pendingReviews" | "onLogout">) {
   const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
   return (
       <header className="owner-header">
@@ -37,11 +38,11 @@ function OwnerTopbar({ section, onSelect, payouts, onLogout }: Pick<HeaderProps,
           <nav aria-label="管理工作台" className="owner-nav">
             {sections.map(({ id, icon: Icon, label, short }) => (
               <button key={id} type="button"
-                aria-label={id === "agent-list" && payouts > 0 ? `代理管理，${payouts} 笔提现` : label}
+                aria-label={id === "agent-list" && pendingReviews > 0 ? `代理管理，${pendingReviews} 项待办` : label}
                 aria-current={section === id ? "page" : undefined} onClick={() => onSelect(id)}>
                 <Icon size={17} aria-hidden="true" />
                 <span>{label}</span><span>{short}</span>
-                {id === "agent-list" && payouts > 0 && <b className="wb-payout-badge" title="待处理提现">{payouts}</b>}
+                {id === "agent-list" && pendingReviews > 0 && <b className="wb-payout-badge" title="待处理申请与提现">{pendingReviews}</b>}
               </button>
             ))}
           </nav>
@@ -56,10 +57,10 @@ function OwnerTopbar({ section, onSelect, payouts, onLogout }: Pick<HeaderProps,
   );
 }
 
-export function OwnerHeader({ section, onSelect, payouts, sound, onSound, onLogout, offline }: HeaderProps) {
+export function OwnerHeader({ section, onSelect, pendingReviews, sound, onSound, onLogout, offline }: HeaderProps) {
   return (
     <>
-      <OwnerTopbar section={section} onSelect={onSelect} payouts={payouts} onLogout={onLogout}/>
+      <OwnerTopbar section={section} onSelect={onSelect} pendingReviews={pendingReviews} onLogout={onLogout}/>
       <div className="owner-title">
         <h1>{sections.find(item => item.id === section)?.title}</h1>
         {section === "orders" && <>
@@ -78,6 +79,7 @@ export function OwnerHeader({ section, onSelect, payouts, sound, onSound, onLogo
 
 export type OrderSummary = {
   gifts?: number;
+  partnerGifts?: number;
   total: number;
   awaiting: number;
   processing: number;
@@ -86,10 +88,12 @@ export type OrderSummary = {
   todayCents: number;
 };
 
-export function OrderOverview({ summary, filter, select }: {
-  summary: OrderSummary;
+export function OrderOverview({ summary, todayProfit, filter, select, openStats }: {
+  summary: Omit<OrderSummary, "todayCents"> & { todayCents: number | null };
+  todayProfit?: ProfitDay;
   filter: string;
   select: (status: string) => void;
+  openStats: () => void;
 }) {
   return (
     <section className="owner-overview" aria-label="订单概览">
@@ -109,8 +113,18 @@ export function OrderOverview({ summary, filter, select }: {
       <article className="owner-summary owner-revenue">
         <span className="owner-figure"><Wallet size={20} /></span>
         <span>今日确认收款</span>
-        <strong>¥{formatMoney(summary.todayCents)}</strong>
+        <strong>{summary.todayCents==null?"—":"¥"+formatMoney(summary.todayCents)}</strong>
       </article>
+      {todayProfit && (["gross","profit"] as const).map(key=>{
+        const profit=key==="profit", note=profitNote(todayProfit,profit);
+        return <button key={key} type="button" className={"owner-summary "+(profit?"owner-net-profit":"owner-profit")} onClick={openStats}>
+          <span className="owner-figure"><BarChart3 size={20} /></span>
+          <span>{profit?"今日分佣后利润":"今日毛利"}</span>
+          <strong data-loss={(todayProfit[key]??0)<0}>{todayProfit[key]==null?"待核实":money(todayProfit[key])}</strong>
+          <ChevronRight size={16} aria-hidden="true" />
+          <small>{todayProfit[key]!=null && note ? note+" · ":""}查看趋势 ›</small>
+        </button>;
+      })}
     </section>
   );
 }

@@ -1,0 +1,69 @@
+.owner-desk .pa-inbox {
+  display:grid; gap:18px; padding:24px; min-width:0; grid-template-columns:minmax(0,1fr);
+  border:1px solid var(--owner-border); border-radius:16px; background:white;
+}
+.pa-inbox :is(header,footer,.pa-tools,.pa-tools>div,.pa-actions>div,.pa-email,.pa-control) {
+  display:flex; flex-wrap:wrap; align-items:center; gap:9px;
+}
+.pa-inbox :is(header,.pa-tools) { justify-content:space-between; }
+.pa-inbox footer { justify-content:flex-end; }
+.pa-inbox h2 { font-size:20px; font-weight:700; margin:0; }
+.pa-inbox :is(p,h3,small,code) { overflow-wrap:anywhere; }
+.pa-inbox p,.pa-inbox small { color:#52637b; line-height:1.65; margin:0; }
+.pa-inbox p { font-size:14px; }
+.pa-inbox [role=alert] { color:#b12324; }
+.pa-inbox button:not(.desk-feedback button) {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; border-radius:9px;
+  font-weight:600; font-size:14px; padding:9px 13px; min-height:38px; cursor:pointer;
+  color:#324665; background:white; border:1px solid var(--owner-border);
+}
+.pa-inbox button:disabled { opacity:.55; cursor:wait; }
+.pa-inbox button:hover:not(:disabled) { border-color:var(--owner-blue); color:var(--owner-blue); }
+.pa-inbox button:is(.pa-main,[aria-pressed=true]):not(:disabled),.pa-inbox button.pa-main:disabled {
+  background:var(--owner-blue); border-color:var(--owner-blue); color:white;
+}
+.pa-inbox button.pa-main:hover { filter:brightness(.92); }
+.pa-inbox :is(input,select) {
+  width:100%; min-width:0; background:white; color:#14253c; font-size:14px;
+  border:1px solid #cfd9e5; border-radius:9px; padding:10px 12px;
+}
+.pa-inbox .pa-tools input { width:min(300px,100%); }
+.pa-inbox article {
+  display:flex; justify-content:space-between; gap:24px; align-items:center;
+  border-top:1px solid var(--owner-border); padding-top:18px;
+}
+.pa-info,.pa-actions { display:grid; min-width:0; gap:6px; }
+.pa-info h3 { font-weight:680; font-size:17px; margin:3px 0 0; }
+.pa-kind { font-size:13px; color:#52637b; }
+.pa-kind strong,.pa-preview a { color:var(--owner-blue); }
+.pa-kind time { margin-left:12px; }
+.pa-actions { flex-shrink:0; justify-items:end; gap:12px; }
+.pa-actions [data-state] { padding:4px 9px; font-weight:600; border-radius:7px; color:#106546; background:#e9f7f1; font-size:13px; }
+.pa-actions [data-state=pending],.pa-actions [data-state=sending] { color:#985005; background:#fff3da; }
+.pa-actions [data-state=failed],.pa-actions [data-state=rejected] { color:#af2626; background:#ffefed; }
+.pa-empty { min-height:200px; display:grid; place-content:center; justify-items:center; gap:12px; color:#52637b; }
+.pa-dialog { color:#172944; margin:auto; border:none; border-radius:18px; width:min(540px,94vw); max-height:92dvh; padding:0; }
+.pa-dialog::backdrop { background:#11243e7a; }
+.pa-dialog form,.pa-dialog fieldset,.pa-dialog label { display:grid; min-width:0; gap:14px; margin:0; }
+.pa-dialog fieldset { border:0; padding:0; }
+.pa-dialog form { padding:24px; }
+.pa-dialog label { font-size:14px; font-weight:600; gap:6px; }
+.pa-dialog label input,.pa-dialog label select { font-weight:400; }
+.pa-dialog .pa-control { flex-wrap:nowrap; }
+.pa-dialog .pa-control input { flex:1; font:14px monospace; }
+.pa-dialog .pa-control button { flex-shrink:0; padding:9px; }
+.pa-preview { display:grid; gap:6px; background:#f4f7fb; padding:14px; border-radius:12px; font-size:14px; }
+.pa-preview a { text-decoration:underline; }
+@media(max-width:660px) {
+  .pa-dialog .pa-account input { font-size:12px; }
+  .pa-dialog .pa-account { flex-wrap:wrap; }
+  .pa-dialog .pa-account input { flex-basis:250px; }
+  .pa-dialog .pa-account button { min-height:30px; padding:4px 8px; }
+  .owner-desk .pa-inbox { padding:14px; }
+  .pa-inbox .pa-tools input { width:100%; }
+  .pa-inbox .pa-tools>div { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:5px; }
+  .pa-inbox article { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+  .pa-actions { justify-items:start; }
+  .pa-dialog form { padding:16px; }
+  .pa-dialog :is(input,select) { font-size:16px; }
+}

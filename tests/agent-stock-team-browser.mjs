@@ -40,18 +40,20 @@ try {
         return route.fulfill({json:{ok:true}});
       }
       if(key==="team") reads++;
+      if(key==="estimates") errors.push("unexpected estimates request");
       const payload={
         me:{id:"test",name:"示例",role:"partner",referralCode:"a".repeat(32)},
-        team:{members,products:[product],rules},
+        team:{members,products:[{...product,stockStatus:"soldOut"}],rules},
         balance:{availableCents:0,pendingCents:0,reservedCents:0,paidCents:0,debtCents:0,reserveShortfallCents:0,hasHold:false},
         orders:{orders:[]},withdrawals:{withdrawals:[]},
-        estimates:{items:[{...product,stockStatus:"soldOut",cents:100,source:"fixed"}]},
+        prices:{items:[{...product,stockStatus:"available",name:"GPT Plus"}]},
       };
       return route.fulfill({json:{agentId:"test",...payload[key]}});
     });
     await page.goto("https://musetoken.store/agent/?view=agent-team");
     const click=name=>page.getByRole("button",{name,exact:true}).click();
     await page.locator(".agent-stock[data-stock=soldOut]").first().waitFor();
+    assert.equal(await page.locator(".agent-stock").first().textContent(),"已售罄");
     const search=page.getByRole("searchbox");
     await search.fill("找不到");
     assert.equal(await page.locator(".member-heading").count(),0);
@@ -71,12 +73,7 @@ try {
     assert.equal(members.length,4);
     await click("＋ 新建代理");
     await page.getByLabel("二级代理名称").fill("新成员");
-    const field=page.getByLabel("二级登录密码");
-    await field.fill(crypto.randomUUID());
-    await click("显示密码");
-    assert.equal(await field.getAttribute("type"),"text");
-    await click("隐藏密码");
-    assert.equal(await field.getAttribute("type"),"password");
+    await page.getByLabel("二级代理邮箱").fill("member@example.test");
     await click("创建二级账号");
     await page.getByText("新成员 · 分佣设置").waitFor();
     const bulk=page.getByLabel("全部商品分佣比例");
@@ -99,6 +96,14 @@ try {
     await page.locator(".team-current").filter({hasText:"40%"}).waitFor();
     assert.equal(await bulk.inputValue(),"40");
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.goto("https://musetoken.store/agent/?view=agent-catalog");
+    const badge=page.locator("#agent-catalog .agent-stock").first();
+    await badge.waitFor();
+    assert.equal(await badge.textContent(),"正常销售");
+    await page.getByLabel("销售状态筛选").selectOption("soldOut");
+    assert.equal(await badge.count(),0);
+    await page.getByLabel("销售状态筛选").selectOption("available");
+    await badge.waitFor();
     assert.deepEqual(errors,[]);
     await page.close();
     console.log(width,"passed");

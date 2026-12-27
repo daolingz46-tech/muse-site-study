@@ -275,3 +275,4 @@
   .noel-trigger *, .noel-dialog *, .noel-dialog::backdrop { animation: none !important; transition: none !important; }
   .noel-lid, .noel-question, .noel-stars, .noel-flight, .noel-canopy { display: none; }
 }
+.noel-partner-claim{display:block;width:100%;margin-top:10px;color:#a34b19;background:#fff4e7;border:1px solid #ffd2a6;border-radius:12px;padding:9px 10px;font-size:13px;font-weight:600;cursor:pointer}

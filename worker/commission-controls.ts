@@ -54,8 +54,9 @@ export async function commissionControlOutcome(db: D1Database, input: Commission
   return { ok: true, state: audit.stateAfter, replay: audit.executionId !== executionId };
 }
 
-export async function applyCommissionControl(db: D1Database, input: CommissionControlInput): Promise<CommissionControlOutcome> {
+export async function applyCommissionControl(db: D1Database, input: CommissionControlInput, onRefund?: (executionId: string) => D1PreparedStatement[]): Promise<CommissionControlOutcome> {
   const operation = commissionControlStatements(db, input);
+  if (input.action === "refund" && onRefund) operation.statements.push(...onRefund(operation.executionId));
   await db.batch(operation.statements);
   return commissionControlOutcome(db, input, operation.executionId);
 }

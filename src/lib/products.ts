@@ -20,8 +20,28 @@ export type GeminiOffer = {
 export type GeminiSupplierStock = "in_stock" | "out_of_stock" | "unknown";
 export type GeminiCatalogOffer = GeminiOffer & { supplierStock: GeminiSupplierStock };
 
+export const token30 = { id: "30", label: "30亿 Token", amountCents: 450 } as const;
+export const token30Key = "token:" + token30.label;
+export const token30Title = "Muse Token · " + token30.label;
+
+export const partnerMemberships = [
+  { id: "partner-basic", title: "合伙人 · 标准版", priceCents: 1990, shareBps: 4000, label: "标准合伙人", details: ["永久有效", "毛利分成 40%"] },
+  { id: "partner-pro", title: "合伙人 · 高级版", priceCents: 5990, shareBps: 6000, label: "高级合伙人", details: ["永久有效", "毛利分成 60%"] },
+  { id: "partner-max", title: "合伙人 · 旗舰版", priceCents: 9900, shareBps: 8000, label: "旗舰合伙人", details: ["永久有效", "毛利分成 80%"] },
+  { id: "api-basic", title: "API 合伙人 · 标准版", priceCents: 2600, shareBps: 4500, label: "标准 API 合伙人", details: ["永久有效", "毛利分成 45%"] },
+  { id: "api-pro", title: "API 合伙人 · 高级版", priceCents: 7800, shareBps: 6500, label: "高级 API 合伙人", details: ["永久有效", "毛利分成 65%"] },
+  { id: "api-max", title: "API 合伙人 · 旗舰版", priceCents: 12900, shareBps: 8500, label: "旗舰 API 合伙人", details: ["永久有效", "毛利分成 85%"] },
+] as const;
+
+export const partnerUpgradePlans = [
+  { id: "upgrade-basic-pro", title: "合伙人升级 · 标准→高级", priceCents: 4000, fromTier: "partner-basic", toTier: "partner-pro", shareBps: 6000, label: "标准升高级" },
+  { id: "upgrade-basic-max", title: "合伙人升级 · 标准→旗舰", priceCents: 7900, fromTier: "partner-basic", toTier: "partner-max", shareBps: 8000, label: "标准升旗舰" },
+  { id: "upgrade-pro-max", title: "合伙人升级 · 高级→旗舰", priceCents: 3900, fromTier: "partner-pro", toTier: "partner-max", shareBps: 8000, label: "高级升旗舰" },
+] as const;
+
 export const tokenPlans = [
   { id: "300", label: "300亿 Token", amountCents: 3990 },
+  token30,
   { id: "10", label: "10亿 Token", amountCents: 150 },
 ] as const;
 
@@ -37,6 +57,14 @@ export const christmasGift = {
   priceCents: 6900,
   limit: 10,
   soldOut: "10 份圣诞礼物已领完",
+} as const;
+export const christmasPartnerGift = {
+  planId: "partner-basic",
+  paymentKey: "partner-basic-gift",
+  priceCents: 490,
+  nominalPriceCents: 1990,
+  limit: 10,
+  soldOut: "10 份标准合伙人圣诞礼物已领完",
 } as const;
 export const gmailAccount = {
   id: "gmailAccount",

@@ -15,12 +15,12 @@ async function aes(env:Context) {
   if (!env.ADMIN_FACTOR_KEY) throw new Error("missing encryption key");
   return crypto.subtle.importKey("raw",decode(env.ADMIN_FACTOR_KEY),"AES-GCM",false,["encrypt","decrypt"]);
 }
-async function seal(env:Context,owner:string,secret:string) {
+export async function seal(env:Context,owner:string,secret:string) {
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encoder.encode(owner)},await aes(env),encoder.encode(secret));
   return encode(iv)+encode(new Uint8Array(cipher));
 }
-async function open(env:Context,owner:string,value:string) {
+export async function open(env:Context,owner:string,value:string) {
   const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(value.slice(0,16)),additionalData:encoder.encode(owner)},await aes(env),decode(value.slice(16)));
   return new TextDecoder().decode(raw);
 }

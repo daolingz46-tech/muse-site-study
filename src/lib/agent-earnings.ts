@@ -6,12 +6,10 @@ export function memberShare(pool: number, mode: ShareMode, value: number, quanti
 }
 
 export const stockLabels = {
-  available:"有货",
-  soldOut:"售罄",
+  available:"正常销售",
+  soldOut:"已售罄",
   paused:"暂停销售",
-  manual:"无现货 · 需确认",
-  recharge:"手工充值",
-  unknown:"库存待核实",
+  unknown:"销售状态待确认",
 };
 export type StockStatus = keyof typeof stockLabels;
 
@@ -20,7 +18,7 @@ export type EarningsEstimate = {
   productKey: string;
   priceCents: number;
   cents: number | null;
-  source: "provisional" | "quote" | "stock" | "history" | "fixed" | "missing";
+  source: "manual" | "provisional" | "quote" | "stock" | "history" | "fixed" | "missing";
   reason?: "unset" | "upstream" | "cost" | "review";
   // Only the signed-in agent's rule, so refreshed prices never use a stale estimate.
   rule?: { mode: ShareMode; value: number };
@@ -31,6 +29,7 @@ export type AgentPrice = {
   name: string;
   priceCents: number;
   category: string;
+  stockStatus?: StockStatus;
   available?: boolean;
   details?: readonly string[];
   commissionCents: number | null;

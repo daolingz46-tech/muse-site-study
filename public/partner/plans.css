@@ -1,0 +1,82 @@
+.plans {position:relative;margin:-42px auto 0;padding:0}
+.cost-contact {display:inline-block}
+.copy-qq {background:none;border:0;padding:3px;color:#174ebd;font:inherit;white-space:nowrap;cursor:pointer}
+.copy-qq:hover {text-decoration:underline;text-underline-offset:3px}
+.copy-qq span {display:inline-block;min-width:3em;text-align:left}
+html[data-skin=goat] .copy-qq {color:#ae2317}
+.tier-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.tier {--accent:#1e55cf;display:grid;grid-template-columns:1fr auto;align-items:center;gap:14px 4px;padding:25px;border-radius:22px;background:white;box-shadow:0 10px 30px #192f620d}
+.tier:nth-child(2) {--accent:#5844cd}
+.tier:nth-child(3) {--accent:#98601c}
+body .tier:nth-child(2) .btn {--top:#9967ff;--base:#5522c9;--edge:#391692;--shadow:#5d2ace40}
+body .tier:nth-child(3) .btn {--top:#e9aa46;--base:#985014;--edge:#724014;--shadow:#b8842b3d}
+.tier h2 {font-size:19px;margin:0}
+.tier > span {color:var(--accent);font-size:12px;font-weight:600}
+.tier p,.tier .btn {grid-column:1/-1}
+.tier p {color:#506280;font-size:14px}
+.tier b {font-size:36px;letter-spacing:-1px;color:var(--accent);margin-right:5px;line-height:1.3}
+.plan-note {color:#52647f;font-size:14px;margin:19px 3px 26px}
+.plan-note a {white-space:nowrap;color:#174ebd;text-decoration:underline;text-underline-offset:3px}
+html[data-skin=goat] .plan-note {background:#fff8eee6;border-radius:12px;padding:9px 12px;margin:14px 0 20px}
+.plan-heading {display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.plan-heading h2 {margin:0;font-size:20px}
+.plans:first-of-type .plan-heading {color:white;padding:0 12px}
+.plans.api-plans {margin-top:26px}
+.tier .btn:disabled {cursor:not-allowed;filter:saturate(.55);opacity:.82}
+.tier .btn:disabled:hover {transform:none}
+.plans + #faq {padding-top:8px}
+.holiday-offer {width:93%;margin:26px auto 0;padding:20px 24px;border:1px solid #ffd2a6;border-radius:18px;background:linear-gradient(110deg,#fff6e7,#fff);display:flex;align-items:center;gap:18px;justify-content:space-between}
+.holiday-offer h2 {font-size:20px;color:#9b4d13;margin:0}
+.holiday-offer p {color:#7a604b;font-size:14px;margin:3px 0 0}
+.holiday-offer s {color:#9b8d82;margin-left:8px;font-size:14px}
+.holiday-offer .btn {flex:none;min-width:210px;background:#bf5e1a}
+@media(max-width:760px){
+  .plan-heading h2 {font-size:17px}
+  .plans:first-of-type .plan-heading {margin-bottom:10px}
+  .plans:first-of-type {margin-top:-40px}
+}
+#pane [role=alert] {color:#ab2737;margin-top:10px}
+#pane button:disabled {opacity:.7;cursor:wait}
+dialog[data-plan] {max-height:92dvh;--accent:#2059db;--tint:#eaf2ff}
+dialog[data-plan] .close {color:var(--accent);background:var(--tint)}
+dialog[data-plan] .btn {min-height:48px;margin-top:16px}
+#pane .profile label {margin-top:13px}
+.profile-row {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.profile-row label {min-width:0}
+.profile :is(input,select) {height:44px;padding:7px 10px;background:white}
+.profile [role=alert]:empty {display:none}
+.pay-view {text-align:center}
+.pay-view h2 {padding:0 12px;font-size:22px}
+.pay-amount {display:block;font-size:30px;line-height:1.4;color:var(--accent);font-variant-numeric:tabular-nums}
+.pay-qr {margin:16px auto 0;background:white;width:fit-content;border-radius:16px;overflow:hidden;border:1px solid var(--tint)}
+.pay-qr img {display:block;width:min(216px,60vw,38dvh);height:auto;aspect-ratio:1}
+.pay-view [role=status] {margin-top:14px;min-height:1.6em;font-size:13px}
+.pay-view .open-alipay {display:none}
+.pay-view .restart {margin-top:10px}
+.pay-check {margin:8px auto 16px;border-radius:50%;width:68px;height:68px;line-height:68px;font-size:36px;color:var(--accent);background:var(--tint)}
+.success p {margin-top:9px}
+.tier .btn[data-active]::before {content:"✓"}
+@media (max-width:760px),(pointer:coarse) {
+  .pay-view .open-alipay:not([hidden]) {display:inline-block;margin-top:12px;color:var(--accent);font-weight:600}
+  .actions .secondary {white-space:nowrap}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .pay-view {animation:pay-enter .18s ease-out}
+  .pay-check {animation:pay-enter .28s cubic-bezier(.18,1.5,.44,1)}
+  @keyframes pay-enter {from{opacity:0;transform:translateY(6px) scale(.97)}}
+}
+@media(prefers-reduced-motion:reduce) {dialog[open]{animation:none}}
+@media(max-width:930px){.tier{padding:17px}.tier h2{font-size:17px}.tier-grid{gap:10px}}
+@media(max-width:760px){
+  .plans {margin-top:-24px}
+  .tier-grid {grid-template-columns:1fr}
+  .tier {grid-template-columns:1fr auto;gap:4px 8px;border-radius:16px}
+  .tier h2 {font-size:16px}
+  .tier > span {grid-area:3/1;text-align:left}
+  .tier p {grid-area:2/1;font-size:12px}
+  .tier b {font-size:23px}
+  .tier .btn {grid-area:1/2/4/3;flex-direction:column;gap:0;width:116px;white-space:nowrap;line-height:1.55;font-size:14px;padding:10px 15px;border-radius:15px}
+  .plan-note {font-size:13px;margin:14px 0 20px}
+  .holiday-offer {width:93%;flex-direction:column;align-items:stretch;padding:16px;margin-top:20px}
+  .holiday-offer .btn {width:100%;min-width:0}
+}
