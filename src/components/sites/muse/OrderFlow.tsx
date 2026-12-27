@@ -131,6 +131,8 @@ export function orderDeliveryText(order: StoreOrder): string {
 }
 
 function completion(order: StoreOrder, useOrderId = false) {
+  if (order.product === "partner" && order.planId?.startsWith("api-"))
+    return {title:"API 合伙人已开通",message:order.title+"。请凭订单码联系店主完成 API 对接，客服 QQ "+supportQQ+"。"};
   if (order.product === "partner") return { title:"合伙人已开通", message:order.title+"。请查收激活邮件，也可用下单邮箱和验证码登录合伙人工作台。" };
   const method = order.delivery && "method" in order.delivery ? order.delivery.method : null;
   if (order.product === "muse-token" && method !== "email")
@@ -405,7 +407,7 @@ export function OrderPayment({ order, returnedFromAlipay = false, autoLaunchVibe
         <p>QQ <b>{supportQQ}</b>。加好友时请备注{isVibePay ? <>订单号 <b>{order.id}</b></> : <>订单码 <b>{order.code}</b></>}，方便查询。</p>
         <div className="muse-order-tools"><button type="button" onClick={() => void copy(supportQQ)}><Copy size={15}/>复制售后 QQ 号</button></div>
       </div>}
-      {order.product === "partner" && order.status === "complete" && <a className="muse-report-button" href="/agent/">登录合伙人工作台 →</a>}
+      {order.product === "partner" && !order.planId?.startsWith("api-") && order.status === "complete" && <a className="muse-report-button" href="/agent/">登录合伙人工作台 →</a>}
       {order.status === "complete" && order.deliveryText && <DeliveryContents text={order.deliveryText}/>}
       {order.status === "complete" && !order.deliveryText && order.delivery && "email" in order.delivery && <div className="muse-delivery-fields">{[["账号邮箱", order.delivery.email], ["密码", order.delivery.password], ["接码链接", order.delivery.codeUrl]].map(([name, value]) => <div key={name}><span>{name}</span><div><code>{value}</code><button type="button" aria-label={`复制${name}`} onClick={() => void copy(value)}><Copy size={14}/></button></div></div>)}</div>}
       <dl className="muse-payment-details">{!isVibePay && <div><dt>4 位订单码</dt><dd><b>{order.code}</b></dd></div>}<div><dt>订单号</dt><dd>{order.id}</dd></div><div><dt>{order.inviteCode ? "账号邀请码" : "收件邮箱"}</dt><dd>{order.inviteCode || order.email}</dd></div><div><dt>支付方式</dt><dd>{label}</dd></div>{quantity > 1 && <div><dt>购买数量</dt><dd>{quantity} 份</dd></div>}<div><dt>金额</dt><dd>¥{total}</dd></div></dl>

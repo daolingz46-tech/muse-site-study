@@ -12,7 +12,20 @@ body .tier:nth-child(3) .btn {--top:#e9aa46;--base:#985014;--edge:#724014;--shad
 .tier b {font-size:36px;letter-spacing:-1px;color:var(--accent);margin-right:5px;line-height:1.3}
 .plan-note {color:#52647f;font-size:14px;margin:19px 3px 26px}
 .plan-note a {white-space:nowrap;color:#174ebd;text-decoration:underline;text-underline-offset:3px}
-.plans + .cards {margin-top:0}
+html[data-skin=goat] .plan-note {background:#fff8eee6;border-radius:12px;padding:9px 12px;margin:14px 0 20px}
+.plan-heading {display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.plan-heading h2 {margin:0;font-size:20px}
+.plan-heading .secondary {color:inherit;font-weight:600;padding:0}
+.plans:first-of-type .plan-heading {color:white;padding:0 12px}
+.plans.api-plans {margin-top:26px}
+.tier .btn:disabled {cursor:not-allowed;filter:saturate(.55);opacity:.82}
+.tier .btn:disabled:hover {transform:none}
+.plans + #faq {padding-top:8px}
+@media(max-width:760px){
+  .plan-heading h2 {font-size:17px}
+  .plans:first-of-type .plan-heading {margin-bottom:10px}
+  .plans:first-of-type {margin-top:-40px}
+}
 #pane .membership-terms {display:flex;gap:9px;font-size:13px}
 .membership-terms input {flex:none;width:16px;height:16px;accent-color:#2059db;margin:3px 0}
 #pane [role=alert] {color:#ab2737;margin-top:10px}

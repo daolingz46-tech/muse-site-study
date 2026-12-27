@@ -6,5 +6,6 @@ await build({
   outfile: "public/partner/checkout.js",
   bundle: true,
   platform: "browser",
+  define: { "process.env.NEXT_PUBLIC_STORE_NAME": JSON.stringify(process.env.NEXT_PUBLIC_STORE_NAME ?? "") },
   minify: true,
 });

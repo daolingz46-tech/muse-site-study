@@ -1416,6 +1416,15 @@ test("订单、收款核实和交付的数据库流程", async t => {
         assert.equal((await call("/api/admin/agent-rate",{id:parent,productKey,rateBps:8000},session)).status,200);
         assert.equal(await estimate(login.cookie),1840);
         assert.equal(await estimate(child.cookie),460);
+        const setCost=unitCents=>call("/api/admin/product-supply",{key:"philippinesTopup",action:"cost",unitCents},session);
+        try {
+          assert.equal((await setCost(0)).status,200);
+          const agentEstimate=(await call("/api/agent/estimates",undefined,login.cookie)).data.items.find(p=>p.productKey===productKey);
+          assert.equal(agentEstimate.source,"manual");
+          assert.equal(agentEstimate.cents,10240);
+        } finally {
+          await db.prepare("UPDATE product_supply SET unitCents=10500,fixedCost=0 WHERE productKey='philippinesTopup'").run();
+        }
       });
       assert.equal((await ownerRate(parent,3500)).status,200);
       const rates=(await call("/api/admin/agents",undefined,session)).data.rates.filter(r=>r.agentId===parent);
@@ -2842,7 +2851,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const toggle=enabled=>change({action:"upstream",enabled});
     assert.equal((await toggle(false)).status,200);
     const getCost=()=>db.prepare("SELECT source,costCents FROM order_procurement_cost WHERE orderId=?").bind(id).first();
-    assert.deepEqual(await getCost(),{source:"provisional",costCents:420});
+    assert.deepEqual(await getCost(),{source:"fixed",costCents:420});
     assert.equal((await call("/api/admin/supplier-preview",{id,directPurchase:true},cookie)).status,409);
     assert.equal((await call("/api/admin/supplier-deliver",{id,directPurchase:true},cookie)).status,409);
     assert.deepEqual((await call("/api/admin/catalog-suppliers",{key},cookie)).data.items,[]);
@@ -2859,7 +2868,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await deliver()).status,409);
     const mails=sentMessages.filter(m=>m.purpose==="buyer_delivery" && m.to===email);
     assert.equal(mails.length,1);
-    assert.deepEqual(await getCost(),{source:"inventory",costCents:380});
+    assert.deepEqual(await getCost(),{source:"fixed",costCents:420});
     assert.equal((await change(batchCost)).status,409);
     const fixtureRows=[
       ["guide-cost-a",batch.product,"bulk-first",null],
@@ -2879,7 +2888,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const costs=await db.prepare("SELECT id,costCents FROM inventory_cards WHERE id LIKE 'guide-cost-%' ORDER BY id").all();
       assert.deepEqual(costs.results.map(row=>row.costCents),[390,390,340,340]);
       assert.equal((await db.prepare("SELECT unitCents FROM product_supply WHERE productKey=?").bind(key).first()).unitCents,420);
-      assert.deepEqual(await getCost(),{source:"inventory",costCents:380});
+      assert.deepEqual(await getCost(),{source:"fixed",costCents:420});
     } finally {
       await db.prepare("DELETE FROM inventory_cards WHERE id LIKE 'guide-cost-%'").run();
     }
@@ -3110,12 +3119,13 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const id=randomUUID(), partnerId=randomUUID(), code=randomUUID().replaceAll("-","");
       const entry={id,applicant:"小林",intro:"数码分享",channel:"社群",kind:"promotion",email:"apply@example.test"};
       const api={...entry,id:randomUUID(),kind:"api",channel:"独立网站"};
-      assert.equal((await call(submit,{...api,email:"a@a.test,b@b.test"})).status,400);
+      assert.equal((await call(submit,api)).status,410);
       assert.equal((await call(submit,entry)).status,410);
       const legacy = key=>database.prepare(`INSERT INTO partner_applications(id,kind,applicant,channel,intro,email,createdAt)
         VALUES(?,'promotion',?,?,?,?,?)`).bind(key,entry.applicant,entry.channel,entry.intro,entry.email,Date.now()).run();
       await legacy(id);
-      for(const item of [api,api]) assert.equal((await call(submit,item)).status,200);
+      await database.prepare("INSERT INTO partner_applications(id,kind,applicant,channel,intro,email,createdAt) VALUES(?,'api',?,?,?,?,?)")
+        .bind(api.id,api.applicant,api.channel,api.intro,api.email,Date.now()).run();
       assert.equal((await call(list)).status,401);
       assert.equal((await review()).data.rows.length,2);
       const create={action:"approve",id,name:"小林"};

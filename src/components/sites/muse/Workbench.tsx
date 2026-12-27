@@ -68,6 +68,7 @@ type CatalogProduct = { promotion?: {label:string;endsAt:number;priceCents?:numb
   inventory: { available: number; priced: number; total:number; low: number | null; high: number | null } | null;
   upstreamEnabled?:boolean|null;
   provisionalUnitCents?: number|null;
+  fixedCost?: boolean;
   lastCost: { cents: number; recordedAt: number | null } | null;
 };
 type StockItem = { variantId?:string; productAvailable?:boolean; variantAvailable?:boolean; goodsNo:string; name:string; priority:string; stock:number|null; quoteQuantity:number; quoteMessage?:string; available?:boolean; usd?:string | null; };
@@ -1030,7 +1031,7 @@ export function Workbench() {
                       {!!order.contactedAt && <span className="wb-done">已联系</span>}{order.status === "complete" && <span className="wb-done">已交付 · 可售后</span>}
                     </div>
                     <div className="owner-detail-bar">
-                      <details className="wb-cost"><summary>{order.costCents == null ? "成本待核实" : order.costSource === "provisional" ? "暂定成本 · " : ""}{order.costCents != null && `毛利 ¥${formatMoney(order.amountCents-order.costCents)} · 分佣后 ${order.agentId && order.commissionCents != null && order.commissionControlState !== "hold" && order.commissionControlState !== "refunded" ? `¥${formatMoney(order.amountCents-order.costCents-order.commissionCents)}` : "待核实"}`}</summary><div className="wb-cost-details"><span>货源：{order.costSupplierName || "未填写"}</span><span>商品编号：{order.costGoodsNo || "未填写"}</span><span>{order.costSource==="provisional"?"暂定总成本":"采购总成本"}：{order.costCents == null ? "待核实" : `¥${formatMoney(order.costCents)}`}</span>{order.agentId && <span>代理佣金：{!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents ? "待核实" : `¥${formatMoney(order.commissionCents)}`}{order.commissionControlState === "refunded" ? "（已冲正）" : order.commissionControlState === "hold" ? "（已冻结）" : ""}</span>}<small>毛利 = 订单金额 − 采购成本。分佣后利润再扣代理佣金，未扣支付手续费和固定开支。</small>{["processing","complete"].includes(order.status) && <button className="wb-action" onClick={() => openCost(order)}>{order.costCents == null ? "补录成本" : "修改成本"}</button>}</div></details>
+                      <details className="wb-cost"><summary>{order.costCents == null ? "成本待核实" : order.costSource === "fixed" ? "手动成本 · " : order.costSource === "provisional" ? "暂定成本 · " : ""}{order.costCents != null && `毛利 ¥${formatMoney(order.amountCents-order.costCents)} · 分佣后 ${order.agentId && order.commissionCents != null && order.commissionControlState !== "hold" && order.commissionControlState !== "refunded" ? `¥${formatMoney(order.amountCents-order.costCents-order.commissionCents)}` : "待核实"}`}</summary><div className="wb-cost-details"><span>货源：{order.costSupplierName || "未填写"}</span><span>商品编号：{order.costGoodsNo || "未填写"}</span><span>{order.costSource==="provisional"?"暂定总成本":"采购总成本"}：{order.costCents == null ? "待核实" : `¥${formatMoney(order.costCents)}`}</span>{order.agentId && <span>代理佣金：{!order.commissionRuleVersion || order.commissionCents == null || order.commissionCents > order.amountCents ? "待核实" : `¥${formatMoney(order.commissionCents)}`}{order.commissionControlState === "refunded" ? "（已冲正）" : order.commissionControlState === "hold" ? "（已冻结）" : ""}</span>}<small>毛利 = 订单金额 − 采购成本。分佣后利润再扣代理佣金，未扣支付手续费和固定开支。</small>{["processing","complete"].includes(order.status) && <button className="wb-action" onClick={() => openCost(order)}>{order.costCents == null ? "补录成本" : "修改成本"}</button>}</div></details>
                       <details className="owner-actions">
                         <summary>更多操作<ChevronDown size={14}/></summary>
                         <div className="wb-order-actions">
@@ -1429,7 +1430,7 @@ function HongyunPanel({ products }: { products: CatalogProduct[] }) {
       const cost=Number(value);
       return <article key={p.key}>
         <strong>{p.title}</strong>
-        <small>{p.key==="philippinesTopup" ? p.provisionalUnitCents!=null ? "Plus 月付 · 暂定成本，可修改试算" : "Plus 月付 · 已有采购渠道" : "Pro 直充 · 需核对卡种、倍率和质保"}</small>
+        <small>{p.key==="philippinesTopup" ? p.provisionalUnitCents!=null ? "Plus 月付 · 商品成本，可修改试算" : "Plus 月付 · 已有采购渠道" : "Pro 直充 · 需核对卡种、倍率和质保"}</small>
         <div>售价 ¥{formatMoney(price)} · 目标毛利 20% 时进价上限 ¥{formatMoney(Math.floor(price*0.8))}</div>
         <label>每张进价（元）<input type="number" min="0" step="0.01" value={value}
           onChange={e=>setCosts({...costs,[p.key]:e.target.value})}/></label>
@@ -1521,7 +1522,7 @@ function PriceEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>void;on
     <form onSubmit={save}><fieldset disabled={busy}>
       <label>商品售价（元）<input type="number" inputMode="decimal" min="0.01" max="1000000" step="0.01" required value={value} placeholder="例如 12.00" onChange={e=>setValue(e.target.value)}/></label>
       <small>保存后立即同步商城前端展示价、新订单结算金额及代理端售价；不影响已生成的历史订单。</small>
-      {item.provisionalUnitCents!=null && cents!=null && <p>暂定成本 ¥{formatMoney(item.provisionalUnitCents)}　分佣前毛利 ¥{formatMoney(cents-item.provisionalUnitCents)}</p>}
+      {item.provisionalUnitCents!=null && cents!=null && <p>商品成本 ¥{formatMoney(item.provisionalUnitCents)}　分佣前毛利 ¥{formatMoney(cents-item.provisionalUnitCents)}</p>}
       {error && <p role="alert">{error}</p>}
     </fieldset><footer><button type="button" disabled={busy} onClick={close}>取消</button><button className="wb-primary" disabled={busy}>保存售价</button></footer></form>
   </dialog>;
@@ -1547,7 +1548,7 @@ function CostEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>void;onS
         key:item.key, action:allBatches?"all-batches":batch?"batch":"cost",
         product:batch?.product, tradeNo:batch?.tradeNo, unitCents:cents,
       });
-      onSaved(allBatches || batch ? "已更新 "+result.updated+" 份卡密的成本" : "商品默认成本已保存");
+      onSaved(allBatches || batch ? "已更新 "+result.updated+" 份卡密的成本" : cents==null ? "已清除手动成本" : "已保存手动成本");
     } catch(err) {setError(err instanceof Error?err.message:"保存失败");setBusy(false);}
   }
   return <dialog className="goods-entry" ref={modal} onCancel={e=>{e.preventDefault();if(!busy)close();}}>
@@ -1558,11 +1559,11 @@ function CostEditor({item,close,onSaved}:{item:CatalogProduct;close:()=>void;onS
         const cost=b ? b.low===b.high && b.priced===b.available ? b.low : null : i===-1 ? item.provisionalUnitCents : null;
         select(i);setValue(cost==null?"":formatMoney(cost));setError("");
       }}>
-        <option value="-1">商品默认成本 · 仅新订单</option>
+        <option value="-1">商品手动成本 · 仅新订单</option>
         {stockCount>0 && <option value="-2">全部库存批次 · {item.batches.length} 批 · {stockCount} 份</option>}
         {item.batches.map((b,i)=><option key={i} value={i}>批次 {i+1} · {b.available} 份 · {b.tradeNo.slice(-12)}</option>)}
       </select></label>
-      <small>{allBatches ? "统一修改各批次尚未分配的卡密，覆盖这些卡密已有的单价。已分配卡密和商品默认成本不变。" : batch ? "仅修改这批尚未分配的卡密，已有单价也会替换。批次 "+batch.tradeNo : "新订单先按此成本计佣。实际采购或卡密批次成本优先。清空并保存可移除默认值。"}</small>
+      <small>{allBatches ? "统一修改各批次尚未分配的卡密，覆盖这些卡密已有的单价。已分配卡密和商品手动成本不变。" : batch ? "仅修改这批尚未分配的卡密，已有单价也会替换。批次 "+batch.tradeNo : "新订单按此单价计算成本和分成，发货时保持不变。清空后恢复按实际采购或出库成本核算。"}</small>
       <label>每份成本（元）<input type="number" inputMode="decimal" min="0" max="1000000" step="0.01" required={allBatches || !!batch} value={value} placeholder="未设置" onChange={e=>setValue(e.target.value)}/></label>
       {item.priceCents!=null && <p>售价 ¥{formatMoney(item.priceCents)}　分佣前毛利 {cents==null?"待核实":"¥"+formatMoney(item.priceCents-cents)}</p>}
       {error && <p role="alert">{error}</p>}
@@ -1941,11 +1942,10 @@ function GoodsPanel({ products, onSaleChanged, inactive, other, prices, busy, ch
             const online=p.fulfillment==="leadxus";
             const fallback=p.provisionalUnitCents;
             const missing=local?local.available-local.priced:0;
-            const average=local?.available && (!missing || fallback!=null)
-              ? Math.round((local.total+missing*(fallback??0))/local.available) : null;
+            const uniform=local?.available && local.priced===local.available && local.low===local.high ? local.low : null;
             const quoteCents=online && quote?.unitPrice!=null && state==="available" ? Math.round(quote.unitPrice*100):null;
-            const cost=average ?? fallback ?? (local?.available ? null : quoteCents ?? (p.upstreamEnabled===false?null:p.lastCost?.cents));
-            const source=average!=null ? (missing?(local?.priced?"含暂定":"暂定成本"):"库存均价") : fallback!=null?"暂定成本":quoteCents!=null?"上游报价":"最近实付";
+            const cost=fallback ?? uniform ?? (local?.available ? null : quoteCents ?? (p.upstreamEnabled===false?null:p.lastCost?.cents));
+            const source=fallback!=null ? (p.fixedCost?"手动成本":"暂定成本") : uniform!=null?"库存单价":quoteCents!=null?"上游报价":"最近实付";
             const sellingPrice=p.promotion?.priceCents ?? p.priceCents;
             const profit=cost!=null && sellingPrice!=null ? sellingPrice-cost : null;
             const editable=p.editable;

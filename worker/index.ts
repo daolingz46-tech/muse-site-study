@@ -15,7 +15,7 @@ import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-
 import { geminiInventory, geminiOfferQuery, getGeminiOffer, getGeminiSupplierStock } from "./gemini-offer";
 import { displaySection } from "../src/lib/catalog-order";
 import { orderedTabs, storeTabs } from "../src/lib/store-tabs";
-import { activateMembership, membershipAvailable } from "./paid-partners";
+import { activateMembership, apiMembershipAvailable, membershipAvailable } from "./paid-partners";
 import { partnerMemberships, christmasGift, codexPhone, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
@@ -804,6 +804,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   }
   const gemini = input.product === "gpt" && input.planId === geminiPro.id;
   let title: string, amount: number, target: string;
+  let apiPlan: typeof partnerMemberships[number] | undefined;
   let profile: { applicant:string; channel:string; intro:string } | undefined;
   let custom: {id:string;title:string;priceCents:number;goodsNo:string;instructions:string;active:number}|null=null;
   if (input.product === "gpt" && typeof input.planId === "string" && input.planId.startsWith("custom:")) { custom=await env.DB.prepare("SELECT id,title,priceCents,goodsNo,instructions,active FROM custom_products WHERE id=?").bind(input.planId.slice(7)).first(); if (!custom || !custom.active) { const prior=await env.DB.prepare("SELECT * FROM orders WHERE requestHash=? AND supplierPlan=?").bind(await hash(requestId),input.planId).first<Row>(); if (!prior) throw new HttpError(400,"商品已下架或不存在"); custom={id:input.planId.slice(7),title:prior.title,priceCents:(prior.amountCents - (prior.paymentTailCents ?? 0))/prior.quantity,goodsNo:prior.customGoodsNo || "",instructions:prior.customInstructions || "",active:0}; } }
@@ -845,8 +846,10 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     if (!plan || quantity !== 1 || input.method !== "alipay" || input.expectedUnitPriceCents !== plan.priceCents)
       throw new HttpError(400, "请重新确认合伙人等级和金额，每个邮箱限购一份，仅支持支付宝。");
     const applicant = str(input.applicant,60), channel = str(input.channel,12), intro = str(input.intro,120);
-    if (!applicant || !intro || /[\r\n\0]/.test(applicant + intro) || !["社群","内容平台","个人网站"].includes(channel))
-      throw new HttpError(400,"请补全称呼、推广渠道和渠道名称或简介。");
+    if (plan.id.startsWith("api-")) apiPlan = plan;
+    const channels = apiPlan ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"];
+    if (!applicant || !intro || /[\r\n\0]/.test(applicant + intro) || !channels.includes(channel))
+      throw new HttpError(400,apiPlan ? "请补全称呼、店铺类型和店铺名称或网址。" : "请补全称呼、推广渠道和渠道名称或简介。");
     profile = {applicant,channel,intro};
     target = address(input.email);
     title = plan.label + " · 永久有效";
@@ -891,7 +894,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   if (gift && catalogAmount <= unitAmount) throw new HttpError(409, "当前商品价格更优惠或相同，请按店内价格下单。");
   if (input.expectedUnitPriceCents !== undefined && input.expectedUnitPriceCents !== unitAmount)
     throw new HttpError(409,"商品价格已更新，请重新选择商品。");
-  const supply=await env.DB.prepare("SELECT unitCents,upstream FROM product_supply WHERE productKey=?").bind(key).first<Supply>();
+  const supply=await env.DB.prepare("SELECT unitCents,upstream,fixedCost FROM product_supply WHERE productKey=?").bind(key).first<Supply>();
   const supplierProvider = ((supplierPlan!=="museWarranty" || upstreamOn(key,supply)) && leadxusProduct(supplierPlan)) || (input.product === "muse-token" && input.planId === "300") ? "leadxus" : null;
   await limit(env, request, "create", 20, 3600);
   await expire(env);
@@ -905,10 +908,11 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   } | null = null;
   // The ordinary Plus payment link is priced independently. Gifts use the unique four-digit payment remark.
   const mappedOutProductId = supplierPlan && !gift ? vibePayOutProductIdForKey(env, supplierPlan) : null;
-  const partnerArgs = [target, target, target, now];
-  const partnerBusy = "该邮箱已有账号或未完成的合伙人订单，请先登录、查单或等待付款窗口结束。";
+  const availability = apiPlan ? apiMembershipAvailable : membershipAvailable;
+  const partnerArgs = apiPlan ? [target,now] : [target, target, target, now];
+  const partnerBusy = apiPlan ? "该邮箱已有 API 合伙人资格或待支付订单，请先查单或联系店主。" : "该邮箱已有账号或未完成的合伙人订单，请先登录、查单或等待付款窗口结束。";
   if (input.product === "partner") {
-    if (!await env.DB.prepare("SELECT 1 WHERE " + membershipAvailable).bind(...partnerArgs).first())
+    if (!await env.DB.prepare("SELECT 1 WHERE " + availability).bind(...partnerArgs).first())
       throw new HttpError(409,partnerBusy);
     if (!hasEmailConfig(env)) throw new HttpError(503,"开通邮件暂不可用，请稍后重试。");
     if (!mappedOutProductId || !(await queryVibePayProductEntry(env,key,mappedOutProductId)).enabled)
@@ -993,7 +997,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       AND (SELECT priceCents FROM product_promotions WHERE productKey=? AND endsAt>?) IS ?`;
     const saleArgs = [key,key,Date.now(),priceOverride?.promo ?? null];
     if (input.product === "partner") {
-      saleOpen += " AND " + membershipAvailable;
+      saleOpen += " AND " + availability;
       saleArgs.push(...partnerArgs);
     }
     if (key === token30Key) {
@@ -1012,7 +1016,10 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const provisional = supply?.unitCents;
     const [result] = await env.DB.batch([
       orderInsert,
-      ...(profile ? [env.DB.prepare(`INSERT INTO partner_checkout_profiles(orderId,applicant,channel,intro)
+      ...(profile && apiPlan ? [env.DB.prepare(`INSERT INTO api_membership_orders(orderId,tier,rateBps,applicant,channel,intro)
+        SELECT id,supplierPlan,?,?,?,? FROM orders WHERE id=? AND requestHash=? AND changes()=1`)
+        .bind(apiPlan.shareBps,profile.applicant,profile.channel,profile.intro,id,requestHash)] :
+        profile ? [env.DB.prepare(`INSERT INTO partner_checkout_profiles(orderId,applicant,channel,intro)
         SELECT id,?,?,? FROM orders WHERE id=? AND requestHash=? AND changes()=1`)
         .bind(profile.applicant,profile.channel,profile.intro,id,requestHash)] : []),
       ...(referralCode ? [
@@ -1030,7 +1037,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       trafficOrderStatement(env.DB,id,requestHash,input.trafficId,now),
       // Snapshot only this new order. A duplicate request keeps its original cost (or lack of one).
       ...(provisional == null ? [] : [env.DB.prepare(`INSERT INTO order_procurement_cost(orderId,goodsNo,costCents,source,updatedAt)
-        SELECT id,'',quantity*?,'provisional',? FROM orders WHERE id=? AND requestHash=?`).bind(provisional,now,id,requestHash)]),
+        SELECT id,'',quantity*?,?,? FROM orders WHERE id=? AND requestHash=?`).bind(provisional,supply?.fixedCost ? "fixed" : "provisional",now,id,requestHash)]),
       ...(vibePaySession ? [env.DB.prepare(`INSERT OR IGNORE INTO order_vibe_pay
         (orderId,outProductId,externalBuyerId,decision,purchaseUrl,purchaseQrCode,lastCheckedAt,confirmedAt,createdAt,updatedAt)
         SELECT id,?,?,?,?,?,?,NULL,?,? FROM orders WHERE id=? AND requestHash=?`)
@@ -1038,7 +1045,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
     if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(await publicOrder(env, row, token), result.meta.changes ? 201 : 200); }
-    if (input.product === "partner" && !await env.DB.prepare("SELECT 1 WHERE " + membershipAvailable).bind(...partnerArgs).first())
+    if (input.product === "partner" && !await env.DB.prepare("SELECT 1 WHERE " + availability).bind(...partnerArgs).first())
       throw new HttpError(409,partnerBusy);
     const hold = (await saleHolds(env.DB))[key];
     if (hold) throw new HttpError(409,hold === "soldOut" ? "该商品已售罄" : "该商品暂停销售");
@@ -1126,9 +1133,9 @@ const replaceProvisional = ` ON CONFLICT(orderId) DO UPDATE SET
   source=CASE WHEN excluded.costCents IS NULL THEN 'provisional' ELSE excluded.source END
   WHERE order_procurement_cost.source='provisional'`;
 
-type Supply = {productKey:string; upstream:number|null; unitCents:number|null};
+type Supply = {productKey:string; upstream:number|null; unitCents:number|null; fixedCost:number};
 async function supplyMap(env:Env) {
-  const rows=await env.DB.prepare("SELECT productKey,upstream,unitCents FROM product_supply").all<Supply>();
+  const rows=await env.DB.prepare("SELECT productKey,upstream,unitCents,fixedCost FROM product_supply").all<Supply>();
   return new Map(rows.results.map(row=>[row.productKey,row]));
 }
 async function freeToken30(db: Env["DB"]) {
@@ -1243,13 +1250,13 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
       ROW_NUMBER() OVER (PARTITION BY o.product,CASE WHEN o.product='muse-token' THEN o.title ELSE o.supplierPlan END
         ORDER BY o.completedAt DESC,o.id DESC) AS rn
     FROM order_procurement_cost c JOIN orders o ON o.id=c.orderId
-    WHERE o.status='complete' AND c.source!='provisional' AND c.costCents>=0 AND o.quantity>0
+    WHERE o.status='complete' AND c.source NOT IN ('provisional','fixed') AND c.costCents>=0 AND o.quantity>0
       -- The old paired delivery recorded the recharge card alone, without the account.
       AND (o.supplierPlan IS NOT 'muse310' OR c.source='manual')
       AND NOT EXISTS (SELECT 1 FROM commission_controls cc WHERE cc.orderId=o.id AND cc.state IN ('hold','refunded'))
   ) SELECT plan,cents FROM recent WHERE rn=1`).all<{plan:string;cents:number}>();
-  const stock = await env.DB.prepare(`SELECT product,COUNT(*) AS n,COUNT(costCents) AS priced,SUM(costCents) AS total FROM current_inventory
-    WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product`).all<{product:string;n:number;priced:number;total:number|null}>();
+  const stock = await env.DB.prepare(`SELECT product,COUNT(*) AS n,COUNT(costCents) AS priced,MIN(costCents) AS low,MAX(costCents) AS high FROM current_inventory
+    WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product`).all<{product:string;n:number;priced:number;low:number|null;high:number|null}>();
 
   return Promise.all(products.map(async (product):Promise<EarningsEstimate>=>{
     const {productKey,priceCents,name}=product;
@@ -1274,10 +1281,10 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
     else if (rate) {
       const plan=productKey===museOld.id?museOld.id:productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
       const missingCount=batches.reduce((n,b)=>n+b.n-b.priced,0);
-      let cost=count && (!missingCount || provisional!=null)
-        ? Math.round((batches.reduce((n,b)=>n+(b.total??0),0)+missingCount*(provisional??0))/count)
-        : provisional ?? undefined;
-      source=count && !missingCount ? "stock" : "provisional";
+      const unit=batches[0]?.low;
+      const uniform=!missingCount && unit!=null && batches.every(b=>b.low===unit && b.high===unit);
+      let cost=provisional ?? (uniform ? unit : undefined);
+      source=provisional==null ? "stock" : policy?.fixedCost ? "manual" : "provisional";
       if (!count && cost==null) {
         cost=await agentQuoteCents(env,key,policy);
         if (cost!=null) source="quote";
@@ -1945,7 +1952,8 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
       env.DB.prepare(`INSERT INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt)
         VALUES(?,'vietnamPlus30','备货及代充',?,'manual',?)
         ON CONFLICT(orderId) DO UPDATE SET goodsNo=excluded.goodsNo,supplierName=excluded.supplierName,
-        costCents=excluded.costCents,source=excluded.source,updatedAt=excluded.updatedAt`).bind(id,total,now),
+        costCents=excluded.costCents,source=excluded.source,updatedAt=excluded.updatedAt
+        WHERE order_procurement_cost.source NOT IN ('fixed','manual')`).bind(id,total,now),
     ] : []),
   ]);
   return json({ ok: true, sentAt: now, to: recipient, resent: resend || Boolean(previous) });
@@ -1959,7 +1967,7 @@ const canCancelConfirmation = `status='processing' AND paidAt IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM order_vibe_pay WHERE orderId=orders.id AND (confirmedAt IS NOT NULL OR decision='ALLOW'))
   AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id)
   AND NOT EXISTS (SELECT 1 FROM purchase_reservations WHERE orderId=orders.id)
-  AND NOT EXISTS (SELECT 1 FROM order_procurement_cost WHERE orderId=orders.id AND source<>'provisional')
+  AND NOT EXISTS (SELECT 1 FROM order_procurement_cost WHERE orderId=orders.id AND source NOT IN ('provisional','fixed'))
   AND NOT EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=orders.id)
   AND NOT EXISTS (SELECT 1 FROM delivery_history WHERE orderId=orders.id AND state NOT IN ('contact_pending','contact_sent'))
   AND NOT EXISTS (SELECT 1 FROM plus_stock WHERE orderId=orders.id AND usedAt IS NOT NULL)
@@ -3174,7 +3182,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
                     ELSE o.supplierPlan END AS plan,
                ROUND(c.costCents*1.0/o.quantity) AS cents, o.completedAt AS recordedAt, o.id
         FROM order_procurement_cost c JOIN orders o ON o.id=c.orderId
-        WHERE o.status='complete' AND c.source!='provisional' AND c.costCents>=0 AND o.quantity>0
+        WHERE o.status='complete' AND c.source NOT IN ('provisional','fixed') AND c.costCents>=0 AND o.quantity>0
       ), ranked AS (
         SELECT *, ROW_NUMBER() OVER (PARTITION BY plan ORDER BY recordedAt DESC,id DESC) AS rn FROM costs
       ) SELECT plan,cents,recordedAt FROM ranked WHERE rn=1`),
@@ -3213,7 +3221,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
           high: prices.length ? Math.max(...prices) : null,
         } : null,
         upstreamEnabled:hasUpstream(product.key)?enabled:null,
-        provisionalUnitCents:rule?.unitCents,
+        provisionalUnitCents:rule?.unitCents, fixedCost:!!rule?.fixedCost,
         supplier:product.key==="museWarranty" && enabled ? leadxusProduct(product.key)?.id : product.supplier,
         lastCost: connected || product.key==="museWarranty" || !upstreamOn(product.key,rule) ? null : lastCosts.get(product.key) ?? null,
       };
@@ -3532,9 +3540,10 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
         ON CONFLICT(productKey) DO UPDATE SET upstream=excluded.upstream,updatedAt=excluded.updatedAt`)
         .bind(key,Number(input.enabled),now).run();
     } else if (input.action==="cost" && input.unitCents!==undefined) {
-      await env.DB.prepare(`INSERT INTO product_supply(productKey,unitCents,updatedAt) VALUES(?,?,?)
-        ON CONFLICT(productKey) DO UPDATE SET unitCents=excluded.unitCents,updatedAt=excluded.updatedAt`)
-        .bind(key,unitCost(input.unitCents),now).run();
+      const cents=unitCost(input.unitCents);
+      await env.DB.prepare(`INSERT INTO product_supply(productKey,unitCents,updatedAt,fixedCost) VALUES(?,?,?,?)
+        ON CONFLICT(productKey) DO UPDATE SET unitCents=excluded.unitCents,updatedAt=excluded.updatedAt,fixedCost=excluded.fixedCost`)
+        .bind(key,cents,now,Number(cents!=null)).run();
     } else if (input.action==="all-batches") {
       const cents=unitCost(input.unitCents);
       if (cents==null) throw new HttpError(400,"请填写每份库存成本");
@@ -4077,8 +4086,9 @@ const worker = {
       if (path === "/api/vibe-pay/product" && request.method === "GET") {
         await limit(env, request, "vibe-pay-product", 60, 60);
         const productsMap = vibePayProductsMap(env);
+        const plans = url.searchParams.get("memberships") === "1";
         const entries = await Promise.all(
-          Object.entries(productsMap).map(async ([productKey, outProductId]) =>
+          Object.entries(productsMap).filter(([key])=>!plans || partnerMemberships.some(plan=>plan.id===key)).map(async ([productKey, outProductId]) =>
             [productKey, await queryVibePayProductEntry(env, productKey, outProductId, 10000)] as const),
         );
         const products = Object.fromEntries(entries);
@@ -4216,27 +4226,8 @@ const worker = {
       }
       if (request.method !== "POST") throw new HttpError(405, "请求方式无效");
       const input = await body(request);
-      if (path === "/api/partner-application") {
-        await limit(env, request, "partner-application", 5, 3600);
-        const id = str(input.id, 36), email = str(input.email, 160), intro = str(input.intro, 120);
-        if (input.kind === "promotion") throw new HttpError(410,"推广合伙人请刷新页面后选择档位直接开通。");
-        const channel = str(input.channel, 12), applicant = str(input.applicant, 60);
-        const choices = ["独立网站","移动应用","正在搭建"];
-        if (input.kind !== "api" || !choices.includes(channel) || (input.applicant!==undefined && !applicant) ||
-            !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
-            !/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(email) || !intro || /[\r\n]/.test(intro+applicant)) {
-          throw new HttpError(400, "请核对申请资料");
-        }
-        const subject = "合伙人申请 · API 接入";
-        const inserted = await env.DB.prepare(`INSERT INTO partner_applications(id,kind,applicant,channel,intro,email,createdAt)
-          VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`).bind(id,"api",applicant,channel,intro,email,Date.now()).run();
-        if (inserted.meta.changes) {
-          const message = [subject, applicant, channel, intro, email, "https://musetoken.store/admin/?view=partner-applications"].filter(Boolean).join("\n");
-          ctx.waitUntil(sendEmail(env, "partner:" + id, subject, "<p>" + escapeHtml(message).replaceAll("\n", "<br>") + "</p>", message)
-            .catch(()=>console.error("partner_owner_notice_failed")));
-        }
-        return withCors(json({ ok: true }));
-      }
+      if (path === "/api/partner-application")
+        throw new HttpError(410,"请刷新合伙人页面，选择对应档位开通。");
       if (path === "/api/product-request") {
         await limit(env, request, "product-request", 5, 3600);
         const message = str(input.message, 1000), id = str(input.id, 64);
