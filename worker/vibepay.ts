@@ -9,8 +9,12 @@ export const VIBE_PAY_DEFAULT_PRODUCTS: Readonly<Record<string, string>> = {
   museWarranty: VIBE_PAY_DEFAULT_OUT_PRODUCT_ID,
   vietnamPlus30: VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID,
   "partner-basic": "DIRECT_9c684f954e963e718b41791096d973c9",
+  "partner-basic-gift": "DIRECT_b650ca7b359a3ee9a6176cedd8cb4fca",
   "partner-pro": "DIRECT_a304dcd5739e30fe989ad582090fc3b9",
   "partner-max": "DIRECT_15406e1a16b830caab3e9f7d03fb1c76",
+  "upgrade-basic-pro": "DIRECT_0e7d2f1742fe34d7b420748b0ee69cb0",
+  "upgrade-basic-max": "DIRECT_e9b1e591a0c8322fb2b9ed7995ae3cf5",
+  "upgrade-pro-max": "DIRECT_b2592e50e15539389c9b46114ab88dbd",
 };
 
 export type VibePayEnv = {

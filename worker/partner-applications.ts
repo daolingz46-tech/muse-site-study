@@ -43,7 +43,7 @@ export async function listApplications(db:D1Database, url:URL) {
   return {rows:rows.results.slice(0,20),more:rows.results.length>20};
 }
 
-export async function reviewApplication(db:D1Database, input:Input, send:Send) {
+export async function reviewApplication(db:D1Database, input:Input, send:Send, defer?:(task:Promise<unknown>)=>void) {
   const {action,id} = input;
   const now = Date.now();
   if (typeof id!=="string") throw new ApplicationError(400,"请选择申请");
@@ -105,9 +105,18 @@ export async function reviewApplication(db:D1Database, input:Input, send:Send) {
     ]);
     if (!claim.meta.changes) throw conflict();
   }
-  let mailState="sent";
-  try { await send(attempt,row.email,member,salt); }
-  catch { mailState="failed"; }
-  await db.prepare("UPDATE partner_applications SET mailState=? WHERE id=? AND attempt=?").bind(mailState,id,attempt).run();
+  const notify=async()=>{
+    let mailState="sent";
+    try { await send(attempt,row!.email,member,salt); }
+    catch { mailState="failed"; }
+    await db.prepare("UPDATE partner_applications SET mailState=?,mailAt=? WHERE id=? AND attempt=?")
+      .bind(mailState,Date.now(),id,attempt).run();
+    return mailState;
+  };
+  if (defer) {
+    defer(notify());
+    return {ok:true,mailState:"sending"};
+  }
+  const mailState=await notify();
   return {ok:true,mailState};
 }

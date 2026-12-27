@@ -15,7 +15,7 @@ type Application = {
 };
 type Queue = {rows:Application[]; more:boolean; sms:boolean};
 type Api = (path:string,input?:unknown,timeout?:number)=>Promise<unknown>;
-type Result = {mailState?:"failed"|"sent"};
+type Result = {mailState?:"failed"|"sent"|"sending"};
 const endpoint="partner-applications";
 const filters=[["open","待处理"],["promotion","推广合作"],["api","API 接入"],["all","全部记录"]];
 const timestamp = new Intl.DateTimeFormat("zh-CN",{dateStyle:"short",timeStyle:"short",timeZone:"Asia/Shanghai"});
@@ -55,7 +55,7 @@ function Approval({row,queue,api,close,done}:{row:Application;queue:Queue;api:Ap
       try {
         const input=resend ? {action:"resend",id:row.id,mailAt:row.mailAt} :
           {action:"approve",id:row.id,name};
-        done(await api(endpoint,input,90000) as Result);
+        done(await api(endpoint,{...input,asyncMail:true},90000) as Result);
       } catch (e) {
         setError(e instanceof Error ? e.message : "请刷新核对申请状态");
         setBusy(false);
@@ -108,8 +108,10 @@ export function PartnerApplications({api,refreshCounts}:{api:Api;refreshCounts:(
   useEffect(()=>{
     request.current++;
     const timer=setTimeout(()=>void load(),q?250:0);
+    const sync=()=>void load();
+    window.addEventListener("partner-update",sync);
     const poll=setInterval(()=>{if(!document.hidden) void load();},30000);
-    return ()=>{clearTimeout(timer);clearInterval(poll);};
+    return ()=>{clearTimeout(timer);clearInterval(poll);window.removeEventListener("partner-update",sync);};
   },[load,q]);
   function refresh() {
     void load();
@@ -161,7 +163,8 @@ export function PartnerApplications({api,refreshCounts}:{api:Api;refreshCounts:(
       <button disabled={!queue.more} onClick={()=>setPage(page+1)}>下一页</button>
     </footer>}
     {selected && queue && <Approval row={selected} queue={queue} api={api} close={()=>setSelected(null)} done={result=>{
-      setMessage(result.mailState==="failed"?"账号已开通，邮件发送未确认。请在待处理中补发。":
+      setMessage(result.mailState==="sending"?"账号已开通，已提交激活邮件，请在申请记录中查看发送结果。":
+        result.mailState==="failed"?"账号已开通，邮件发送未确认。请在待处理中补发。":
         (selected.status==="pending"?"平台直属代理已开通，邮件已发送至 ":"激活链接已补发至 ")+selected.email);
       setSelected(null);
       refresh();

@@ -79,6 +79,7 @@ export function OwnerHeader({ section, onSelect, pendingReviews, sound, onSound,
 
 export type OrderSummary = {
   gifts?: number;
+  partnerGifts?: number;
   total: number;
   awaiting: number;
   processing: number;

@@ -33,57 +33,45 @@ dialog{width:min(430px,92%);border:0;border-radius:24px;color:inherit;padding:32
 <section class="plans" aria-label="推广合伙人">
   <header class="plan-heading">
     <h2>推广合伙人</h2>
-    <button class="secondary" data-action="estimate" data-api="0">试算佣金 →</button>
   </header>
-    <div class="product-picker">
-      <label>查看商品<select disabled><option>正在读取商品…</option></select></label>
-      <span class="retail"></span>
-    </div>
   <div class="tier-grid">
     <div class="tier"><h2>标准合伙人</h2><span>永久有效</span>
       <p><b>40%</b> 毛利分成</p>
-      <div class="earnings" aria-live="polite"></div>
       <button type="button" class="btn" data-tier="partner-basic" data-price="1990" data-label="开通标准版"><span>¥19.90</span><span>开通标准版</span></button></div>
     <div class="tier"><h2>高级合伙人</h2><span>永久有效</span>
       <p><b>60%</b> 毛利分成</p>
-      <div class="earnings" aria-live="polite"></div>
       <button type="button" class="btn" data-tier="partner-pro" data-price="5990" data-label="开通高级版"><span>¥59.90</span><span>开通高级版</span></button></div>
     <div class="tier"><h2>旗舰合伙人</h2><span>永久有效</span>
       <p><b>80%</b> 毛利分成</p>
-      <div class="earnings" aria-live="polite"></div>
       <button type="button" class="btn" data-tier="partner-max" data-price="9900" data-label="开通旗舰版"><span>¥99.00</span><span>开通旗舰版</span></button></div>
   </div>
-  <p class="plan-note">分享专属链接，由平台收款发货。核款后自动开通，已有账号请<a href="/agent/">登录工作台</a>。</p>
+  <p class="plan-note">分享专属链接，由平台收款发货。核款后自动开通，已有账号请<a href="/agent/">登录工作台</a>。<span class="cost-contact">如需了解商品成本，请联系店主 <button type="button" class="copy-qq">QQ <b></b> · <span aria-live="polite">复制</span></button></span></p>
 </section>
+<aside class="holiday-offer" aria-label="圣诞标准合伙人优惠">
+  <div><h2>🎁 圣诞老人加送 · 标准合伙人</h2><p>标准版原价 ¥19.90，限量 10 份，现价 <strong>¥4.90</strong><s>¥19.90</s>，每个邮箱限购一次。</p></div>
+  <button type="button" class="btn" data-tier="partner-basic-gift" data-plan="partner-basic" data-price="490" data-label="4.9 元开通标准版" data-gift="1"><span>¥4.90</span><span>开通标准版</span></button>
+</aside>
 <section class="plans api-plans" aria-label="API合伙人">
   <header class="plan-heading">
     <h2>API 合伙人</h2>
-    <button class="secondary" data-action="estimate" data-api="1">试算 API 分成 →</button>
   </header>
-    <div class="product-picker">
-      <label>查看商品<select disabled><option>正在读取商品…</option></select></label>
-      <span class="retail"></span>
-    </div>
   <div class="tier-grid">
     <div class="tier"><h2>标准 API 合伙人</h2><span>永久有效</span>
       <p><b>45%</b> 毛利分成</p>
-      <div class="earnings" aria-live="polite"></div>
       <button type="button" class="btn" data-tier="api-basic" data-price="2600" data-label="开通标准版" data-reserve="1"><span>¥26</span><span>免费预约</span></button></div>
     <div class="tier"><h2>高级 API 合伙人</h2><span>永久有效</span>
       <p><b>65%</b> 毛利分成</p>
-      <div class="earnings" aria-live="polite"></div>
       <button type="button" class="btn" data-tier="api-pro" data-price="7800" data-label="开通高级版" data-reserve="1"><span>¥78</span><span>免费预约</span></button></div>
     <div class="tier"><h2>旗舰 API 合伙人</h2><span>永久有效</span>
       <p><b>85%</b> 毛利分成</p>
-      <div class="earnings" aria-live="polite"></div>
       <button type="button" class="btn" data-tier="api-max" data-price="12900" data-label="开通旗舰版" data-reserve="1"><span>¥129</span><span>免费预约</span></button></div>
   </div>
-  <p class="plan-note">免费预约不扣款。参考拿货价按售价减去预计分成计算，实际结算以店主对接为准。</p>
+  <p class="plan-note">免费预约不扣款。开放后由店主联系你完成对接。<span class="cost-contact">如需了解商品成本，请联系店主 <button type="button" class="copy-qq">QQ <b></b> · <span aria-live="polite">复制</span></button></span></p>
 </section>
 <section id="faq"><h2>常见问题</h2>
 <details><summary>没有自己的店铺，可以加入吗？</summary><p>可以。选择推广合伙人，填写推广资料并用支付宝付款。开通后即可分享专属链接，无需开发接口或处理发货。</p></details>
 <details><summary>API 合伙人如何预约和接入？</summary><p>先选档位免费预约，开放后由店主联系你。付款后请在开通结果页查看店主联系方式，提供订单码和店铺信息，确认接口、结算和售后安排。完成对接后即可使用。</p></details>
-<details><summary>毛利分成怎么算？</summary><p>有效订单实收金额减去订单成本，正毛利乘以对应档位的分成比例。自购、退款和开通合伙人的费用不计佣金。</p></details>
+<details><summary>毛利分成怎么算？</summary><p>有效订单有正毛利时，按所选档位的比例分成。自购、退款和开通合伙人的费用不计佣金。</p></details>
 </section></main><footer><span>© 卡密大王</span><span>一次付费 · 永久有效</span></footer></div>
 <dialog aria-labelledby="title"><button class="close" aria-label="关闭" data-action="close">×</button><div id="pane"></div></dialog>
 <script src="/partner/interaction.js"></script><script src="/partner/checkout.js"></script></body></html>

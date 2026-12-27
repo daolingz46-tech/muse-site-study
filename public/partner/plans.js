@@ -2,6 +2,11 @@ import QRCode from "qrcode";
 import { supportQQ } from "../../src/components/sites/muse/catalog";
 import { saveOrder } from "../../src/components/sites/muse/saved-orders";
 
+const box = document.querySelector("dialog");
+const pane = document.querySelector("#pane");
+box.addEventListener("click", event => {
+  if (event.target.closest('[data-action="close"]')) box.close();
+});
 const choices = Array.from(document.querySelectorAll("[data-tier]"));
 const storageKey = "partner-checkout-v1";
 const sessions = new Map();
@@ -26,62 +31,21 @@ async function refreshPrices() {
   } catch { /* Free reservations remain available. */ }
 }
 
-const pickers = [...document.querySelectorAll(".product-picker select")];
-const money = cents => "¥"+(cents/100).toFixed(2);
-let selectedKey;
-function renderEarnings(items,key) {
-  const product = items.find(item=>item.key===key) ?? items[0];
-  selectedKey = product?.key;
-  for (const picker of pickers) {
-    picker.replaceChildren();
-    for (const item of items) picker.add(new Option(item.name,item.key));
-    if (product) picker.value = selectedKey;
-    else picker.add(new Option("暂无可预估的商品",""));
-    picker.disabled = !product;
-    picker.closest(".product-picker").querySelector(".retail").textContent =
-      product ? "售价 "+money(product.priceCents) : "";
-    picker.onchange = ()=>renderEarnings(items,picker.value);
-  }
-  for (const choice of choices) {
-    const output = choice.closest(".tier").querySelector(".earnings");
-    output.replaceChildren();
-    if (!product) continue;
-    const api = choice.dataset.tier.startsWith("api-");
-    const share = product.shares[choice.dataset.tier];
-    const line = (label,cents)=>{
-      const row = document.createElement("span");
-      const amount = document.createElement("strong");
-      amount.textContent = money(cents);
-      row.append(label,amount);
-      output.append(row);
-    };
-    if (api) line("参考拿货价",product.priceCents-share);
-    line(api?"预计分成":"每单预计佣金",share);
-  }
-}
-let loading = false, previousItems;
-async function loadEarnings() {
-  if (loading || document.hidden) return;
-  loading = true;
-  try {
-    const response = await fetch("/api/partner-earnings",{cache:"no-store",signal:AbortSignal.timeout(9000)});
-    if (!response.ok) throw Error();
-    const {items} = await response.json();
-    const snapshot = JSON.stringify(items);
-    if (snapshot !== previousItems) {
-      renderEarnings(items,selectedKey);
-      previousItems = snapshot;
+for (const button of document.querySelectorAll(".copy-qq")) {
+  button.querySelector("b").textContent = supportQQ;
+  const label = button.querySelector("span");
+  let timer;
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(supportQQ);
+      label.textContent = "已复制";
+      clearTimeout(timer);
+      timer = setTimeout(()=>{ label.textContent = "复制"; },1800);
+    } catch {
+      window.prompt("请复制店主 QQ",supportQQ);
     }
-  } catch {
-    if (!selectedKey) {
-      previousItems = undefined;
-      for (const picker of pickers) picker.replaceChildren(new Option("暂时无法读取商品",""));
-    }
-  } finally { loading = false; }
+  };
 }
-loadEarnings();
-document.addEventListener("visibilitychange",loadEarnings);
-setInterval(loadEarnings,60000);
 
 function remember(ref) {
   sessions.set(ref.planId,ref);
@@ -94,7 +58,7 @@ function forget(ref) {
   } catch {}
 }
 function identify(order,ref) {
-  const choice = choices.find(item=>item.dataset.tier === order.planId);
+  const choice = choices.find(item=>(item.dataset.plan || item.dataset.tier) === order.planId && Boolean(item.dataset.gift) === (order.partnerGift === true));
   const legacyBasic = ref && order.planId === "partner-basic" && order.amountCents === 990;
   if (!choice || order.product !== "partner" || order.method !== "alipay" ||
       (!legacyBasic && order.amountCents !== Number(choice.dataset.price)) || !order.vibePay ||
@@ -115,13 +79,16 @@ async function post(path,data) {
 function show(content,planId) {
   box.classList.remove("api");
   box.dataset.plan = planId || "";
-  openView(content);
+  pane.innerHTML = content;
+  if (!box.open) box.showModal();
+  else box.querySelector(".close").focus();
   box.scrollTop = 0;
 }
 function start(choice) {
-  const tier = choice.closest(".tier");
+  const tier = choice.closest(".tier") || choice.closest(".holiday-offer");
   const price = Number(choice.dataset.price);
-  const planId = choice.dataset.tier;
+  const planId = choice.dataset.plan || choice.dataset.tier;
+  const gift = choice.dataset.gift === "1";
   const api = planId.startsWith("api-");
   const reserve = api && choice.hasAttribute("data-reserve");
   show(`<h2 id="title"></h2><p class="plan-summary"></p>
@@ -132,16 +99,14 @@ function start(choice) {
       </div>
       <label>${api?"店铺名称或网址":"渠道名称或简介"}<input name="intro" required maxlength="120" pattern=".*\\S.*" placeholder="${api?"请输入店铺名称或网址":"例如，数码产品交流群"}"></label>
       <label>联系邮箱<input type="email" name="email" required maxlength="254" autocomplete="email" pattern=".+@.+[.].+" placeholder="${api?"用于联系店主对接":"用于登录和接收激活邮件"}"></label>
-      <label class="membership-terms"><input type="checkbox" required>我已核对邮箱和档位，${api?"付款后需联系店主完成 API 对接。":"仅限新账号开通。"}按有效订单的正毛利分成，不保证收益。自购、退款和合伙人开通订单不计佣金。</label>
       <button class="btn" type="submit"></button><p role="alert"></p>
     </form>`,planId);
   pane.querySelector("h2").textContent = tier.querySelector("h2").textContent;
-  pane.querySelector(".plan-summary").textContent = tier.querySelector("p").textContent+" · 永久有效"+(api?" · 付款后联系店主":" · 核款后自动开通");
+  pane.querySelector(".plan-summary").textContent = tier.querySelector("p").textContent+" · 永久有效"+(api?" · 付款后联系店主":" · 每个邮箱限开通一次");
   const form = pane.querySelector("form");
   if (reserve) {
     pane.querySelector("h2").textContent += "预约";
     pane.querySelector(".plan-summary").textContent = "免费预约，开放后由店主联系你。预约不会扣款或自动开通。";
-    form.querySelector(".membership-terms").remove();
   }
   for (const channel of api ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"])
     form.elements.channel.add(new Option(channel,channel));
@@ -179,8 +144,8 @@ function start(choice) {
           <button class="btn" data-action="close">完成</button></div>`,planId);
         return;
       }
-      const order = await post("",{...details,requestId,product:"partner",planId,
-        expectedUnitPriceCents:price,method:"alipay",acceptedTerms:true,quantity:1});
+      const order = await post("",{...details,requestId,product:"partner",planId,partnerGift:gift || undefined,
+        expectedUnitPriceCents:price,method:"alipay",quantity:1});
       if (identify(order) !== choice) throw Error("plan");
       const ref = {id:order.id,token:order.token,planId};
       remember(ref);
@@ -210,12 +175,6 @@ function renderQr(order) {
     image.onerror = generate;
     image.src = qr;
   } else generate();
-  if (url && /^(https|alipays):\/\//.test(url)) {
-    const link = pane.querySelector(".open-alipay");
-    link.href = url;
-    if (url.startsWith("https:")) link.target = "_blank";
-    link.hidden = false;
-  }
 }
 
 function markActive(choice) {
@@ -230,7 +189,7 @@ function activated(order,choice) {
     <strong></strong><p class="recipient"></p>
     <p>请查收激活邮件，也可用邮箱验证码登录。</p>
     <a class="btn" href="/agent/">登录合伙人工作台</a></div>`,order.planId);
-  pane.querySelector("strong").textContent = order.title+" · "+choice.closest(".tier").querySelector("b").textContent+" 毛利分成";
+  pane.querySelector("strong").textContent = order.title+" · "+(choice.closest(".tier")?.querySelector("b")?.textContent || "40%")+" 毛利分成";
   pane.querySelector(".recipient").textContent = order.email;
   if (order.planId.startsWith("api-")) {
     pane.querySelector(".recipient + p").textContent = "请凭订单码 "+order.code+" 联系店主完成 API 对接。店主 QQ "+supportQQ;
@@ -248,7 +207,6 @@ function checkout(ref,initial) {
     <strong class="pay-amount"></strong>
     <p class="recipient"></p>
     <div class="pay-qr" hidden><img alt="支付宝付款二维码" width="216" height="216" referrerpolicy="no-referrer"></div>
-    <a class="open-alipay" hidden rel="noopener noreferrer">打开支付宝</a>
     <p role="status"></p>
     <button class="btn verify">查询支付结果</button>
     <button class="secondary restart" hidden>重新填写资料</button>
@@ -258,12 +216,18 @@ function checkout(ref,initial) {
   const verify = view.querySelector(".verify");
   let timer,checking=false,lastCheck=0,rendered=false,done=false;
   let stage = "";
+  // Keep checks single-flight. Count network time toward the interval.
+  const poll = order => {
+    const gap = order.vibePay.checkFailed || order.stockIssue ? 4000 :
+      order.status==="processing" ? 250 : 550;
+    timer = setTimeout(()=>check(false),Math.max(100, gap - (lastCheck ? Date.now()-lastCheck : 0)));
+  };
   const alive = () => box.open && view.isConnected && !done;
   function display(order) {
     const choice = identify(order,ref);
     const nextStage = order.status + Boolean(order.vibePay.checkFailed);
     if (stage === nextStage && order.status === "pending") {
-      timer = setTimeout(()=>check(false),3700);
+      poll(order);
       return;
     }
     stage = nextStage;
@@ -286,12 +250,11 @@ function checkout(ref,initial) {
       order.status === "processing" ? "已收款，正在开通" : "正在核款";
     if (!rendered) {
       view.querySelector(".pay-amount").textContent = "¥"+(order.amountCents/100).toFixed(2);
-      view.querySelector(".recipient").textContent = choice.closest(".tier").querySelector("h2").textContent+" · "+order.email;
+      view.querySelector(".recipient").textContent = (choice.closest(".tier") || choice.closest(".holiday-offer")).querySelector("h2").textContent+" · "+order.email;
       if (pending) renderQr(order);
       rendered = true;
     }
     view.querySelector(".pay-qr").hidden = !pending;
-    if (!pending) view.querySelector(".open-alipay").hidden = true;
     status.textContent = expired ? "请勿继续扫码。若已付款，请查询支付结果。" :
       order.vibePay.checkFailed ? "核款暂时延迟，正在重试，请勿重复支付。" :
       pending ? "付款后本页会自动显示开通结果" : "正在确认开通结果，请勿重复付款。";
@@ -301,7 +264,7 @@ function checkout(ref,initial) {
       forget(ref);
       refreshPrices();
       view.querySelector(".restart").onclick = () => start(choice);
-    } else timer = setTimeout(()=>check(false),pending ? 3700 : 2200);
+    } else poll(order);
   }
   async function check(force) {
     if (!alive() || checking || document.hidden) return;
@@ -330,9 +293,14 @@ function checkout(ref,initial) {
       checking = verify.disabled = false;
     }
   }
-  verify.onclick = () => check(true);
+  verify.onclick = () => {
+    if (checking) {
+      stage = "";
+      status.textContent = "正在核对支付结果…";
+    } else check(true);
+  };
   current = {
-    resume:()=>check(Date.now()-lastCheck>2000),
+    resume:()=>check(Date.now()-lastCheck>450),
     stop:()=>clearTimeout(timer),
   };
   if (initial) display(initial);
@@ -386,4 +354,8 @@ for (const choice of choices.filter(item=>item.dataset.reserve)) {
 }
 restore();
 refreshPrices();
+if (new URLSearchParams(location.search).get("gift") === "1") {
+  const giftChoice = choices.find(item => item.dataset.gift === "1");
+  if (giftChoice) giftChoice.click();
+}
 window.addEventListener("hashchange",()=>{ if (location.hash.startsWith("#o=")) restore(); });

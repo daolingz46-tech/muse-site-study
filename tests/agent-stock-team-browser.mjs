@@ -40,13 +40,13 @@ try {
         return route.fulfill({json:{ok:true}});
       }
       if(key==="team") reads++;
+      if(key==="estimates") errors.push("unexpected estimates request");
       const payload={
         me:{id:"test",name:"示例",role:"partner",referralCode:"a".repeat(32)},
-        team:{members,products:[product],rules},
+        team:{members,products:[{...product,stockStatus:"soldOut"}],rules},
         balance:{availableCents:0,pendingCents:0,reservedCents:0,paidCents:0,debtCents:0,reserveShortfallCents:0,hasHold:false},
         orders:{orders:[]},withdrawals:{withdrawals:[]},
         prices:{items:[{...product,stockStatus:"available",name:"GPT Plus"}]},
-        estimates:{items:[{...product,stockStatus:"soldOut",cents:100,source:"fixed"}]},
       };
       return route.fulfill({json:{agentId:"test",...payload[key]}});
     });

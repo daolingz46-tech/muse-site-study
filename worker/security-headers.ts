@@ -6,6 +6,7 @@ declare class HTMLRewriter {
 
 /** Apply to successful responses, errors, redirects and private APIs alike. */
 export function secureResponse(request: Request, response: Response): Response {
+  if (response.status === 101) return response;
   const headers = new Headers(response.headers);
   headers.set("X-Content-Type-Options", "nosniff");
   if (new URL(request.url).protocol === "https:") {
@@ -24,7 +25,7 @@ export function secureResponse(request: Request, response: Response): Response {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://musetoken.store https://api.musetoken.store https://*.alipay.com https://*.alipayobjects.com",
     "font-src 'self'",
-    "connect-src 'self' https://api.musetoken.store https://cloudflareinsights.com",
+    "connect-src 'self' wss://musetoken.store wss://api.musetoken.store https://api.musetoken.store https://cloudflareinsights.com",
     "media-src 'self' data: blob:",
     "worker-src 'self' blob:",
     "manifest-src 'self' https://musetoken.store",
