@@ -556,10 +556,12 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
 
     const partnerOrder = (planId, expectedUnitPriceCents) => ({
       product:"partner", method:"alipay", planId, expectedUnitPriceCents,
+      applicant:"小林",channel:"社群",intro:"数码分享",
       email:planId+"@example.com", requestId:randomUUID(), acceptedTerms:true,
     });
     const sample = partnerOrder("partner-basic",990);
-    for (const invalid of [{method:"wechat"}, {quantity:2}, {expectedUnitPriceCents:1}, {planId:"bad"}]) {
+    for (const invalid of [{method:"wechat"}, {quantity:2}, {expectedUnitPriceCents:1}, {planId:"bad"},
+      {applicant:" "},{intro:""},{channel:"独立网站"},{intro:"a".repeat(121)}]) {
       assert.equal((await postJson(mf,"/api/orders",{...sample,...invalid})).status,400);
     }
     tamperNextSignature = true;
@@ -569,6 +571,10 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       const created = await postJson(mf,"/api/orders",payload);
       const order = await created.json();
       assert.equal(created.status,201,order.message);
+      assert.equal(order.planId,tier);
+      assert.equal(seenConsults.at(-1).callback_url,
+        "https://musetoken.store/partner/#o="+order.id+"&tb="+Buffer.from(order.token,"hex").toString("base64url"));
+      assert.equal((await postJson(mf,"/api/orders",{...payload,intro:"新内容"})).status,409);
       assert.equal(order.vibePay.outProductId,status.products[tier].outProductId);
       assert.equal(order.amountCents,cents);
       assert.equal(order.feeCents,0);
@@ -589,6 +595,17 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       assert.equal(member.isPartner,1);
       assert.equal(member.rateBps,rate);
       assert.equal(member.email,payload.email);
+      let profile;
+      for(let i=0;i<80;i++){
+        profile = await db.prepare("SELECT applicant,channel,intro,status,mailState FROM partner_applications WHERE email=?").bind(payload.email).first();
+        if(profile?.mailState!=="sending") break;
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+      assert.equal(profile.applicant,payload.applicant);
+      assert.equal(profile.channel,payload.channel);
+      assert.equal(profile.intro,payload.intro);
+      assert.equal(profile.status,"approved");
+      assert.equal(await db.prepare("SELECT 1 FROM partner_checkout_profiles WHERE orderId=?").bind(order.id).first(),null);
       if(tier==="partner-max"){
         const app = await db.prepare("SELECT mailState,credentialSalt IS NOT NULL AS resend FROM partner_applications WHERE email=?").bind(payload.email).first();
         assert.equal(app.mailState,"failed");
