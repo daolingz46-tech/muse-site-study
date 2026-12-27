@@ -6,7 +6,8 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 test("exported public pages are readable without JavaScript and have unique metadata", () => {
   const xml = readFileSync("out/sitemap.xml", "utf8");
   const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1]);
-  assert.equal(urls.length, 12);
+  assert.equal(urls.length, 13);
+  assert.ok(urls.includes("https://musetoken.store/partner/"));
   assert.ok(urls.includes("https://musetoken.store/guides/order-help/"));
   assert.ok(urls.includes("https://musetoken.store/guides/partners/"));
   assert.ok(urls.some(url => url.endsWith("/claude/")));
@@ -22,7 +23,7 @@ test("exported public pages are readable without JavaScript and have unique meta
     titles.add(head.match(/<title>(.*?)<\/title>/)[1]);
     descriptions.add(head.match(/name="description" content="(.*?)"/)[1]);
     assert.match(html.split("</head>")[1].replace(/<script[\s\S]*?<\/script>/g, ""), /Muse|Gmail|Mail|GPT|Gemini|卡密大王/);
-    assert.ok(!/^\/(admin|agent|orders|payment|api|partner)\//.test(path));
+    assert.ok(!/^\/(admin|agent|orders|payment|api)\//.test(path));
     const json=html.match(/<script[^>]*type="application\/ld\+json"[^>]*>(.*?)<\/script>/s)?.[1];
     assert.ok(json,path+" missing JSON-LD");
     const graph=JSON.parse(json)["@graph"];
