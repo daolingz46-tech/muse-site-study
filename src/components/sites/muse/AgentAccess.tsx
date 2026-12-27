@@ -27,12 +27,15 @@ export function CodeForm({account,payout=false,done}:{account?:Profile;payout?:b
   const action=payout?"payout":account?"bind":"email";
   const totp=payout&&account?.totp, phone=payout&&!totp&&!account?.emailBound;
   const [email,setEmail]=useState(""),[code,setCode]=useState(""),[wait,setWait]=useState(0);
+  const [sending,setSending]=useState(false);
   const {busy,run,setMessage,feedback}=useAction();
   useEffect(()=>{if(!wait)return;const id=setTimeout(()=>setWait(w=>w-1),1000);return()=>clearTimeout(id)},[wait]);
   function submit(send:boolean){
     void run(async()=>{
       if(!payout&&!email.trim())throw new Error("请输入邮箱");
-      await api({action,expectedAgentId:account?.id,email,phone:email,code,send});
+      if(send) setSending(true);
+      try {await api({action,expectedAgentId:account?.id,email,phone:email,code,send});}
+      finally {if(send)setSending(false);}
       if(send){setWait(60);setMessage(!account?"如已开通，请查收邮箱验证码，5 分钟内有效。":"验证码已发送，5 分钟内有效。");}
       else {setCode("");await done()}
     });
@@ -42,9 +45,9 @@ export function CodeForm({account,payout=false,done}:{account?:Profile;payout?:b
     {(!payout||phone)&&<label>{phone?"已绑定手机号":account?"绑定登录邮箱":"登录邮箱"}
       <input autoComplete={phone?"tel":"email"} type={phone?"tel":"email"} value={email} required placeholder={phone?"请输入本人手机号":"请输入邮箱地址"} onChange={e=>setEmail(e.target.value)}/></label>}
     <label>{label}<span className="ax-line"><input inputMode="numeric" autoComplete="one-time-code" required maxLength={phone||totp?6:8} pattern={phone||totp?"[0-9]{6}":"[0-9]{8}"} value={code} placeholder={phone||totp?"6 位数字":"8 位数字"} onChange={e=>setCode(e.target.value)}/>
-    {!totp&&<button type="button" className="agent-secondary" disabled={busy||wait>0} onClick={()=>submit(true)}>{wait?wait+" 秒":"获取验证码"}</button>}</span></label>
+    {!totp&&<button type="button" className="agent-secondary" disabled={busy||wait>0} onClick={()=>submit(true)}>{sending?"发送中…":wait?wait+" 秒":"获取验证码"}</button>}</span></label>
     {feedback}
-    <button className="agent-primary" disabled={busy}>{busy?"正在验证…":payout?"确认提现身份":account?"验证并绑定邮箱":"登录工作台"}</button>
+    <button className="agent-primary" disabled={busy}>{sending?"正在请求验证码…":busy?"正在验证…":payout?"确认提现身份":account?"验证并绑定邮箱":"登录工作台"}</button>
   </form>;
 }
 

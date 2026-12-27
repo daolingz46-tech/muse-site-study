@@ -342,7 +342,9 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
   useEffect(() => {
     if(!isDirectory) return;
     const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
+    const sync=()=>void load();
+    window.addEventListener("partner-update",sync);
+    return () => { window.clearTimeout(timer);window.removeEventListener("partner-update",sync); };
   }, [load,isDirectory]);
 
   async function create(event: FormEvent) {

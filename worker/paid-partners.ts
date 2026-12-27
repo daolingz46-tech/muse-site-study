@@ -1,7 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import { partnerMemberships, partnerUpgradePlans } from "../src/lib/products";
 import { deriveAgentPassword } from "./agent-ledger";
-import { invite } from "./agent-access";
+import { type invite, prepareInvitation } from "./agent-access";
 
 export const apiMembershipAvailable = `NOT EXISTS (SELECT 1 FROM orders WHERE product='partner' AND target=?
     AND supplierPlan IN ('api-basic','api-pro','api-max')
@@ -74,6 +74,7 @@ export async function activateMembership(db: D1Database, id: string, send: Param
   const code = crypto.randomUUID().replaceAll("-", "");
   const name = order.applicant ?? plan.label + " · " + code.slice(0, 6);
   const email = order.target;
+  const invitation=await prepareInvitation(email,send);
   await db.batch([
     db.prepare(`INSERT INTO agents(id,name,referralCode,status,createdAt)
       SELECT ?,?,?,'active',? FROM orders o JOIN order_vibe_pay v ON v.orderId=o.id
@@ -82,7 +83,8 @@ export async function activateMembership(db: D1Database, id: string, send: Param
       .bind(member,name,code,now,id,email,plan.id,order.amountCents),
     db.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)")
       .bind(member,salt,digest,now),
-    db.prepare("INSERT INTO agent_email(agentId,email,salt) VALUES(?,?,?)").bind(member,email,salt),
+    db.prepare("INSERT INTO agent_email(agentId,email,salt,invitation,expires) VALUES(?,?,?,?,?)")
+      .bind(member,email,salt,invitation.hash,invitation.expires),
     db.prepare("INSERT INTO agent_partners(agentId,createdAt) VALUES(?,?)").bind(member,now),
     db.prepare("INSERT INTO paid_partners(agentId,orderId,tier,rateBps,createdAt) VALUES(?,?,?,?,?)")
       .bind(member,id,plan.id,plan.shareBps,now),
@@ -98,7 +100,7 @@ export async function activateMembership(db: D1Database, id: string, send: Param
   // Access remains available by email code if the invitation needs resending.
   async function notify() {
     let state = "sent";
-    try { await invite(db,member,salt,email,send); } catch { state = "failed"; }
+    try { await invitation.deliver(); } catch { state = "failed"; }
     await db.prepare("UPDATE partner_applications SET mailState=?,mailAt=? WHERE id=? AND attempt=?")
       .bind(state,Date.now(),application,id).run();
   }

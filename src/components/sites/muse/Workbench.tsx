@@ -392,13 +392,78 @@ export function Workbench() {
     void audio.play().then(()=>{if(active)setSoundEnabled(true);}).catch(()=>{if (active) setSoundEnabled(false);});
     return ()=>{active=false;audio.pause();alertAudio.current=null;};
   },[auth]);
+  const livePartners=useRef(false);
+  const ownerAccess=applications!==null;
+  useEffect(()=>{
+    if(auth!=="ready" || !ownerAccess || typeof WebSocket==="undefined") return;
+    const url=new URL(storeApiUrl("/api/admin/partner-events"),location.href);
+    url.protocol=url.protocol==="https:"?"wss:":"ws:";
+    const messages:Record<string,string>={
+      created:"收到合伙人订单，等待支付宝核款。",
+      reservation:"收到 API 合伙人预约，请查看合伙人申请。",
+      activated:"合伙人已付款，权益已生效。",
+      onboarding:"API 合伙人已付款，请联系对方安排接入。",
+      processing:"合伙人已收款，开通待确认，请查看订单。",
+      upgraded:"合伙人升级成功，新分成比例已生效。",
+      review:"合伙人账号已开通，请在申请记录查看邮件状态。",
+      mailFailed:"激活邮件发送失败，请在合伙人申请中补发。",
+    };
+    let socket:WebSocket|undefined, timer:number, stopped=false, retry=1000;
+    const connect=()=>{
+      if(stopped) return;
+      const channel=new WebSocket(url);
+      socket=channel;
+      channel.onopen=()=>{
+        livePartners.current=true;
+        retry=1000;
+        // Renew authorization even if this tab stays open all day.
+        timer=window.setTimeout(()=>channel.close(),285000);
+        window.dispatchEvent(new Event("partner-update"));
+      };
+      channel.onmessage=({data})=>{
+        if(stopped || typeof data!=="string" || (data!=="mail" && !Object.hasOwn(messages,data))) return;
+        if(data==="mail") setAlert("激活邮件已发送。");
+        else {
+          setAlert(messages[data]);
+          playDing();
+          if(typeof Notification!=="undefined" && Notification.permission==="granted"){
+            try {new Notification("合伙人提醒",{body:messages[data]});} catch { /* System push remains available. */ }
+          }
+        }
+        window.dispatchEvent(new Event("partner-update"));
+        void refreshCounts().catch(()=>{});
+      };
+      channel.onclose=()=>{
+        if(stopped) return;
+        livePartners.current=false;
+        window.clearTimeout(timer);
+        timer=window.setTimeout(connect,retry);
+        retry=Math.min(30000,retry*2);
+      };
+    };
+    connect();
+    return ()=>{
+      stopped=true;
+      livePartners.current=false;
+      window.clearTimeout(timer);
+      socket?.close();
+    };
+  },[auth,ownerAccess,playDing,refreshCounts]);
   const onFirstPage = !telegramRef && !search && !status && page === 0;
   const notifyOrders = useCallback((data: Result) => {
     const current = new Map(data.orders.map(order => [order.id, order.status]));
     if (knownOrders.current === null) { knownOrders.current = current; return; }
-    const fresh = data.orders.filter(order => !knownOrders.current?.has(order.id));
+    const fresh = data.orders.filter(order => !knownOrders.current?.has(order.id) &&
+      !(livePartners.current && order.product==="partner"));
+    const completed=!livePartners.current && data.orders.find(order=>order.product==="partner" &&
+      order.status==="complete" && knownOrders.current?.has(order.id) && knownOrders.current.get(order.id)!=="complete");
     const newlyReported = data.orders.filter(order => order.status === "reported" && knownOrders.current?.has(order.id) && knownOrders.current.get(order.id) !== "reported");
     knownOrders.current = current;
+    if (completed) {
+      setAlert(completed.title+" · 已开通");
+      playDing();
+      return true;
+    }
     if (fresh.length || newlyReported.length) {
       const message = fresh.length === 1 ? `新订单 ${fresh[0].code}${fresh[0].status === "reported" ? " 已反馈付款，请核实" : "，请留意付款"}`
         : fresh.length > 1 ? `收到 ${fresh.length} 笔新订单，请查看工作台`
@@ -463,9 +528,10 @@ export function Workbench() {
     const visible = () => void refresh(true);
     const initial = window.setTimeout(visible, 0);
     window.addEventListener("online", visible);
+    window.addEventListener("partner-update",visible);
     const timer = window.setInterval(() => void refresh(auth === "loading"), 5000);
     document.addEventListener("visibilitychange", visible);
-    return () => { active = false; window.removeEventListener("online", visible); window.clearTimeout(initial); window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
+    return () => { active = false; window.removeEventListener("online", visible); window.removeEventListener("partner-update",visible); window.clearTimeout(initial); window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
   }, [auth, load, notifyOrders, onFirstPage, signedOut]);
   useEffect(() => {
     if (auth !== "ready" || section !== "stats") return;

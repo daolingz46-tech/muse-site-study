@@ -145,6 +145,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
   ]);
   let tamperNextSignature = false;
   const invitations = new Map();
+  const dispatches=[];
   let gatewayCalls = 0;
   let paidBuyers = new Set();
   const seenConsults = [];
@@ -154,6 +155,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     return new Miniflare(convertV4MiniflareOptions({
       workers: [{
         name: "test-vibepay-store",
+        durableObjects:{PARTNER_EVENTS:{className:"PartnerEvents",useSQLite:true}},
         modules: true,
         scriptPath: "temp/worker/index.js",
         compatibilityDate: "2026-10-01",
@@ -166,6 +168,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
           const url = new URL(request.url);
           if (url.hostname === "api.resend.com") {
             const mail = await request.json();
+            dispatches.push({id:request.headers.get("Idempotency-Key"),time:Date.now(),subject:mail.subject});
             const token = mail.text.match(/#activate=([a-f0-9-]+)/)?.[1];
             if (token) {
               if (mail.to[0] === "partner-max@example.com") return new Response(null,{status:503});
@@ -567,13 +570,43 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(preview.status,405); // Unhandled GET routes are rejected by the POST-only fallback.
     assert.doesNotMatch(await preview.text(),/shares|priceCents|costCents/);
 
+    const liveUrl="https://musetoken.store/api/admin/partner-events";
+    const connect=(Cookie,Origin="https://musetoken.store")=>mf.dispatchFetch(liveUrl,{headers:{Origin,Upgrade:"websocket",Cookie}});
+    assert.equal((await connect("")).status,401);
+    assert.equal((await connect(cookie,"https://example.com")).status,403);
+    const stream=await connect(cookie);
+    assert.equal(stream.status,101);
+    const notifications=[];
+    stream.webSocket.accept();
+    stream.webSocket.addEventListener("message",event=>notifications.push({kind:event.data,time:Date.now()}));
+    async function checkNotice(kind,start) {
+      const deadline=start+1000;
+      while(!notifications.some(n=>n.kind===kind && n.time>=start) && Date.now()<deadline)
+        await new Promise(resolve=>setTimeout(resolve,10));
+      const received=notifications.find(n=>n.kind===kind && n.time>=start);
+      assert.ok(received && received.time<deadline,"Missing or late "+kind);
+      console.log(kind+" alert "+(received.time-start)+"ms");
+    }
+    async function checkMail(id,start){
+      const deadline=start+1000;
+      while(!dispatches.some(item=>item.id===id) && Date.now()<deadline)
+        await new Promise(resolve=>setTimeout(resolve,10));
+      const sent=dispatches.filter(item=>item.id===id);
+      assert.equal(sent.length,1);
+      assert.ok(sent[0].time>=start && sent[0].time<deadline);
+      assert.doesNotMatch(sent[0].subject,/待发货/);
+      console.log("mail dispatch "+(sent[0].time-start)+"ms");
+    }
     const reserve = input=>postJson(mf,"/api/partner-reservations",input);
     const reservation = {applicant:"小林",channel:"独立网站",intro:"测试店铺",email:"reserve@example.com",planId:"api-basic"};
     assert.equal((await reserve({...reservation,planId:"partner-basic"})).status,400);
     assert.equal((await reserve({...reservation,email:"invalid"})).status,400);
     const count=(await db.prepare("SELECT COUNT(*) n FROM orders").first()).n;
+    const reservedAt=Date.now();
     const requests=await Promise.all([reserve(reservation),reserve(reservation)]);
     assert.ok(requests.every(r=>r.status===200));
+    await checkNotice("reservation",reservedAt);
+    assert.equal(notifications.filter(n=>n.kind==="reservation").length,1);
     const pending=await db.prepare("SELECT intro FROM partner_applications WHERE email=? AND kind='api' AND status='pending'").bind(reservation.email).all();
     assert.equal(pending.results.length,1);
     assert.match(pending.results[0].intro,/预约 · 标准 API 合伙人/);
@@ -598,10 +631,12 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal((await postJson(mf,"/api/orders",sample)).status,503);
     for (const [tier, cents, rate] of [["partner-basic",1990,4000],["partner-pro",5990,6000],["partner-max",9900,8000]]) {
       const payload = partnerOrder(tier,cents);
+      const createdAt=Date.now();
       const created = await postJson(mf,"/api/orders",payload);
       const order = await created.json();
       assert.equal(created.status,201,order.message);
       assert.equal(order.planId,tier);
+      await checkNotice("created",createdAt);
       assert.equal(seenConsults.at(-1).callback_url,
         "https://musetoken.store/partner/#o="+order.id+"&tb="+Buffer.from(order.token,"hex").toString("base64url"));
       assert.equal((await postJson(mf,"/api/orders",{...payload,intro:"新内容"})).status,409);
@@ -615,8 +650,12 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       paidBuyers.add(order.id);
       tamperNextSignature = true;
       assert.equal((await lookup()).status,"pending");
+      const activatedAt=Date.now();
       await Promise.all([lookup(),lookup()]);
       assert.equal((await lookup()).status,"complete");
+      await checkNotice("activated",activatedAt);
+      await checkMail("partner-invite:"+order.id,activatedAt);
+      await checkMail(order.id+":reported",activatedAt);
       assert.equal((await postJson(mf,"/api/orders",partnerOrder(tier,cents))).status,409);
       const member = await db.prepare(`SELECT p.tier,p.rateBps,a.referralCode,a.isPartner,e.email
         FROM paid_partners p JOIN active_agent_links a ON a.id=p.agentId JOIN agent_email e ON e.agentId=a.id
@@ -675,8 +714,12 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       const lookup=async ()=>(await postJson(mf,"/api/orders/lookup",{id:order.id,token:order.token,forceVerify:true})).json();
       assert.equal((await lookup()).status,"pending");
       paidBuyers.add(order.id);
+      const activatedAt=Date.now();
       await Promise.all([lookup(),lookup()]);
       assert.equal((await lookup()).status,"complete");
+      await checkNotice("onboarding",activatedAt);
+      assert.ok(!dispatches.some(item=>item.id==="partner-invite:"+order.id));
+      await checkMail(order.id+":reported",activatedAt);
       assert.equal((await postJson(mf,"/api/orders",{...payload,requestId:randomUUID()})).status,409);
       const apiRow=await db.prepare(`SELECT a.tier,a.rateBps,p.kind,p.status,p.channel FROM api_membership_orders a
         JOIN partner_applications p ON a.applicationId=p.id WHERE orderId=?`).bind(order.id).first();
@@ -724,8 +767,11 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       paidBuyers.add(order.id);
       tamperNextSignature=true;
       assert.equal((await check()).status,"pending");
+      const upgradedAt=Date.now();
       await Promise.all([check(),check()]);
       assert.equal((await check()).status,"complete");
+      await checkNotice("upgraded",upgradedAt);
+      await checkMail(order.id+":reported",upgradedAt);
       assert.deepEqual((await profile(account)).membership,{tier,rateBps});
       assert.equal((await profile(account)).pendingUpgradeId,undefined);
       assert.ok((await db.prepare("SELECT appliedAt FROM partner_upgrades WHERE orderId=?").bind(order.id).first()).appliedAt);
@@ -752,6 +798,8 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     const headers={Cookie:activation.headers.get("Set-Cookie").split(";")[0]};
     const direct=await profile({headers});
     await payUpgrade({id:direct.id,headers},upgrades[1],"partner-max",8000);
+    stream.webSocket.close(1000);
+    assert.equal(notifications.filter(n=>n.kind==="upgraded").length,3);
     const after=await profile({headers});
     assert.equal(after.referralCode,direct.referralCode);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_upgrade'").first()).n,3);

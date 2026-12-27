@@ -127,8 +127,10 @@ try {
     await page.locator(".verify").click();
     await expect(page.locator("#title")).toContainText("正在开通");
     await expect(page.locator(".pay-qr")).toBeHidden();
+    const activatedAt=Date.now();
     state="complete";
-    await expect(page.locator("#title")).toHaveText("已开通");
+    await page.waitForFunction(()=>document.querySelector("#title")?.textContent==="已开通",null,{timeout:1000});
+    console.log("activation view",Date.now()-activatedAt,"ms");
     await expect(page.locator(".tier [data-active]")).toHaveCount(1);
     await page.waitForTimeout(320);
     await page.screenshot({path:"temp/active-"+width+".png"});

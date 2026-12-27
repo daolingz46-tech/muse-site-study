@@ -1,3 +1,5 @@
+import { connectOwner, publishPartner } from "./partner-events";
+export { PartnerEvents } from "./partner-events";
 import { markAgentCheckout, recordSelfOrder } from "./self-purchase";
 import { businessDay, profitDays, profitQuery, reviewFilter, reviewRange } from "./daily-profit";
 import { ApplicationError, listApplications, reviewApplication } from "./partner-applications";
@@ -43,7 +45,7 @@ import {
 } from "./vibepay";
 
 type EdgeLimit = { limit(input: {key:string}): Promise<{success:boolean}> };
-type Env = TelegramOrderEnv & AliyunSms & VibePayEnv & { ADMIN_FACTOR_KEY?: string; ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
+type Env = TelegramOrderEnv & AliyunSms & VibePayEnv & { PARTNER_EVENTS?: import("@cloudflare/workers-types").DurableObjectNamespace; ADMIN_FACTOR_KEY?: string; ADMIN_PHONE_HASHES?: string; AGENT_SMS_ENABLED?: string; ADMIN_LOGIN_MODE?: string; ADMIN_PHONES?: string; ADMIN_SMS_URL?: string; ADMIN_SMS_TOKEN?: string; notifySecurity?: () => void; ACCESS_LIMIT?: EdgeLimit; EMAIL_LIMIT?: EdgeLimit; HONGYUN_API_KEY?: string; ASSETS: { fetch(request: Request): Promise<Response> }; ADMIN_PASSWORD_HASH: string; RESEND_API_KEY?: string; GMAIL_SCRIPT_URL?: string; GMAIL_SCRIPT_TOKEN?: string; PUSH_PUBLIC_KEY?: string; PUSH_PRIVATE_KEY?: string; SUPPLIER_APP_ID?: string; SUPPLIER_SECRET?: string; LEADXUS_RESELLER_API_KEY?: string; MUSE310_REDEEM_URL?: string };
 type ExecutionContextLike = { waitUntil(promise: Promise<unknown>): void };
 type Row = {
   christmasGift: number | null;
@@ -321,6 +323,14 @@ async function expire(env: Env) {
 }
 async function queueOrderEmail(env: Env, order: Row, eventType: "created" | "reported", ctx: ExecutionContextLike) {
   const id = `${order.id}:${eventType}`, now = Date.now();
+  if (order.product==="partner" && hasEmailConfig(env)) {
+    // Insert and claim in one write. Only the winning request sends, and the outbox
+    // remains eligible for retry if this worker exits before delivery.
+    const claim=await env.DB.prepare("INSERT OR IGNORE INTO email_outbox(id,orderId,eventType,attempts,nextAttemptAt,createdAt) VALUES(?,?,?,1,?,?)")
+      .bind(id,order.id,eventType,now+60000,now).run();
+    if (claim.meta.changes) ctx.waitUntil(deliverOrderEmail(env,{id,orderId:order.id,eventType,attempts:0},order));
+    return;
+  }
   await env.DB.prepare("INSERT OR IGNORE INTO email_outbox(id,orderId,eventType,nextAttemptAt,createdAt) VALUES(?,?,?,?,?)").bind(id, order.id, eventType, now, now).run();
   if (hasEmailConfig(env)) ctx.waitUntil(sendOrderEmails(env));
 }
@@ -371,25 +381,34 @@ async function sendWithdrawalNotices(env: Env) {
     } catch { await env.DB.prepare("UPDATE withdrawal_notice_outbox SET nextAttemptAt=? WHERE withdrawalId=? AND sentAt IS NULL").bind(Date.now()+Math.min(3600000,15000*2**Math.min(item.attempts,8)),item.withdrawalId).run(); }
   }
 }
+type OrderNotice={id:string;orderId:string;eventType:string;attempts:number};
+type NoticeOrder=Pick<Row,"product"|"supplierPlan"|"id"|"code"|"title"|"amountCents"|"method"|"status">;
 async function sendOrderEmails(env: Env) {
   if (!hasEmailConfig(env)) return;
-  const now = Date.now();
-  const pending = await env.DB.prepare("SELECT id,orderId,eventType,attempts FROM email_outbox WHERE sentAt IS NULL AND nextAttemptAt<=? ORDER BY createdAt LIMIT 5").bind(now).all<{ id: string; orderId: string; eventType: string; attempts: number }>();
-  for (const item of pending.results) {
-    const claimed = await env.DB.prepare("UPDATE email_outbox SET attempts=attempts+1,nextAttemptAt=? WHERE id=? AND sentAt IS NULL AND nextAttemptAt<=?").bind(now + 60000, item.id, now).run();
-    if (!claimed.meta.changes) continue;
+  const now=Date.now();
+  const pending=await env.DB.prepare("SELECT id,orderId,eventType,attempts FROM email_outbox WHERE sentAt IS NULL AND nextAttemptAt<=? ORDER BY createdAt LIMIT 5").bind(now).all<OrderNotice>();
+  for(const item of pending.results) {
+    const claimed=await env.DB.prepare("UPDATE email_outbox SET attempts=attempts+1,nextAttemptAt=? WHERE id=? AND sentAt IS NULL AND nextAttemptAt<=?").bind(now+60000,item.id,now).run();
+    if(claimed.meta.changes) await deliverOrderEmail(env,item);
+  }
+}
+
+async function deliverOrderEmail(env: Env,item:OrderNotice,known?:NoticeOrder) {
     try {
-      const order = await env.DB.prepare("SELECT id,code,title,amountCents,method,createdAt,status FROM orders WHERE id=?").bind(item.orderId).first<{ id: string; code: string; title: string; amountCents: number; method: string; createdAt: number; status: string }>();
+      const order=known ?? await env.DB.prepare("SELECT product,supplierPlan,id,code,title,amountCents,method,status FROM orders WHERE id=?").bind(item.orderId).first<NoticeOrder>();
       if (!order) throw new Error("order_missing");
       const esc = (value: string) => value.replace(/[&<>\"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]!);
       const autoConfirmed = item.eventType === "reported" && (order.status === "processing" || order.status === "complete");
-      const eventText = autoConfirmed
+      const partnerStatus=autoConfirmed && order.product==="partner"
+        ? order.status!=="complete" ? "合伙人已收款，开通待确认" :
+          order.supplierPlan?.startsWith("api-") ? "API 合伙人已付款，请安排对接" : "合伙人权益已生效" : "";
+      const eventText = partnerStatus || (autoConfirmed
         ? "支付宝已自动确认收款，请前往工作台发货"
-        : item.eventType === "reported" ? "买家已提交付款，请核实到账" : "有新订单，请留意后续付款";
-      const subject = autoConfirmed
+        : item.eventType === "reported" ? "买家已提交付款，请核实到账" : "有新订单，请留意后续付款");
+      const subject = partnerStatus ? partnerStatus+" · "+order.title+" · "+order.code : autoConfirmed
         ? `已收款待发货：订单 ${order.code}`
         : item.eventType === "reported" ? `待核实付款：订单 ${order.code}` : `新订单：${order.title} · ${order.code}`;
-      const statusText = autoConfirmed ? "支付宝已自动核款（待发货）" : item.eventType === "reported" ? "等待店主核实" : "等待买家付款";
+      const statusText = partnerStatus || (autoConfirmed ? "支付宝已自动核款（待发货）" : item.eventType === "reported" ? "等待店主核实" : "等待买家付款");
       const html = `<div style="font-family:Arial,sans-serif;line-height:1.8;color:#202634"><h2>${esc(eventText)}</h2><p>订单码：<strong>${esc(order.code)}</strong></p><p>订单编号：${esc(order.id)}</p><p>商品：${esc(order.title)}</p><p>金额：¥${(order.amountCents / 100).toFixed(2)}</p><p>付款方式：${order.method === "wechat" ? "微信" : "支付宝"}</p><p>状态：${statusText}</p><p><a href="https://musetoken.store/admin/">打开店主工作台</a></p></div>`;
       const text = `${eventText}\n订单码：${order.code}\n订单编号：${order.id}\n商品：${order.title}\n金额：¥${(order.amountCents / 100).toFixed(2)}\n付款方式：${order.method === "wechat" ? "微信" : "支付宝"}\n状态：${statusText}\n店主工作台：https://musetoken.store/admin/`;
       await sendEmail(env, item.id, subject, html, text);
@@ -399,7 +418,6 @@ async function sendOrderEmails(env: Env) {
       const reason = error instanceof Error ? error.message.slice(0, 120) : "send_failed";
       await env.DB.prepare("UPDATE email_outbox SET nextAttemptAt=?,lastError=? WHERE id=? AND sentAt IS NULL").bind(retryAt, reason, item.id).run();
     }
-  }
 }
 function pushSubscription(value: unknown): PushSubscription | null {
   if (!value || typeof value !== "object") return null;
@@ -424,7 +442,7 @@ async function queueOrderPush(env: Env, order: Row, eventType: "created" | "repo
   const now = Date.now();
   await env.DB.prepare("INSERT OR IGNORE INTO push_outbox(orderId,eventType,endpoint,nextAttemptAt,createdAt) SELECT ?,?,endpoint,?,? FROM push_subscriptions")
     .bind(order.id, eventType, now, now).run();
-  if (env.PUSH_PUBLIC_KEY && env.PUSH_PRIVATE_KEY) ctx.waitUntil(sendOrderPushes(env));
+  if (env.PUSH_PUBLIC_KEY && env.PUSH_PRIVATE_KEY) ctx.waitUntil(sendOrderPushes(env,order.product==="partner" ? order.id : undefined));
 }
 async function queueAgentPush(env: Env, order: Row, ctx: ExecutionContextLike) {
   const now=Date.now();
@@ -470,11 +488,11 @@ async function sendSecurityPushes(env: Env) {
 }
 
 
-async function sendOrderPushes(env: Env) {
+async function sendOrderPushes(env: Env, priorityId?:string) {
   if (!env.PUSH_PUBLIC_KEY || !env.PUSH_PRIVATE_KEY) return;
   const now = Date.now();
-  const pending = await env.DB.prepare("SELECT p.orderId,p.eventType,p.endpoint,p.attempts,s.subscription,o.code,o.title,o.status FROM push_outbox p JOIN push_subscriptions s ON s.endpoint=p.endpoint JOIN orders o ON o.id=p.orderId WHERE p.sentAt IS NULL AND p.nextAttemptAt<=? ORDER BY p.createdAt LIMIT 10")
-    .bind(now).all<{ orderId: string; eventType: string; endpoint: string; attempts: number; subscription: string; code: string; title: string; status: string }>();
+  const pending = await env.DB.prepare("SELECT p.orderId,p.eventType,p.endpoint,p.attempts,s.subscription,o.code,o.title,o.status,o.product,o.supplierPlan FROM push_outbox p JOIN push_subscriptions s ON s.endpoint=p.endpoint JOIN orders o ON o.id=p.orderId WHERE p.sentAt IS NULL AND p.nextAttemptAt<=? ORDER BY (p.orderId=?) DESC,p.createdAt LIMIT 10")
+    .bind(now,priorityId ?? null).all<{ supplierPlan:string|null; product:string; orderId: string; eventType: string; endpoint: string; attempts: number; subscription: string; code: string; title: string; status: string }>();
   for (const item of pending.results) {
     const claimed = await env.DB.prepare("UPDATE push_outbox SET attempts=attempts+1,nextAttemptAt=? WHERE orderId=? AND eventType=? AND endpoint=? AND sentAt IS NULL AND nextAttemptAt<=?")
       .bind(now + 60000, item.orderId, item.eventType, item.endpoint, now).run();
@@ -488,7 +506,7 @@ async function sendOrderPushes(env: Env) {
         env,
         subscription,
         autoPaid ? "支付宝已自动核款" : reported ? "买家已反馈付款" : "Muse 商店新订单",
-        autoPaid ? `订单码 ${item.code} 已到账，请发货。` : reported ? `订单码 ${item.code}，请核实到账。` : `${item.title} · 订单码 ${item.code}`,
+        autoPaid && item.product==="partner" ? item.title+" · "+(item.status!=="complete"?"已收款，开通待确认":item.supplierPlan?.startsWith("api-")?"已付款，请安排接入":"已生效") : autoPaid ? `订单码 ${item.code} 已到账，请发货。` : reported ? `订单码 ${item.code}，请核实到账。` : `${item.title} · 订单码 ${item.code}`,
         `${item.orderId}:${item.eventType}`,
       );
       if (response.status === 404 || response.status === 410) {
@@ -634,7 +652,7 @@ async function syncVibePayOrder(
   const vp = await readVibePayOrder(env, row.id);
   if (!vp || vp.confirmedAt !== null) return { row, confirmed: false, checked: false };
   const now = Date.now();
-  if (!force && now - vp.lastCheckedAt < 3500) {
+  if (!force && now - vp.lastCheckedAt < (row.product==="partner" ? 300 : 3500)) {
     return { row, confirmed: false, checked: false };
   }
   try {
@@ -658,6 +676,12 @@ async function syncVibePayOrder(
       const updated = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>();
       if (orderUpdate.meta.changes) {
         const targetRow = updated ?? row;
+        if (row.product==="partner") {
+          const upgraded=partnerUpgradePlans.some(p=>p.id===row.supplierPlan);
+          const event=targetRow.status!=="complete" ? "processing" : upgraded ? "upgraded" :
+            row.supplierPlan?.startsWith("api-") ? "onboarding" : "activated";
+          await publishPartner(env,event,ctx);
+        }
         const background: ExecutionContextLike = ctx ?? { waitUntil: () => {} };
         await Promise.all([
           queueOrderEmail(env, targetRow, "reported", background),
@@ -687,7 +711,7 @@ async function syncVibePayOrder(
   }
 }
 
-async function syncPendingVibePayOrders(env: Env): Promise<boolean> {
+async function syncPendingVibePayOrders(env: Env,ctx?:ExecutionContextLike): Promise<boolean> {
   if (!vibePayConfigured(env)) return false;
   const cutoff = Date.now() - 2 * 3600_000;
   const rows = await env.DB.prepare(`SELECT o.* FROM orders o
@@ -700,22 +724,26 @@ async function syncPendingVibePayOrders(env: Env): Promise<boolean> {
   // A slow gateway request for one buyer must not block the other orders.
   for (let i = 0; i < rows.results.length; i += 3) {
     const batch = await Promise.allSettled(rows.results.slice(i, i + 3).map(row =>
-      syncVibePayOrder(env, row, undefined, true)
+      syncVibePayOrder(env, row, undefined, true,ctx)
     ));
     if (batch.some(result => result.status === "fulfilled" && result.value.confirmed)) anyConfirmed = true;
   }
-  const retries = await env.DB.prepare(`SELECT id FROM orders WHERE product='partner' AND status='processing'
-    AND paidAt IS NOT NULL ORDER BY updatedAt LIMIT 5`).all<{id:string}>();
-  for (const order of retries.results) await finishMembership(env,order.id);
+  const retries = await env.DB.prepare(`SELECT id,supplierPlan FROM orders WHERE product='partner' AND status='processing'
+    AND paidAt IS NOT NULL ORDER BY updatedAt LIMIT 5`).all<{id:string;supplierPlan:string}>();
+  for (const order of retries.results) {
+    await finishMembership(env,order.id,ctx);
+    if(await env.DB.prepare("SELECT 1 FROM orders WHERE id=? AND status='complete'").bind(order.id).first())
+      await publishPartner(env,order.supplierPlan.startsWith("api-") ? "onboarding" : partnerUpgradePlans.some(p=>p.id===order.supplierPlan) ? "upgraded" : "activated",ctx);
+  }
   return anyConfirmed;
 }
 
 async function publicOrder(env:Env, row: Row, token: string, checkFailed = false) {
   const status = row.status === "pending" && row.expiresAt <= Date.now() ? "expired" : row.status;
   const [support, vibePay, sent] = await Promise.all([
-    orderSupport(env, row.id),
+    row.product==="partner" ? null : orderSupport(env, row.id),
     readVibePayOrder(env, row.id),
-    status === "complete" && row.paidAt !== null
+    row.product!=="partner" && status === "complete" && row.paidAt !== null
       ? env.DB.prepare("SELECT text FROM delivery_history WHERE orderId=? AND state='sent' ORDER BY createdAt DESC, rowid DESC LIMIT 1")
           .bind(row.id).first<{ text: string }>()
       : Promise.resolve(null),
@@ -1061,7 +1089,16 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
         .bind(vibePaySession.outProductId, vibePaySession.externalBuyerId, vibePaySession.decision, vibePaySession.purchaseUrl, vibePaySession.purchaseQrCode, now, now, now, id, requestHash)] : []),
     ]);
     const row = await env.DB.prepare("SELECT * FROM orders WHERE requestHash=?").bind(requestHash).first<Row>();
-    if (row) { if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单"); await queueOrderEmail(env, row, "created", ctx); if (result.meta.changes) { await queueOrderPush(env, row, "created", ctx); await queueAgentPush(env,row,ctx); } return json(await publicOrder(env, row, token), result.meta.changes ? 201 : 200); }
+    if (row) {
+      if (!await matchesInput(row)) throw new HttpError(409, "订单内容已改变，请重新下单");
+      if (result.meta.changes && row.product==="partner") publishPartner(env,"created",ctx);
+      await Promise.all([
+        queueOrderEmail(env,row,"created",ctx),
+        result.meta.changes && queueOrderPush(env,row,"created",ctx),
+        result.meta.changes && row.product!=="partner" && queueAgentPush(env,row,ctx),
+      ]);
+      return json(await publicOrder(env,row,token),result.meta.changes ? 201 : 200);
+    }
     if (input.product === "partner" && !await env.DB.prepare("SELECT 1 WHERE " + availability).bind(...partnerArgs).first())
       throw new HttpError(409,partnerBusy);
     const hold = (await saleHolds(env.DB))[key];
@@ -1414,7 +1451,7 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
     const input = await body(request);
     if (input.expectedAgentId !== agent.id) throw new HttpError(409,"账号已切换，请刷新工作台");
     if (input.orderId) {
-      await limit(env,request,"upgrade-status-"+agent.id,60,60);
+      await limit(env,request,"upgrade-status-"+agent.id,160,60);
       const row = await env.DB.prepare(`SELECT o.* FROM orders o JOIN partner_upgrades u ON u.orderId=o.id
         WHERE u.agentId=? AND o.id=? AND o.product='partner'`).bind(agent.id,str(input.orderId,64)).first<Row>();
       if (!row) throw new HttpError(404,"未找到本账号的升级订单");
@@ -2693,7 +2730,7 @@ async function ownerSession(env:Env,request:Request,owner:string,method:string,m
   return mini ? json({ok:true,session}) : json({ok:true},200,{"Set-Cookie":cookieHeader(request,session,28800)});
 }
 
-async function admin(env: Env, request: Request, path: string, syncTelegram: () => void) {
+async function admin(env: Env, request: Request, path: string, syncTelegram: () => void, ctx: ExecutionContextLike) {
   const sms = env.ADMIN_LOGIN_MODE === "sms";
   if (path === "/api/admin/login-mode" && request.method === "GET") return json({sms,factors:sms && !!env.ADMIN_FACTOR_KEY});
   if (sms && path==="/api/admin/passkey" && request.method==="POST") {
@@ -2763,9 +2800,11 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
     if (["approve","resend"].includes(String(input.action))) {
       if (!hasEmailConfig(env)) throw new HttpError(503,"请先配置发信服务");
     }
-    return json(await reviewApplication(env.DB,input,async (attempt,email,member,salt)=>{
+    const reviewed=await reviewApplication(env.DB,input,async (attempt,email,member,salt)=>{
       await invite(env.DB,member,salt,email,agentMail(env,"partner-login:"+attempt));
-    }));
+    },input.asyncMail===true ? task=>ctx.waitUntil(task.then(state=>publishPartner(env,state==="sent"?"mail":"mailFailed"))) : undefined);
+    if (input.action==="approve" && input.asyncMail===true) publishPartner(env,"review",ctx);
+    return json(reviewed);
   }
   if(sms && path==="/api/admin/factors" && request.method==="POST") {
     if(!env.ADMIN_FACTOR_KEY) throw new HttpError(503,"尚未配置安全中心");
@@ -2784,7 +2823,7 @@ async function admin(env: Env, request: Request, path: string, syncTelegram: () 
   const affectsDelivery = request.method === "POST" && [
     "/api/admin/update", "/api/admin/supplier-deliver", "/api/admin/send-delivery", "/api/admin/confirm-external-delivery", "/api/admin/vibe-pay/check",
   ].includes(path);
-  try { return await authenticatedAdmin(env, request, path, owner); }
+  try { return await authenticatedAdmin(env, request, path, owner,ctx); }
   finally { if (affectsDelivery) syncTelegram(); }
 }
 
@@ -2805,7 +2844,7 @@ const unconfiguredRefund = `a.ruleVersion=0 AND a.commissionCents=0 AND o.paidAt
   AND o.status IN ('processing','complete')
   AND NOT EXISTS (SELECT 1 FROM agent_ledger l WHERE l.orderId=a.orderId)`;
 
-async function authenticatedAdmin(env: Env, request: Request, path: string, owner:boolean) {
+async function authenticatedAdmin(env: Env, request: Request, path: string, owner:boolean,ctx: ExecutionContextLike) {
   if (path === "/api/admin/traffic" && request.method === "GET") {
     const days=Number(new URL(request.url).searchParams.get("days") || "7");
     if (![1,7,30,90].includes(days)) throw new HttpError(400,"请选择今天、近 7、30 或 90 天");
@@ -3984,7 +4023,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     if (orderId) {
       const row = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(orderId).first<Row>();
       if (!row) throw new HttpError(404, "订单不存在");
-      const synced = await syncVibePayOrder(env, row, undefined, true);
+      const synced = await syncVibePayOrder(env, row, undefined, true,ctx);
       return json({
         ok: true,
         configured: true,
@@ -4225,10 +4264,16 @@ const worker = {
         for (const key of Object.keys(await saleHolds(env.DB,true))) stock[key==="museWarranty"?"museAccount":key]=false;
         return withCors(json({ stock }, 200, {"Cache-Control":"no-store"}));
       }
+      if (path==="/api/admin/partner-events") {
+        if (request.method!=="GET" || request.headers.get("Upgrade")?.toLowerCase()!=="websocket" ||
+            !origin || origin!==url.origin || !await requireAdmin(env,request)) throw new HttpError(403,"仅店主可订阅");
+        if (!env.PARTNER_EVENTS) throw new HttpError(503,"提醒服务暂不可用");
+        return await connectOwner(env.PARTNER_EVENTS) as unknown as Response;
+      }
       if (path.startsWith("/api/admin/")) return withCors(await admin({
         ...env,
         notifySecurity: () => ctx.waitUntil(sendSecurityPushes(env).catch(() => console.error("security_queue_failed"))),
-      }, request, path, syncTelegram));
+      }, request, path, syncTelegram,ctx));
       if (path === "/api/catalog/custom" && request.method === "GET") {
         const [rows, holds, order, overrides, promotions, availability] = await Promise.all([
           env.DB.prepare("SELECT id,title,category,description,priceCents FROM custom_products WHERE active=1 ORDER BY createdAt DESC").all(),
@@ -4287,10 +4332,11 @@ const worker = {
         const email=address(input.email);
         const prefix="预约 · "+plan.label+" · ";
         // One open request per email and tier. A reservation never creates an order or grants access.
-        await env.DB.prepare(`INSERT INTO partner_applications(id,kind,applicant,channel,intro,email,createdAt)
+        const reservation=await env.DB.prepare(`INSERT INTO partner_applications(id,kind,applicant,channel,intro,email,createdAt)
           SELECT ?,'api',?,?,?,?,? WHERE NOT EXISTS (
             SELECT 1 FROM partner_applications WHERE kind='api' AND status='pending' AND email=? AND instr(intro,?)=1
           )`).bind(crypto.randomUUID(),applicant,channel,prefix+intro,email,Date.now(),email,prefix).run();
+        if(reservation.meta.changes) publishPartner(env,"reservation",ctx);
         return withCors(json({ok:true}));
       }
       if (path === "/api/partner-application")
@@ -4361,12 +4407,12 @@ const worker = {
       return withCors(json({ message: "订单服务暂时不可用，请稍后重试" }, 500));
     }
   },
-  async scheduled(_event: {scheduledTime: number}, env: Env) {
+  async scheduled(_event: {scheduledTime: number}, env: Env,ctx?:ExecutionContextLike) {
     await expire(env);
     await Promise.all([
       sendSecurityPushes(env).catch(() => console.error("security_queue_failed")),
       (async () => {
-        await syncPendingVibePayOrders(env).catch(() => console.error("vibe_pay_scheduled_sync_failed"));
+        await syncPendingVibePayOrders(env,ctx).catch(() => console.error("vibe_pay_scheduled_sync_failed"));
         await Promise.all([
           syncTelegramOrders(env).catch(() => console.error("telegram_order_sync_failed")),
           sendOrderEmails(env),

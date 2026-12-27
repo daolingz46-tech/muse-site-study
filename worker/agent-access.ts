@@ -17,13 +17,19 @@ export function address(value:unknown){
   return email;
 }
 export async function invite(db:D1Database,id:string,salt:string,email:string,send:Mail){
-  const token=crypto.randomUUID()+crypto.randomUUID();
+  const invitation=await prepareInvitation(email,send);
   const result=await db.prepare("UPDATE agent_email SET invitation=?,expires=? WHERE agentId=? AND salt=? AND verified=0 AND email=?")
-    .bind(await digest(token),Date.now()+86400000,id,salt,email).run();
+    .bind(invitation.hash,invitation.expires,id,salt,email).run();
   if(!result.meta.changes)throw invalid();
+  await invitation.deliver();
+}
+
+export async function prepareInvitation(email:string,send:Mail){
+  const token=crypto.randomUUID()+crypto.randomUUID();
   const link=expectedOrigin+"/agent/#activate="+token;
   const note="链接仅限本人使用，24 小时内有效，激活后自动失效。也可在代理工作台用本邮箱接收验证码登录，无需密码或手机号。若非本人申请，请勿操作。";
-  await send(email,"卡密大王 · 激活代理工作台",'<div style="padding:24px;font:16px/1.8 sans-serif;color:#233756"><h2>欢迎加入卡密大王</h2><p><a style="display:inline-block;background:#a82a3d;color:white;border-radius:10px;padding:10px 22px;text-decoration:none" href="'+link+'">立即激活工作台 →</a></p><p>'+note+'</p></div>',"立即激活工作台："+link+"\n"+note);
+  const deliver=()=>send(email,"卡密大王 · 激活代理工作台",'<div style="padding:24px;font:16px/1.8 sans-serif;color:#233756"><h2>欢迎加入卡密大王</h2><p><a style="display:inline-block;background:#a82a3d;color:white;border-radius:10px;padding:10px 22px;text-decoration:none" href="'+link+'">立即激活工作台 →</a></p><p>'+note+'</p></div>',"立即激活工作台："+link+"\n"+note);
+  return {hash:await digest(token),expires:Date.now()+86400000,deliver};
 }
 async function put(db:D1Database,scope:string,value:string){
   await db.prepare("INSERT OR REPLACE INTO agent_checks(scope,value,expires) VALUES(?,?,?)").bind(scope,value,Date.now()+300000).run();

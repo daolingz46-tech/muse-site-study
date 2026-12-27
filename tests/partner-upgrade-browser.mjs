@@ -7,6 +7,8 @@ try {
   for (const width of [390,1280]) {
     const page=await browser.newPage({viewport:{width,height:900},serviceWorkers:"block"});
     const errors=[];
+    let live;
+    await page.routeWebSocket("**/api/admin/partner-events",ws=>{live=ws;});
     page.on("pageerror",err=>errors.push(err.message));
     const agentId="test", email="upgrade@example.com";
     let tier="partner-basic", pending, paid=false, creates=0;
@@ -51,6 +53,7 @@ try {
       if(path==="/api/admin/visits") return reply({summary:{total:0,today:0,last7Days:0},recent:[]});
       if(path==="/api/admin/catalog") return reply({products:[],otherBatches:[]});
       if(path==="/api/admin/tutorial") return reply({title:"教程",blocks:[],updatedAt:null});
+      if(path==="/api/admin/withdrawal-count") return reply({count:0,applications:0});
       if(path==="/api/admin/agents") return reply({canDelete:true,agents:[profile()],rules:[],rates:[],members:[],products:[]});
       return reply({ok:true,count:0});
     });
@@ -65,19 +68,28 @@ try {
     await page.reload();
     await expect(qr).toHaveAttribute("src",/^data:image/);
     expect(creates).toBe(1);
+    const start=Date.now();
     paid=true;
-    await page.getByRole("button",{name:/我已付款/}).click();
+    await page.waitForFunction(()=>document.querySelector(".agent-welcome")?.textContent.includes("高级合伙人"),null,{timeout:1000});
+    console.log("upgrade view",Date.now()-start,"ms");
     await expect(page.locator(".agent-welcome")).toContainText("高级合伙人");
     await expect(page.locator("#agent-upgrade button")).toHaveText(["补差 ¥39 升级"]);
     await expect(qr).toHaveCount(0);
     expect(page.url()).toBe(base+"/agent/?view=agent-upgrade");
     tier="partner-max";
     await page.reload();
-    await expect(page.locator(".agent-welcome")).toContainText("旗舰合伙人");
+    await expect(page.locator(".agent-welcome")).toContainText("旗舰合伙人",{timeout:15000});
     await expect(page.locator(".upgrade-link")).toHaveCount(0);
     await page.goto(base+"/admin/agents/");
     await expect(page.locator(".paid-tier-badge")).toHaveText("旗舰合伙人 · 80%");
     await expect(page.locator(".wb-agent-card").first()).toContainText(email);
+    await expect.poll(()=>Boolean(live)).toBe(true);
+    for(const [event,notice] of [["reservation","预约"],["activated","权益已生效"],["upgraded","升级成功"]]){
+      const start=Date.now();
+      live.send(event);
+      await page.waitForFunction(text=>document.querySelector(".wb-alert")?.textContent.includes(text),notice,{timeout:1000});
+      console.log("admin",event,Date.now()-start,"ms");
+    }
     expect(errors).toEqual([]);
     console.log("PASS",width);
     await page.close();

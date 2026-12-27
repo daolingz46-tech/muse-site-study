@@ -215,12 +215,18 @@ function checkout(ref,initial) {
   const verify = view.querySelector(".verify");
   let timer,checking=false,lastCheck=0,rendered=false,done=false;
   let stage = "";
+  // Keep checks single-flight. Count network time toward the interval.
+  const poll = order => {
+    const gap = order.vibePay.checkFailed || order.stockIssue ? 4000 :
+      order.status==="processing" ? 250 : 550;
+    timer = setTimeout(()=>check(false),Math.max(100, gap - (lastCheck ? Date.now()-lastCheck : 0)));
+  };
   const alive = () => box.open && view.isConnected && !done;
   function display(order) {
     const choice = identify(order,ref);
     const nextStage = order.status + Boolean(order.vibePay.checkFailed);
     if (stage === nextStage && order.status === "pending") {
-      timer = setTimeout(()=>check(false),3700);
+      poll(order);
       return;
     }
     stage = nextStage;
@@ -257,7 +263,7 @@ function checkout(ref,initial) {
       forget(ref);
       refreshPrices();
       view.querySelector(".restart").onclick = () => start(choice);
-    } else timer = setTimeout(()=>check(false),pending ? 3700 : 2200);
+    } else poll(order);
   }
   async function check(force) {
     if (!alive() || checking || document.hidden) return;
@@ -286,9 +292,14 @@ function checkout(ref,initial) {
       checking = verify.disabled = false;
     }
   }
-  verify.onclick = () => check(true);
+  verify.onclick = () => {
+    if (checking) {
+      stage = "";
+      status.textContent = "正在核对支付结果…";
+    } else check(true);
+  };
   current = {
-    resume:()=>check(Date.now()-lastCheck>2000),
+    resume:()=>check(Date.now()-lastCheck>450),
     stop:()=>clearTimeout(timer),
   };
   if (initial) display(initial);

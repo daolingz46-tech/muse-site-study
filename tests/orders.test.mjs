@@ -32,6 +32,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
   let supplierTimeout = false;
   let supplierNoInstructions = false;
   let deliveryFailure = false;
+  let delayInvitation=false;
   let supplierBalanceEnough = true;
   let supplierStock = 10;
   let gmailTrade = "BATCH-16688";
@@ -122,6 +123,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     if (input.purpose === "capability_probe") return Response.json({ ok: true, buyerDelivery: true, attachments: true });
     if (input.purpose === "customer_threads") return Response.json({ok:true,messages:[...legacyMessages,{id:"mail1",direction:"received",subject:"订单 1234",text:"hello",date:100,canReply:true},{id:"mail2",direction:"received",subject:"其他问题",text:"help",date:101,canReply:true}]});
     if (input.purpose === "customer_reply") { sentMessages.push(input); return Response.json({ok:true}); }
+    if(delayInvitation && input.id?.startsWith("partner-login:")) await new Promise(resolve=>setTimeout(resolve,1300));
     if (deliveryFailure && input.purpose === "buyer_delivery") throw new Error("simulated mail timeout");
     sentMessages.push(input);
     return Response.json({ ok: true });
@@ -3138,7 +3140,20 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(direct.id,direct.payeeId);
       assert.equal(queue.rows[0].parentName,null);
       const resend={action:"resend",id,mailAt:queue.rows[0].mailAt,email:"ignore@example.test"};
-      assert.equal((await review(resend)).data.mailState,"sent");
+      delayInvitation=true;
+      const start=Date.now();
+      try {
+        assert.equal((await review({...resend,asyncMail:true})).data.mailState,"sending");
+        assert.ok(Date.now()-start<1000,"slow mail must not block the owner");
+        console.log("async invitation accepted in",Date.now()-start,"ms");
+        let state;
+        do {
+          await new Promise(resolve=>setTimeout(resolve,50));
+          state=await database.prepare("SELECT mailState FROM partner_applications WHERE id=?").bind(id).first();
+        } while(state.mailState==="sending" && Date.now()-start<4000);
+        assert.equal(state.mailState,"sent");
+        assert.ok(Date.now()-start>=1300);
+      } finally { delayInvitation=false; }
       assert.equal((await review(resend)).status,409);
       const message=sentMessages.findLast(m=>m.id?.startsWith("partner-login:"));
       assert.equal(message.to,entry.email);

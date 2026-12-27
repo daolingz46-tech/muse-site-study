@@ -867,6 +867,7 @@ function PartnerUpgrade({agent,onDone}:{agent:Agent;onDone:()=>Promise<void>}) {
   const [error,setError] = useState("");
   const retry = useRef(new Map<string,string>());
   const verify = useRef<()=>void>(()=>{});
+  const [verifying,setVerifying]=useState(false);
   const plans = partnerUpgradePlans.filter(plan=>plan.fromTier===agent.membership?.tier);
   const expired = order && ["expired","cancelled"].includes(order.status);
   const pending = order?.status==="pending";
@@ -884,8 +885,11 @@ function PartnerUpgrade({agent,onDone}:{agent:Agent;onDone:()=>Promise<void>}) {
     if (!id) return;
     let active=true, running=false, timer:number|undefined;
     async function check(force=false) {
-      if (!active || running || document.hidden) return;
+      if (!active || document.hidden) return;
+      if (force) setVerifying(true);
+      if (running) return;
       running=true;
+      const started=Date.now();
       window.clearTimeout(timer);
       try {
         const next=await agentRequest("/api/agent/upgrade",{expectedAgentId:agent.id,orderId:id,forceVerify:force}) as UpgradeOrder;
@@ -894,18 +898,20 @@ function PartnerUpgrade({agent,onDone}:{agent:Agent;onDone:()=>Promise<void>}) {
         setError(next.vibePay?.checkFailed ? "核款稍有延迟，正在重试，请勿重复付款。" : "");
         if (next.status==="complete") {await onDone(); return;}
         if (["expired","cancelled"].includes(next.status)) return;
-        timer=window.setTimeout(check,next.status==="pending" ? Math.min(3800,Math.max(100,next.expiresAt-Date.now())) : 3800);
+        const gap=next.vibePay?.checkFailed || next.stockIssue ? 4000 : next.status==="processing" ? 250 : 550;
+        timer=window.setTimeout(check,Math.max(100,gap-(Date.now()-started)));
       } catch (cause) {
         if (!active) return;
         setError(errorMessage(cause)+" 将自动重试，请勿重复付款。");
         timer=window.setTimeout(check,5000);
-      } finally {running=false;}
+      } finally {running=false;if(active)setVerifying(false);}
     }
     verify.current=()=>void check(true);
-    const resume=()=>void check();
+    const resume=()=>void check(true);
+    window.addEventListener("focus",resume);
     document.addEventListener("visibilitychange",resume);
     void check();
-    return ()=>{active=false;window.clearTimeout(timer);document.removeEventListener("visibilitychange",resume);};
+    return ()=>{active=false;window.clearTimeout(timer);window.removeEventListener("focus",resume);document.removeEventListener("visibilitychange",resume);};
   },[id,agent.id,onDone]);
   async function start(plan:typeof partnerUpgradePlans[number]) {
     if (busy || id) return;
@@ -931,7 +937,7 @@ function PartnerUpgrade({agent,onDone}:{agent:Agent;onDone:()=>Promise<void>}) {
       <span role="status">{complete ? "已开通，正在更新工作台" : expired ? "订单已失效，请勿继续扫码" :
         order?.stockIssue ? "已收款，升级待店主核查，请勿重复付款" : pending ? "请使用支付宝扫码，付款后自动升级" :
         order?.status==="processing" ? "已收款，正在升级" : "正在核对订单…"}</span>
-      {!complete && <button className="agent-secondary" onClick={()=>verify.current()}>我已付款，查询结果</button>}
+      {!complete && <button className="agent-secondary" disabled={verifying} onClick={()=>verify.current()}>{verifying?"正在核对支付结果…":"我已付款，查询结果"}</button>}
       {expired && <button className="agent-primary" onClick={()=>{retry.current.clear();setOrder(undefined);setId(undefined);setError("");}}>重新选择档位</button>}
     </div> : <div className="agent-upgrade-options">{plans.map(plan=>{
       const ready=agent.upgradePlans?.some(item=>item.id===plan.id && item.configured);
