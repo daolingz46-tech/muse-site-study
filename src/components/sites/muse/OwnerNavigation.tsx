@@ -4,7 +4,7 @@ import {
   LogOut, Settings2, ShieldCheck, Truck, Users, Volume2, VolumeX, Wallet,
 } from "lucide-react";
 import { formatMoney, storeName } from "./catalog";
-import type { ProfitDay } from "./DailyProfit";
+import { money, profitNote, type ProfitDay } from "./DailyProfit";
 
 const sections = [
   { id: "orders", icon: ClipboardList, label: "订单", short: "订单", title: "订单工作台" },
@@ -89,7 +89,7 @@ export type OrderSummary = {
 };
 
 export function OrderOverview({ summary, todayProfit, filter, select, openStats }: {
-  summary: OrderSummary;
+  summary: Omit<OrderSummary, "todayCents"> & { todayCents: number | null };
   todayProfit?: ProfitDay;
   filter: string;
   select: (status: string) => void;
@@ -113,20 +113,18 @@ export function OrderOverview({ summary, todayProfit, filter, select, openStats 
       <article className="owner-summary owner-revenue">
         <span className="owner-figure"><Wallet size={20} /></span>
         <span>今日确认收款</span>
-        <strong>¥{formatMoney(summary.todayCents)}</strong>
+        <strong>{summary.todayCents==null?"—":"¥"+formatMoney(summary.todayCents)}</strong>
       </article>
-      <button type="button" className="owner-summary owner-profit" onClick={openStats}>
-        <span className="owner-figure"><Wallet size={20} /></span>
-        <span>今日毛利</span>
-        <strong>{todayProfit?.gross == null ? "待核实" : `¥${formatMoney(todayProfit.gross)}`}</strong>
-        <ChevronRight size={16} aria-hidden="true" />
-      </button>
-      <button type="button" className="owner-summary owner-net-profit" onClick={openStats}>
-        <span className="owner-figure"><Wallet size={20} /></span>
-        <span>今日分佣后利润</span>
-        <strong>{todayProfit?.profit == null ? "待核实" : `¥${formatMoney(todayProfit.profit)}`}</strong>
-        <ChevronRight size={16} aria-hidden="true" />
-      </button>
+      {todayProfit && (["gross","profit"] as const).map(key=>{
+        const profit=key==="profit", note=profitNote(todayProfit,profit);
+        return <button key={key} type="button" className={"owner-summary "+(profit?"owner-net-profit":"owner-profit")} onClick={openStats}>
+          <span className="owner-figure"><BarChart3 size={20} /></span>
+          <span>{profit?"今日分佣后利润":"今日毛利"}</span>
+          <strong data-loss={(todayProfit[key]??0)<0}>{todayProfit[key]==null?"待核实":money(todayProfit[key])}</strong>
+          <ChevronRight size={16} aria-hidden="true" />
+          <small>{todayProfit[key]!=null && note ? note+" · ":""}查看趋势 ›</small>
+        </button>;
+      })}
     </section>
   );
 }

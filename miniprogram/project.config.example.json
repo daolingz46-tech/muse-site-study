@@ -1,0 +1,10 @@
+{
+  "appid": "touristappid",
+  "projectname": "store-workbench",
+  "compileType": "miniprogram",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "minified": true
+  }
+}

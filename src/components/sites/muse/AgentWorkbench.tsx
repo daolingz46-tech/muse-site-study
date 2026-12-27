@@ -325,12 +325,16 @@ function TeamManager({agentId}:{agentId:string}) {
     const start=version.current;
     read().then(result=>{if(active && start===version.current)setData(result);}).catch(e=>{if(active && start===version.current)setError(errorMessage(e));});
     // Refresh stock without replacing unsaved team settings or requesting earnings.
+    let loading=false;
     const refresh=async()=>{
-      if (document.hidden) return;
+      if (document.hidden || loading) return;
+      loading=true;
+      const revision=version.current;
       try {
         const {products}=await read();
-        if(active) setData(current=>current && {...current,products});
+        if(active && revision===version.current) setData(current=>current && {...current,products});
       } catch { /* Keep the last known stock until the next refresh. */ }
+      finally {loading=false;}
     };
     const timer=setInterval(refresh,30000);
     document.addEventListener("visibilitychange",refresh);
@@ -510,17 +514,40 @@ function TeamManager({agentId}:{agentId:string}) {
   </section>;
 }
 
-async function loadAgentDashboard() {
+async function loadAgentDashboard(onOrders?:(agent:Agent,orders:AgentOrder[])=>void) {
   const current=readAgent(await agentRequest("/api/agent/me"));
   if (current.bindingRequired) return {current,nextOrders:[],nextBalance:null,nextWithdrawals:[]};
   const member=current.role==="member";
-  const [orders, balance, withdrawals]=await Promise.all([
-    agentRequest("/api/agent/orders"),
-    member?null:agentRequest("/api/agent/balance"),
-    member?null:agentRequest("/api/agent/withdrawals"),
-  ]);
-  return {current,nextOrders:readOrders(orders,current.id),nextBalance:member?null:readBalance(balance,current.id),
-    nextWithdrawals:member?[]:readWithdrawals(withdrawals,current.id)};
+  // A transient settlement outage must not hide verified orders, or enable
+  // withdrawals using an old balance. An expired session still fails closed.
+  const unavailable=Symbol("unavailable");
+  const finance=async (path:string)=>{
+    try { return await agentRequest(path); }
+    catch(cause) {
+      if (cause instanceof TypeError || (cause instanceof DOMException && cause.name==="TimeoutError")
+        || (cause instanceof AgentRequestError && (cause.status===429 || cause.status>=500))) return unavailable;
+      throw cause;
+    }
+  };
+  let active=true;
+  try {
+    const [orders,balance,withdrawals]=await Promise.all([
+      agentRequest("/api/agent/orders").then(value=>{
+        const rows=readOrders(value,current.id);
+        if (active) onOrders?.(current,rows);
+        return rows;
+      }),
+      member?null:finance("/api/agent/balance"),
+      member?null:finance("/api/agent/withdrawals"),
+    ]);
+    const nextBalance=member||balance===unavailable?null:readBalance(balance,current.id);
+    const nextWithdrawals=member||withdrawals===unavailable?[]:readWithdrawals(withdrawals,current.id);
+    if (balance===unavailable || withdrawals===unavailable)
+      return {current,nextOrders:orders,nextBalance:null,nextWithdrawals:[]};
+    return {current,nextOrders:orders,nextBalance,nextWithdrawals};
+  } finally {
+    active=false;
+  }
 }
 
 function catalogRule(item: AgentPrice, member: boolean) {
@@ -1029,29 +1056,54 @@ export function AgentWorkbench() {
   const withdrawalInFlight = useRef(false);
   const payoutFile = useRef<HTMLInputElement>(null);
 
+  const [ordersUpdated,setOrdersUpdated]=useState(0);
+  const [financeLoading,setFinanceLoading]=useState(false);
+  const [stale,setStale]=useState(false);
+  const generation=useRef(0);
   const refresh = useCallback(async (keepOnNetworkError=false) => {
+    const request=++generation.current;
     try {
-      const {current,nextOrders,nextBalance,nextWithdrawals}=await loadAgentDashboard();
+      const {current,nextOrders,nextBalance,nextWithdrawals}=await loadAgentDashboard((profile,rows)=>{
+        if(request!==generation.current || keepOnNetworkError) return;
+        setAgent(profile);setOrders(rows);setOrdersUpdated(Date.now());setStale(false);
+        setBalance(null);setWithdrawals([]);setFinanceLoading(profile.role!=="member");
+      });
+      if(request!==generation.current) return;
       setAgent(current);
-      setOrders(nextOrders);
+      setOrders(nextOrders); setOrdersUpdated(Date.now());
       setBalance(nextBalance); setWithdrawals(nextWithdrawals);
-      setPendingWithdrawal(recoverWithdrawal(current.id));
+      setPendingWithdrawal(recoverWithdrawal(current.id));setStale(false);
     } catch (cause) {
+      if(request!==generation.current) return;
       if(keepOnNetworkError && (cause instanceof TypeError || (cause instanceof DOMException && cause.name==="TimeoutError"))) throw cause;
       setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); throw cause;
+    } finally {
+      if(request===generation.current) { setFinanceLoading(false); setLoading(false); }
     }
   }, []);
   useEffect(() => {
-    let active = true;
+    const lifecycle=generation;
+    const request=++lifecycle.current;
     void (async () => {
       try {
-        const {current,nextOrders,nextBalance,nextWithdrawals}=await loadAgentDashboard();
-        if (active) { setAgent(current); setOrders(nextOrders); setBalance(nextBalance); setWithdrawals(nextWithdrawals); setPendingWithdrawal(recoverWithdrawal(current.id)); }
+        const {current,nextOrders,nextBalance,nextWithdrawals}=await loadAgentDashboard((profile,rows)=>{
+          if(request!==generation.current) return;
+          // Identity and order ownership have both been checked. Keep payment
+          // controls unavailable until the matching balance is also verified.
+          setAgent(profile);setOrders(rows);setOrdersUpdated(Date.now());
+          setFinanceLoading(profile.role!=="member");
+        });
+        if (request===generation.current) {
+          setAgent(current);setOrders(nextOrders);setOrdersUpdated(Date.now());
+          setBalance(nextBalance); setWithdrawals(nextWithdrawals); setPendingWithdrawal(recoverWithdrawal(current.id));
+        }
       } catch (cause) {
-        if (active && !(cause instanceof AgentRequestError && cause.status === 401)) setError(errorMessage(cause));
-      } finally { if (active) setLoading(false); }
+        if (request!==generation.current) return;
+        setAgent(null);setOrders([]);setBalance(null);setWithdrawals([]);
+        if (!(cause instanceof AgentRequestError && cause.status === 401)) setError(errorMessage(cause));
+      } finally { if (request===generation.current) {setLoading(false);setFinanceLoading(false);} }
     })();
-    return () => { active = false; };
+    return () => { ++lifecycle.current; };
   }, []);
 
   async function login(event: FormEvent<HTMLFormElement>) {
@@ -1069,7 +1121,7 @@ export function AgentWorkbench() {
   async function logout() {
     if (busy) return;
     setBusy(true); setError("");
-    try { if(pushEndpoint && !agent?.bindingRequired){await agentRequest("/api/agent/push-unsubscribe",{endpoint:pushEndpoint});const reg=await navigator.serviceWorker.getRegistration("/agent/");const sub=await reg?.pushManager.getSubscription();await sub?.unsubscribe();setPushEndpoint("");} await agentRequest("/api/agent/logout", {}); setProofUntil(0);setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
+    try { if(pushEndpoint && !agent?.bindingRequired){await agentRequest("/api/agent/push-unsubscribe",{endpoint:pushEndpoint});const reg=await navigator.serviceWorker.getRegistration("/agent/");const sub=await reg?.pushManager.getSubscription();await sub?.unsubscribe();setPushEndpoint("");} await agentRequest("/api/agent/logout", {}); ++generation.current; setLoading(false); setFinanceLoading(false); setProofUntil(0);setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
     catch (cause) {
       if (cause instanceof AgentRequestError && cause.status === 401) { setAgent(null); setPayoutImage(null); setWithdrawalAmount(""); setPushMessage(null); setOrders([]); setBalance(null); setWithdrawals([]); setPendingWithdrawal(null); setPassword(""); setNotice(""); }
       else setError(errorMessage(cause));
@@ -1079,7 +1131,7 @@ export function AgentWorkbench() {
   async function refreshOrders() {
     if (busy) return;
     setBusy(true); setError("");setNotice("");
-    try { await refresh(true); setNotice(agent?.role==="member"?"订单已更新":"订单和结算信息已更新"); }
+    try { await refresh(true); setStale(false); setNotice("订单已更新"); }
     catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
@@ -1155,6 +1207,33 @@ export function AgentWorkbench() {
   if (agent?.role === "partner") pages.push("agent-team");
   if (canUpgrade) pages.push("agent-upgrade");
   const { view, link } = useWorkspaceView(pages);
+  const agentId=agent?.id;
+  useEffect(()=>{
+    if(!agentId || agent?.bindingRequired || busy || loading || view!=="agent-orders") return;
+    let active=true, running=false;
+    const sync=async()=>{
+      if (!active || running || document.hidden || Date.now()-ordersUpdated<15000) return;
+      running=true;
+      const request=generation.current;
+      try {
+        const value=await agentRequest("/api/agent/orders");
+        if (!active || request!==generation.current) return;
+        const rows=readOrders(value,agentId);
+        setOrders(rows);setOrdersUpdated(Date.now());setStale(false);
+      } catch(cause) {
+        if (!active || request!==generation.current) return;
+        if(cause instanceof AgentRequestError && [401,403].includes(cause.status)) {
+          ++generation.current;setAgent(null);setOrders([]);setBalance(null);setWithdrawals([]);setPendingWithdrawal(null);
+          setPayoutImage(null);setWithdrawalAmount("");setProofUntil(0);setError("登录已过期，请重新登录。");
+        } else setStale(true);
+      } finally {running=false;}
+    };
+    const timer=window.setInterval(sync,30000);
+    const initial=window.setTimeout(sync,0);
+    document.addEventListener("visibilitychange",sync);
+    window.addEventListener("online",sync);
+    return ()=>{active=false;window.clearInterval(timer);window.clearTimeout(initial);document.removeEventListener("visibilitychange",sync);window.removeEventListener("online",sync);};
+  },[agentId,agent?.bindingRequired,busy,loading,view,ordersUpdated]);
   if (!agent||token) return <main className="agent-page agent-auth">
     <section className="agent-card agent-login">
       <div className="agent-auth-icon"><ShieldCheck size={29}/></div>
@@ -1232,12 +1311,18 @@ export function AgentWorkbench() {
         <PartnerUpgrade key={agent.id+"-"+agent.membership?.tier} agent={agent} onDone={upgradeDone}/>
       </WorkspaceView>}
       <WorkspaceView active={view==="agent-orders"}>
-        <OrderHistory orders={orders} member={agent.role==="member"} partner={agent.role==="partner"}/>
+        <div className="agent-synced" data-stale={stale}>
+          {stale?"暂时无法同步，保留上次订单":"订单自动更新"}
+          {ordersUpdated>0 && <time dateTime={new Date(ordersUpdated).toISOString()}>{new Date(ordersUpdated).toLocaleTimeString("zh-CN",{hour12:false})}</time>}
+        </div>
+        <OrderHistory key={agent.id} orders={orders} member={agent.role==="member"} partner={agent.role==="partner"}/>
       </WorkspaceView>
       <WorkspaceView active={view==="agent-catalog"}>
         <AgentCatalog key={agent.id} agent={agent}/>
       </WorkspaceView>
       <WorkspaceView active={view==="agent-settlement"}>
+      {financeLoading && <p className="agent-hint" role="status">正在核对余额和提现记录…</p>}
+      {!financeLoading && !balance && agent.role!=="member" && <p className="agent-error" role="alert">暂时无法核对余额或提现记录，已暂停提现。<button type="button" className="agent-secondary" disabled={busy} onClick={()=>void refreshOrders()}>{busy?"正在核对…":"重新核对"}</button></p>}
       {balance && <BalanceOverview balance={balance}/>}
       {balance && <section className="agent-card" id="agent-settlement">
         <h2><HandCoins/>佣金提现</h2>

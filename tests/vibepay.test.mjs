@@ -308,6 +308,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
   {
     const mf = makeMf({
       RESEND_API_KEY: randomUUID(),
+      OWNER_NOTIFICATION_EMAIL: "shop@example.com",
       VIBE_PAY_PRODUCTS: JSON.stringify(apiIds),
       VIBE_PAY_APP_ID: "2021006100000001",
       VIBE_PAY_PRIVATE_KEY: stripPemHeaders(merchantKeys.privateKey),

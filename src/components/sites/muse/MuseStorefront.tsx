@@ -19,6 +19,8 @@ import { FestivalWindow, RamGreeting, Snowfall, SpringScene, WinterMark } from "
 import { BrandPosition, ServicePreview, servicePreview } from "./ServicePreview";
 import { codexPhone, geminiPro, gmailAccount, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
+import { PublicSchema } from "./PublicSchema";
+import { SearchContent } from "./SearchContent";
 import {trackProduct} from "./traffic-client";
 import { ProductSubpanel } from "./ProductSubpanel";
 import { VisitSourceQuestion } from "./VisitSourceQuestion";
@@ -222,7 +224,7 @@ export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: P
       document.querySelector(`meta[property="og:${key}"]`)?.setAttribute("content", value);
     }
   }, [pagePath]);
-  return <ProductView routeProduct={current} />;
+  return <><PublicSchema path={pagePath}/><ProductView routeProduct={current} pagePath={pagePath} /></>;
 }
 
 type HistoryItem = Pick<StoreOrder,"code"|"title"|"amountCents"|"createdAt"|"status"|"quantity"|"support">;
@@ -484,7 +486,7 @@ function EmailOrders() {
   </>;
 }
 
-function ProductView({ routeProduct }: { routeProduct: Product }) {
+function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePath:keyof typeof publicPages }) {
   const [productTabs,setProductTabs]=useState<readonly typeof storeTabs[number][]>(storeTabs);
   useEffect(()=>{
     const controller=new AbortController();
@@ -557,20 +559,23 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   useEffect(() => {
     if (!isGemini) return;
     const signal = new AbortController();
+    let loading = false;
     async function refresh() {
+      if (loading || document.hidden || signal.signal.aborted) return;
+      loading = true;
       try {
-        const response = await fetch(storeApiUrl("/api/catalog/gemini"), { cache: "no-store", signal: signal.signal });
+        const response = await fetch(storeApiUrl("/api/catalog/gemini"), { cache: "no-store", signal: AbortSignal.any([signal.signal, AbortSignal.timeout(9000)]) });
         if (!response.ok) throw new Error("Offer unavailable");
         const offer: GeminiCatalogOffer = await response.json();
         if (!signal.signal.aborted) { setGeminiOffer(offer); setGeminiOfferError(false); }
       } catch {
         if (!signal.signal.aborted) setGeminiOfferError(true);
-      }
+      } finally { loading=false; }
     }
     void refresh();
     const timer = window.setInterval(refresh, 10000);
-    window.addEventListener("focus", refresh);
-    return () => { signal.abort(); window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+    document.addEventListener("visibilitychange", refresh);
+    return () => { signal.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [isGemini]);
   const geminiEarlyRemaining = geminiOffer?.earlyRemaining ?? geminiPro.earlyLimit;
   const geminiEarlyPrice = quantity <= geminiEarlyRemaining;
@@ -811,8 +816,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   }, [activeOrder, step, dialog]);
   const orderRequestRef = useRef("");
   const notify = useCallback((message: string) => setNotification(message), []);
-  const referralCheck = useRef<Promise<boolean>>(Promise.resolve(true));
-  const retryReferralCheck = useRef<(() => Promise<boolean>) | null>(null);
+  const pendingReferral = useRef<string | undefined>(undefined);
   const [refContact,setRefContact]=useState<Contact>();
   const contact=activeOrder ? activeOrder.support : refContact;
   const temporaryReferral = useRef<string | undefined>(undefined);
@@ -847,8 +851,10 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         return true;
       } catch { return false; }
     };
-    retryReferralCheck.current = verify;
-    referralCheck.current = verify();
+    pendingReferral.current = sourceCode;
+    let active = true;
+    void verify().then(resolved => { if (active && resolved) pendingReferral.current = undefined; });
+    return () => { active=false; };
   }, []);
   useEffect(() => {
     if (product === "muse-token" || product === "gemini" || product === "claude" || (product === "gpt" && !isPhone)) return;
@@ -1033,15 +1039,12 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
       setError("");
       orderRequestRef.current ||= crypto.randomUUID();
       try {
-        let referralVerified = await referralCheck.current;
-        if (!referralVerified && retryReferralCheck.current) {
-          referralCheck.current = retryReferralCheck.current();
-          referralVerified = await referralCheck.current;
-        }
-        if (!referralVerified) throw new Error("推广链接暂时无法验证，请检查网络后重试。");
-        let referralCode = temporaryReferral.current;
+        // If the contact preview is still loading, validate this exact code on
+        // the server with the order. Never silently use a different agent.
+        const verifyReferral = Boolean(pendingReferral.current);
+        let referralCode = pendingReferral.current || temporaryReferral.current;
         if (!referralCode) { try { referralCode = storedReferralCode(sessionStorage); } catch { /* Storage may be disabled. */ } }
-        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, referralCode, planId: isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
+        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, referralCode, verifyReferral:verifyReferral || undefined, planId: isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
           expectedUnitPriceCents: quotedPrice,
           christmasGift: gift || undefined,
           email: email.trim(), inviteCode: isToken && !isToken30 ? inviteCode.trim() : undefined, quantity,
@@ -1144,6 +1147,11 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         const identifier = rawInput;
         const saved = readSavedOrders().find(r => r.code === identifier || r.id.toLowerCase() === identifier.toLowerCase());
         if (saved) { openOrder(await lookupStoreOrder(saved.id, saved.token)); return; }
+        if (/^\d{4}$/.test(identifier)) {
+          setOrderError("该订单码未保存在本机。请在上方验证下单邮箱，或粘贴完整订单链接。");
+          document.getElementById("history-email")?.focus();
+          return;
+        }
         setOrderSummary(await findStoreOrder(identifier));
       }
       catch (cause) { setOrderError(cause instanceof Error ? cause.message : "订单查询失败，请联系支持。"); }
@@ -1204,7 +1212,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             );
           })}
         </div>
-        <a className="partner-entry" href={assetBase + "/partner/"} onClick={event => {
+        <a className="partner-entry" referrerPolicy="origin" href={assetBase + "/partner/"} onClick={event => {
           if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           const rect = event.currentTarget.querySelector("svg")?.getBoundingClientRect();
           if (!rect) return;
@@ -1600,6 +1608,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         </section>
       </main>
 
+      {!servicePreview && !checkoutOpen && step==="details" && <SearchContent path={pagePath}/>}
       <footer className="muse-footer"><span>© 2026 {storeName}</span><button className="muse-support-link" type="button" onClick={() => { setRequestText(""); setRequestError(""); requestId.current = ""; setDialog("request"); }}>没有想要的？告诉我们</button><button className="muse-support-link" type="button" onClick={() => setDialog("support")}>{contact ? "联系售后" : "联系支持 · QQ："+supportQQ} <ArrowUpRight size={12}/></button></footer>
 
       {dialog && <dialog ref={dialogRef} className="muse-dialog" aria-labelledby="muse-dialog-title" onCancel={() => setDialog(null)} onClick={event => {
@@ -1638,7 +1647,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
             <form className="muse-order-lookup" onSubmit={queryOrder}>
               <label htmlFor="muse-order-number">4 位订单码 / 订单编号</label>
               <input id="muse-order-number" placeholder="填写订单编号（M...）或 4 位订单码" maxLength={220} autoComplete="off" autoCapitalize="off" spellCheck={false} value={orderNumber} onChange={event => { setOrderNumber(event.target.value); setOrderSummary(null); }}/>
-              <p>本设备查询可直接打开订单与卡密；其他设备仅展示状态。</p>
+              <p>4 位码可打开本机保存的订单。换设备后，请验证邮箱或粘贴订单链接。完整订单号可查状态。</p>
               <button className="muse-primary" type="submit" disabled={queryingOrder}>{queryingOrder ? "查询中…" : "查询订单"} <ArrowRight size={16}/></button>
             </form>
             </details>

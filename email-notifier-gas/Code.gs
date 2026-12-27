@@ -1,3 +1,7 @@
+function ownerEmail_() {
+  return String(PropertiesService.getScriptProperties().getProperty("OWNER_NOTIFICATION_EMAIL") || Session.getEffectiveUser().getEmail() || "").trim().toLowerCase();
+}
+
 function json_(value) {
   return ContentService.createTextOutput(JSON.stringify(value))
     .setMimeType(ContentService.MimeType.JSON);
@@ -17,7 +21,7 @@ function doPost(e) {
     const to = String(input.to || "").trim();
     const purpose = String(input.purpose || "owner_notice");
     if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to) || to.length > 254) return json_({ ok: false, message: "invalid_recipient" });
-    if (purpose === "owner_notice" && to !== "daolingz46@gmail.com") return json_({ ok: false, message: "invalid_recipient" });
+    if (purpose === "owner_notice" && to !== ownerEmail_()) return json_({ ok: false, message: "invalid_recipient" });
     if (purpose !== "owner_notice" && purpose !== "buyer_delivery") return json_({ ok: false, message: "invalid_purpose" });
 
     lock.waitLock(10000);
@@ -98,7 +102,7 @@ function customerThreads_(input) {
     if (m.isDraft()) continue;
     const from = emailAddress_(m.getFrom());
     const recipients = recipientAddresses_(m.getTo());
-    if (from !== email && !(from === "daolingz46@gmail.com" && recipients.includes(email))) continue;
+    if (from !== email && !(from === ownerEmail_() && recipients.includes(email))) continue;
     messages.push({id:m.getId(), threadId:thread.getId(), direction:from===email?"received":"sent", subject:m.getSubject().slice(0,250), text:m.getPlainBody().slice(0,8000), date:m.getDate().getTime(), canReply:from===email && emailAddress_(m.getReplyTo() || m.getFrom())===email});
   }
   messages.sort((a,b)=>a.date-b.date);

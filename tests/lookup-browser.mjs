@@ -8,8 +8,8 @@ try {
   await page.goto(base); await page.waitForLoadState("networkidle");
   if (new URL(page.url()).origin !== base) throw new Error("测试跳转到外部网站，已停止");
   const order = await page.evaluate(async () => {
-    const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ product: "muse-token", planId: "100", inviteCode: "LOOKUP-CHECK-INVITE", method: "wechat", acceptedTerms: true, requestId: crypto.randomUUID() }) });
-    if (!r.ok) throw Error("Create failed"); return r.json();
+    const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ product: "muse-token", planId: "10", inviteCode: "LOOKUP-CHECK-INVITE", method: "wechat", acceptedTerms: true, requestId: crypto.randomUUID() }) });
+    if (!r.ok) throw Error("Create failed "+r.status+" "+(await r.json()).message); return r.json();
   });
   await page.goto(`${base}/#order=${order.id}&token=${order.token}`);
   await expect(page.getByRole("heading", { name: "支付订单" })).toBeVisible();
@@ -27,12 +27,12 @@ try {
   await remote.getByText("用订单码或订单编号查询").click();
   await remote.getByLabel("4 位订单码 / 订单编号").fill(order.code);
   await remote.getByRole("button", { name: "查询订单", exact: true }).click();
-  await expect(remote.getByRole("status")).toContainText(`订单码 ${order.code}`);
-  await expect(remote.getByRole("status")).not.toContainText(order.id);
-  await expect(remote.getByRole("status")).not.toContainText("LOOKUP-CHECK-INVITE");
+  await expect(remote.locator(".muse-error[role=alert]")).toContainText("验证下单邮箱");
+  await expect(remote.locator("#history-email")).toBeFocused();
+  await expect(remote.getByText("LOOKUP-CHECK-INVITE", {exact:true})).toHaveCount(0);
   await remote.getByLabel("4 位订单码 / 订单编号").fill(order.id);
   await remote.getByRole("button", { name: "查询订单", exact: true }).click();
-  await expect(remote.getByRole("heading", { name: "支付订单" })).toBeVisible();
-  await expect(remote.getByText("LOOKUP-CHECK-INVITE", { exact: true })).toBeVisible();
-  console.log("PASS: 单字段查询、刷新后保存入口、同机四位码恢复、跨设备四位码脱敏查询、单独订单编号恢复");
+  await expect(remote.locator(".muse-token-notice[role=status]")).toContainText(order.code);
+  await expect(remote.getByText("LOOKUP-CHECK-INVITE", { exact: true })).toHaveCount(0);
+  console.log("PASS: 本机短码恢复、跨设备短码验证提示、完整订单号仅返回摘要");
 } finally { await browser.close(); }

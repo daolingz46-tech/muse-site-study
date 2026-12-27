@@ -1,7 +1,9 @@
 import QRCode from "qrcode";
+import {checkoutTraffic,trackProduct} from "../../src/components/sites/muse/traffic-client";
 import { supportQQ } from "../../src/components/sites/muse/catalog";
 import { saveOrder } from "../../src/components/sites/muse/saved-orders";
 
+if (!location.hash) trackProduct("partner",false);
 const box = document.querySelector("dialog");
 const pane = document.querySelector("#pane");
 box.addEventListener("click", event => {
@@ -144,7 +146,7 @@ function start(choice) {
           <button class="btn" data-action="close">完成</button></div>`,planId);
         return;
       }
-      const order = await post("",{...details,requestId,product:"partner",planId,partnerGift:gift || undefined,
+      const order = await post("",{...details,...checkoutTraffic(),requestId,product:"partner",planId,partnerGift:gift || undefined,
         expectedUnitPriceCents:price,method:"alipay",quantity:1});
       if (identify(order) !== choice) throw Error("plan");
       const ref = {id:order.id,token:order.token,planId};

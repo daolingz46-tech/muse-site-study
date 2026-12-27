@@ -1,5 +1,5 @@
 /** Server-side 16688 Open API client. Never expose credentials to the browser. */
-import { gmailAccount, gptPlusPriceCents } from "../src/lib/products";
+import { gmailAccount, gptPlusPriceCents } from "../src/lib/products.ts";
 
 export type SupplierCredentials = { appId: string; secret: string };
 export const MUSE_BASIC_SUPPLIER = { goodsNo: "G66668406", priceCents: 1400 } as const;

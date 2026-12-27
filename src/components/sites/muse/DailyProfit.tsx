@@ -46,6 +46,64 @@ function total(rows: ProfitDay[]): ProfitDay {
   };
 }
 
+const metrics = [
+  ["receipts","确认收款"],["gross","毛利"],["profit","分佣后利润"],
+] as const;
+type Metric = (typeof metrics)[number][0];
+
+function ProfitTrend({rows,period,onReview}:{rows:ProfitDay[];period:ProfitDay;onReview:(day:string)=>void}) {
+  const [metric,setMetric]=useState<Metric>("profit");
+  const [selected,setSelected]=useState("");
+  const visible=[...rows].reverse();
+  const current=visible.find(row=>row.day===selected) ?? rows[0];
+  const values=visible.map(day=>day[metric]??0);
+  const high=Math.max(0,...values),low=Math.min(0,...values);
+  const span=high-low || 1;
+  const zero=100*(-low)/span;
+  const note=(row:ProfitDay,key:Metric)=>key==="receipts"?"":profitNote(row,key==="profit");
+  const name=metrics.find(([key])=>key===metric)![1];
+  const currency=(amount:number|null)=>amount==null?"待核实":money(amount);
+  return <div className="profit-insights">
+    <div className="profit-measures" role="group" aria-label="切换趋势指标">
+      {metrics.map(([key,label])=>
+        <button key={key} type="button" aria-pressed={metric===key} onClick={()=>setMetric(key)}>
+          <span>{label}</span>
+          <b data-loss={(period[key]??0)<0}>{currency(period[key])}</b>
+          {note(period,key) && <small>{note(period,key)}</small>}
+        </button>)}
+    </div>
+    <figure className="profit-trend" aria-label={name+"趋势"}>
+      <figcaption>
+        <b>{current.day.slice(5).replace("-","/")}</b>
+        <span>{current.orders} 单</span>
+        <span>{name} <strong data-loss={(current[metric]??0)<0}>{currency(current[metric])}</strong></span>
+        {current[metric]!=null && note(current,metric) && <span>{note(current,metric)}</span>}
+        {current.review>0 && <button type="button" onClick={()=>onReview(current.day)}>核实 {current.review} 单 ›</button>}
+      </figcaption>
+      <div className="profit-plot">
+        <span className="profit-axis" style={{bottom:zero+"%"}} aria-hidden="true"/>
+        {visible.map((row,i)=>{
+          const value=row[metric],negative=(value??0)<0;
+          const text=[row.day,name,currency(value),value!=null?note(row,metric):""].filter(Boolean).join(" ");
+          return <button key={row.day} type="button" title={text} aria-label={text}
+            aria-pressed={row.day===current.day} onFocus={()=>setSelected(row.day)}
+            onPointerEnter={e=>{if(e.pointerType==="mouse")setSelected(row.day);}}
+            onClick={()=>setSelected(row.day)}>
+            <span aria-hidden="true" data-kind={value==null?"missing":negative?"loss":value===0?"zero":note(row,metric)?"partial":"known"}
+              style={{bottom:(negative?zero+100*values[i]/span:zero)+"%",height:Math.abs(values[i])*100/span+"%"}}/>
+            <i aria-hidden="true">{visible.length===7 || i===0 || i===visible.length-1 || i%6===0 && i<visible.length-5 ? row.day.slice(5).replace("-","/") : ""}</i>
+          </button>;
+        })}
+      </div>
+      <div className="profit-legend">
+        <span>每日{name}</span>{low<0 && <span data-mark="loss">亏损</span>}
+        {visible.some(row=>row[metric]!=null && note(row,metric)) && <span data-mark="partial">部分或估算</span>}
+        {visible.some(row=>row[metric]==null) && <span data-mark="missing">待核实</span>}
+      </div>
+    </figure>
+  </div>;
+}
+
 export function DailyProfit({ rows, onReview }: { rows: ProfitDay[]; onReview: (day: string) => void }) {
   const [days,setDays] = useState(7);
   if (rows.length < days) return <p role="status">正在加载每日利润…</p>;
@@ -58,6 +116,7 @@ export function DailyProfit({ rows, onReview }: { rows: ProfitDay[]; onReview: (
         onClick={() => setDays(n)}>近 {n} 天</button>)}</div>
     </header>
     <p>按北京时间核款日统计 · 共 {period.orders} 单 · 客单价 {money(period.orders ? Math.round(period.receipts / period.orders) : null)}</p>
+    <ProfitTrend rows={visible} period={period} onReview={onReview}/>
     {period.review > 0 && <p className="profit-review">
       {period.review} 单待核实 · 缺成本 {period.missing} 单 · 暂定成本 {period.estimated} 单 · 佣金待核实 {period.uncertain} 单
     </p>}

@@ -23,7 +23,8 @@ try{
   await page.reload();await expect.poll(()=>visits.length).toBeGreaterThan(1);expect(visits.at(-1).id).toBe(id);
   await page.getByRole('button',{name:/立即下单/}).first().click();
   await page.getByLabel('收件邮箱').fill('mock@example.com');await page.getByRole('checkbox').check();await page.getByRole('button',{name:'确认订单'}).click();await page.getByRole('checkbox').check();await page.getByRole('button',{name:'继续下单'}).click({timeout:12000});await expect.poll(()=>checkout?.trafficId).toBe(id);
-  expect(visits.at(-1).pageView).toBe(false);
+  expect(visits.at(-1).pageView).toBe(true);
+  expect(checkout.trafficContext.utmCampaign).toBe("poster_01");
   await page.evaluate(()=>sessionStorage.clear());
   await page.reload();
   await expect.poll(()=>visits.at(-1).id).not.toBe(id);

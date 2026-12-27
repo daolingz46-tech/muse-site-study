@@ -19,6 +19,7 @@ import dynamic from "next/dynamic";
 import { WorkspaceTools, useWorkspaceView, WorkspaceView } from "./WorkspaceView";
 import { OrderOverview, OwnerHeader, type OrderSummary } from "./OwnerNavigation";
 import { DailyProfit, type ProfitDay } from "./DailyProfit";
+import { reportedSources } from "@/lib/traffic";
 import { SkinEditor } from "./SkinEditor";
 import { AnnouncementEditor } from "./AnnouncementEditor";
 import { storeTabs, orderedTabs } from "@/lib/store-tabs";
@@ -55,8 +56,8 @@ type AdminOrder = {
   contactEmail?: string | null; contactedAt?: number | null; supplierPlan?: string | null; supplierProvider?: string | null;
 };
 type Result = { orders: AdminOrder[]; count: { total: number }; page: number;
-  summary: OrderSummary; business: Pick<OrderSummary,"total"|"completed"|"revenueCents"|"todayCents">; dailyProfit?: ProfitDay[] };
-type Visit = { id: string; platform?: string; channel?: string; page: string; source: string; device: string; createdAt: number };
+  stamp?: number; summary: OrderSummary; business?: Pick<OrderSummary,"total"|"completed"|"revenueCents"|"todayCents">; dailyProfit?: ProfitDay[] };
+type Visit = { campaign?:string; referral?:number; reportedSource?:string; evidence?:string; platform?: string; channel?: string; page: string; source: string; device: string; createdAt: number };
 type VisitResult = { summary: { total: number; today: number; last7Days: number }; recent: Visit[] };
 type TutorialBlock = { type: "text"; content: string } | { type: "image"; url: string; caption: string };
 type Tutorial = { title: string; blocks: TutorialBlock[]; updatedAt: number | null };
@@ -187,10 +188,16 @@ export function Workbench() {
   },[]);
   useEffect(()=>{
     if (auth!=="ready") return;
-    const refresh=()=>void refreshCounts().catch(()=>{});
+    let loading=false;
+    const refresh=()=>{
+      if (document.hidden || loading) return;
+      loading=true;
+      void refreshCounts().catch(()=>{}).finally(()=>{loading=false;});
+    };
     refresh();
     const timer=window.setInterval(refresh,10000);
-    return ()=>window.clearInterval(timer);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
   },[auth,refreshCounts]);
   const [result, setResult] = useState<Result | null>(null), [query, setQuery] = useState(""), [search, setSearch] = useState(""), [status, setStatus] = useState(""), [page, setPage] = useState(0);
   const [telegramRef, setTelegramRef] = useState("");
@@ -379,6 +386,7 @@ export function Workbench() {
   const [pushBusy, setPushBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null), mailDialog = useRef<HTMLDialogElement>(null), sequence = useRef(0);
   const knownOrders = useRef<Map<string, string> | null>(null);
+  const ordersStamp = useRef<number | null>(null);
   const alertAudio = useRef<HTMLAudioElement | null>(null);
   const playDing = useCallback(() => {
     const audio=alertAudio.current;
@@ -489,11 +497,12 @@ export function Workbench() {
       if (current !== sequence.current) return;
       if (onFirstPage) notifyOrders(data);
       setUpdated(new Date().toLocaleTimeString("zh-CN",{hour12:false}));
+      ordersStamp.current=data.stamp ?? null;
       setDisplayedPath(orderPath);
       setResult(data); setAuth("ready"); setError("");
     } catch (e) {
       if (current !== sequence.current) return;
-      if (e instanceof ApiError && e.status === 401) { knownOrders.current = null; setAuth("login"); setResult(null); setSelected(null); setError(""); }
+      if (e instanceof ApiError && e.status === 401) { ordersStamp.current=null; knownOrders.current = null; setAuth("login"); setResult(null); setSelected(null); setError(""); }
       else setError(e instanceof Error ? e.message : "连接失败，请稍后重试");
     } finally {if(current===sequence.current)setSyncing(false);}
   }, [orderPath, onFirstPage, notifyOrders, setResult, setAuth, setError, setSelected]);
@@ -501,21 +510,20 @@ export function Workbench() {
   useEffect(() => {
     if (signedOut) return;
     let active = true, busy = false;
-    let stamp: number | undefined, lastFull = 0;
+    let lastFull = 0;
     const refreshOrders = async (force: boolean) => {
       try {
         if (!force && Date.now()-lastFull < 60000) {
           const change: {stamp:number} = await api("orders-updated");
-          if (!active || change.stamp === stamp) return;
-          stamp = change.stamp;
+          if (!active || (typeof change.stamp==="number" && change.stamp===ordersStamp.current)) return;
         }
-        if (!onFirstPage && auth === "ready") {
+        if (!onFirstPage) {
           const latest: Result = await api("orders?page=0");
           if (active) notifyOrders(latest);
         }
       } catch {
         // Let the normal list request handle login expiry and connection errors.
-        stamp = undefined;
+        ordersStamp.current = null;
       }
       if (!active) return;
       lastFull = Date.now();
@@ -530,17 +538,26 @@ export function Workbench() {
     const initial = window.setTimeout(visible, 0);
     window.addEventListener("online", visible);
     window.addEventListener("partner-update",visible);
-    const timer = window.setInterval(() => void refresh(auth === "loading"), 5000);
+    const timer = window.setInterval(() => void refresh(false), 5000);
     document.addEventListener("visibilitychange", visible);
     return () => { active = false; window.removeEventListener("online", visible); window.removeEventListener("partner-update",visible); window.clearTimeout(initial); window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [auth, load, notifyOrders, onFirstPage, signedOut]);
+  }, [load, notifyOrders, onFirstPage, signedOut]);
   useEffect(() => {
     if (auth !== "ready" || section !== "stats") return;
-    let active = true;
-    const refreshVisits = async () => { try { const data: VisitResult = await api("visits"); if (active) {setVisits(data);setVisitsFailed(false);} } catch { if(active)setVisitsFailed(true); } };
+    let active=true, reading=false;
+    const refreshVisits = async () => {
+      if (reading || document.hidden) return;
+      reading=true;
+      try {
+        const data:VisitResult=await api("visits");
+        if(active){setVisits(data);setVisitsFailed(false);}
+      } catch {if(active)setVisitsFailed(true);}
+      finally {reading=false;}
+    };
     void refreshVisits();
-    const timer = window.setInterval(() => { if (!document.hidden) void refreshVisits(); }, 15000);
-    return () => { active = false; window.clearInterval(timer); };
+    const timer=window.setInterval(refreshVisits,15000);
+    document.addEventListener("visibilitychange",refreshVisits);
+    return ()=>{active=false;window.clearInterval(timer);document.removeEventListener("visibilitychange",refreshVisits);};
   }, [auth, section]);
   useEffect(() => {
     if (auth !== "ready") return;
@@ -549,7 +566,7 @@ export function Workbench() {
     return () => { active = false; };
   }, [auth]);
   useEffect(() => {
-    if (auth !== "ready") return;
+    if (auth !== "ready" || section!=="settings") return;
     let active = true;
     void api("tutorial").then((data: Tutorial) => {
       if(active){setTutorial(data);setTutorialFailed(false);}
@@ -558,7 +575,7 @@ export function Workbench() {
       if(active){setAnnouncement(normalizeAnnouncement(data?.announcement) ?? defaultAnnouncement);setAnnouncementFailed(false);}
     }).catch(()=>{if(active)setAnnouncementFailed(true);});
     return () => { active = false; };
-  }, [auth,settingsRetry]);
+  }, [auth,section,settingsRetry]);
   useEffect(() => {
     if (auth !== "ready" || window.location.origin !== "https://musetoken.store" || !("serviceWorker" in navigator)) return;
     let active = true;
@@ -635,7 +652,7 @@ export function Workbench() {
     finally { setBusy(false); }
   }
   async function logout() {
-    try { await api("logout", {}); ++sequence.current;setSyncing(false); knownOrders.current = null; setAuth("login"); setResult(null); }
+    try { await api("logout", {}); ++sequence.current;setSyncing(false); ordersStamp.current=null; knownOrders.current = null; setAuth("login"); setResult(null); }
     catch (e) { setError(e instanceof Error ? e.message : "退出失败"); }
   }
   async function enableDesktopAlerts() {
@@ -926,7 +943,7 @@ export function Workbench() {
       </div>
     </WorkspaceView>
     <div hidden={section !== "orders"}>
-      <OrderOverview summary={{...result.summary,todayCents:result.business.todayCents}} todayProfit={result.dailyProfit?.[0]} filter={search || telegramRef ? "" : status} select={filterOrders} openStats={() => showSection("stats")} />
+      <OrderOverview summary={{...result.summary,todayCents:result.business?.todayCents ?? null}} todayProfit={result.dailyProfit?.[0]} filter={search || telegramRef ? "" : status} select={filterOrders} openStats={() => showSection("stats")} />
       <section className="wb-order-section" aria-busy={refreshing && !error}>
         <div className="wb-toolbar">
           <h2>订单列表 <span>{refreshing ? "…" : result.count.total}</span></h2>
@@ -1136,15 +1153,17 @@ export function Workbench() {
     </div>
     <div hidden={section !== "stats"}>
       <p className="wb-agent-help">经营数据已排除指定邮箱和测试邮箱的订单，订单管理仍保留全部记录。</p>
-      <section className="owner-figures" aria-label="经营数据">
+      {result.business ? <section className="owner-figures" aria-label="经营数据">
         <div><span>累计确认收款</span><strong>¥{formatMoney(result.business.revenueCents)}</strong></div>
         <div><span>今日确认收款（北京时间）</span><strong>¥{formatMoney(result.business.todayCents)}</strong></div>
         <div><span>累计订单</span><strong>{result.business.total}</strong></div>
         <div><span>已完成</span><strong>{result.business.completed}</strong></div>
-      </section>
+      </section> : <p role="status">经营数据暂时无法获取，请稍后刷新。</p>}
       {result.dailyProfit && <DailyProfit rows={result.dailyProfit} onReview={day => { filterOrders(`review:${day}`); showSection("orders"); }} />}
       <WorkspaceView active={section==="stats"}><TrafficPanel /></WorkspaceView>
-    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2>{visitsFailed && <p role="alert">访客数据未能更新，将自动重试。</p>}<p>这里按访问次数统计。直接打开网址或浏览器未提供来源且链接没有渠道标记时，显示“直接或未识别来源”。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map(visit => <div className="wb-visit-row" key={visit.id}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{(visit.channel !== "unknown" && visit.platform) || visitSourceLabels[visit.source] || "其他网站"}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
+    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2>{visitsFailed && <p role="alert">访客数据未能更新，将自动重试。</p>}<p>这里按访问次数统计。直接打开网址或浏览器未提供来源且链接没有渠道标记时，显示“直接或未识别来源”。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map((visit,i) => <div className="wb-visit-row" key={visit.createdAt+"-"+i}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{(visit.channel!=="unknown" && visit.platform) ||
+        (visit.referral ? "代理链接" : visit.reportedSource ? "自报 · "+reportedSources.find(([key])=>key===visit.reportedSource)?.[1] : visitSourceLabels[visit.source]) || "其他网站"}
+        {visit.campaign && <small> · {visit.campaign}</small>}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
     </div>
     <div hidden={section !== "settings"}>
       <nav className="desk-settings-nav" aria-label="设置分类">
@@ -1313,6 +1332,7 @@ function PlusStockPanel(){
     setBusy(true);setMessage("");
     try {
       const result=await api("plus-stock",input) as PlusLedger;
+      if (!Array.isArray(result?.items)) throw new Error("备货数据暂时无法读取，请刷新库存。");
       setData(result);
       if(input?.action==="add"){
         setMessage(result.firstId ? "入库完成 · "+stockCode(result.firstId)+" 至 "+stockCode(result.lastId)+"，请在本地对应备货。" : "入库完成");
@@ -1321,7 +1341,10 @@ function PlusStockPanel(){
     } catch(e){setMessage(e instanceof Error?e.message:"请刷新核对库存");}
     finally {setBusy(false);}
   },[]);
-  useEffect(()=>{void sync();},[sync]);
+  useEffect(()=>{
+    const initial=window.setTimeout(()=>void sync(),0);
+    return ()=>window.clearTimeout(initial);
+  },[sync]);
   return <details className="wb-plus-stock">
     <summary>GPT Plus · 手动备货 {data && <span>{data.enabled?"已启用":"已停用"} · 可用 {data.available} · 预留 {data.reserved} · 已用 {data.used}</span>}</summary>
     <p>仅用于 30 天质保商品。系统生成编号，请在本地对应每份备货。核款后按编号从小到大整单预留，停用后保留已有预留。</p>
@@ -1359,7 +1382,10 @@ function ManualTemplateSettings() {
     try {setSaved((await api("manual-template")).template ?? null);}
     catch {setError("快捷模板读取失败");}
   },[]);
-  useEffect(()=>{void refresh();},[refresh]);
+  useEffect(()=>{
+    const initial=window.setTimeout(()=>void refresh(),0);
+    return ()=>window.clearTimeout(initial);
+  },[refresh]);
   async function update(action:"delete"|"toggle") {
     if (!saved || busy || (action==="delete" && !window.confirm("删除快捷模板？已发送邮件及其中的图片链接不受影响。"))) return;
     setBusy(true);setError("");

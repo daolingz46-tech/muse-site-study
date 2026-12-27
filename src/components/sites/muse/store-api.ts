@@ -1,11 +1,9 @@
-import {currentTrafficId} from "./traffic-client";
+import {checkoutTraffic} from "./traffic-client";
 import {token30Title} from "@/lib/products";
 import type { StoreOrder } from "./OrderFlow";
 
-const storeApiBase = (process.env.NEXT_PUBLIC_STORE_API_BASE_URL || "").replace(/\/+$/, "");
-export function storeApiUrl(path: string) {
-  return storeApiBase ? `${storeApiBase}${path.startsWith("/") ? path : `/${path}`}` : path;
-}
+import {storeApiBase,storeApiUrl} from "./store-url";
+export {storeApiUrl};
 
 export type CreateStoreOrder = {
   product: "muse" | "muse-token" | "gpt";
@@ -18,6 +16,7 @@ export type CreateStoreOrder = {
   acceptedTerms: true;
   eligibleConfirmed?: boolean;
   referralCode?: string;
+  verifyReferral?: boolean;
   quantity?: number;
 };
 
@@ -103,19 +102,28 @@ async function requestOrder(path: string, payload: unknown): Promise<StoreOrder>
 }
 
 export async function createStoreOrder(input: CreateStoreOrder, requestId: string) {
-  const trafficId=await currentTrafficId();
-  return requestOrder("/api/orders", { ...input, requestId, trafficId, paymentMode: "exact-cents" });
+  return requestOrder("/api/orders", { ...input, requestId, ...checkoutTraffic(), paymentMode: "exact-cents" });
 }
 
-export async function lookupStoreOrder(id: string, token: string, forceVerify = false) {
-  const order = await requestOrder("/api/orders/lookup", forceVerify ? { id, token, forceVerify: true } : { id, token });
-  if (order.id !== id || order.token !== token) throw new Error("订单信息不匹配，请联系支持。");
-  return order;
+// Share only simultaneous reads of the same receipt. Never cache completed
+// responses or coalesce a manual payment check with a background lookup.
+const inflightLookups = new Map<string, Promise<StoreOrder>>();
+export function lookupStoreOrder(id: string, token: string, forceVerify = false) {
+  const key=JSON.stringify([id,token,forceVerify]);
+  const pending=inflightLookups.get(key);
+  if(pending) return pending;
+  const result=requestOrder("/api/orders/lookup", forceVerify ? { id, token, forceVerify: true } : { id, token })
+    .then(order=>{
+      if (order.id !== id || order.token !== token) throw new Error("订单信息不匹配，请联系支持。");
+      return order;
+    }).finally(()=>inflightLookups.delete(key));
+  inflightLookups.set(key,result);
+  return result;
 }
 
 export async function fetchVibePayProductStatus(): Promise<VibePayProductStatus | null> {
   try {
-    const response = await fetch(storeApiUrl("/api/vibe-pay/product"), {
+    const response = await fetch(storeApiUrl("/api/vibe-pay/product?scope=store"), {
       cache: "no-store",
       signal: AbortSignal.timeout(10000),
     });

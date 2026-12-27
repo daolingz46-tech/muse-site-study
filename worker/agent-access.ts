@@ -1,6 +1,7 @@
 import {generateAuthenticationOptions,generateRegistrationOptions,verifyAuthenticationResponse,verifyRegistrationResponse,type AuthenticationResponseJSON,type RegistrationResponseJSON} from "@simplewebauthn/server";
 import {Secret,TOTP} from "otpauth";
 import type {D1Database} from "@cloudflare/workers-types";
+import {claimStandardBonus,pendingBonus} from "./partner-bonus";
 import {seal,open} from "./admin-factors";
 import {ApplicationError as Failure} from "./partner-applications";
 
@@ -24,11 +25,11 @@ export async function invite(db:D1Database,id:string,salt:string,email:string,se
   await invitation.deliver();
 }
 
-export async function prepareInvitation(email:string,send:Mail){
+export async function prepareInvitation(email:string,send:Mail,bonus=false){
   const token=crypto.randomUUID()+crypto.randomUUID();
   const link=expectedOrigin+"/agent/#activate="+token;
-  const note="链接仅限本人使用，24 小时内有效，激活后自动失效。也可在代理工作台用本邮箱接收验证码登录，无需密码或手机号。若非本人申请，请勿操作。";
-  const subject="卡密大王 · 激活代理工作台";
+  const note=(bonus?"本次订单实付超过 ¥100，可免费开通标准合伙人。验证邮箱后生效，原订单退款或撤销时赠送资格将暂停。":"")+"链接仅限本人使用，24 小时内有效，激活后自动失效。也可在代理工作台用本邮箱接收验证码登录，无需密码或手机号。若非本人申请，请勿操作。";
+  const subject=bonus?"卡密大王 · 免费领取标准合伙人":"卡密大王 · 激活代理工作台";
   const html='<div style="padding:24px;font:16px/1.8 sans-serif;color:#233756"><h2>欢迎加入卡密大王</h2><p><a style="display:inline-block;background:#a82a3d;color:white;border-radius:10px;padding:10px 22px;text-decoration:none" href="'+link+'">立即激活工作台 →</a></p><p>'+note+'</p></div>';
   const text="立即激活工作台："+link+"\n"+note;
   const deliver=()=>send(email,subject,html,text);
@@ -66,7 +67,7 @@ async function otp(env:Context,email:string,scope:string,input:Input,send:Mail){
   ]);
   if(!used.meta.changes)throw invalid();
 }
-export async function access(env:Context,input:Input,send:Mail,sessionHash:string,signIn:(session:string)=>Response,hash:(s:string)=>Promise<string>,sms:(scope:string)=>Promise<void>){
+export async function access(env:Context,input:Input,send:Mail,sessionHash:string,signIn:(session:string)=>Response,hash:(s:string)=>Promise<string>,sms:(scope:string)=>Promise<void>,onBonus?:()=>void){
   const db=env.DB,now=Date.now();
   const {action}=input;
   await db.prepare("DELETE FROM agent_checks WHERE expires<=?").bind(now).run();
@@ -78,16 +79,30 @@ export async function access(env:Context,input:Input,send:Mail,sessionHash:strin
     return signIn(session);
   }
   if(action==="activate"){
+    const proof=await digest(String(input.token));
     const row=await db.prepare("UPDATE agent_email SET verified=1,invitation=NULL WHERE invitation=? AND verified=0 AND expires>? AND EXISTS(SELECT 1 FROM agent_credentials c JOIN active_agent_links a ON a.id=c.agentId WHERE c.agentId=agent_email.agentId AND c.salt=agent_email.salt) RETURNING agentId,salt")
-      .bind(await digest(String(input.token)),now).first<{agentId:string;salt:string}>();
-    if(!row)throw new Failure(400,"链接已使用或失效，请改用申请邮箱验证码登录。");
-    return login(row.agentId,row.salt);
+      .bind(proof,now).first<{agentId:string;salt:string}>();
+    if(row)return login(row.agentId,row.salt);
+    const claim=await pendingBonus(db,{invitation:proof});
+    const activated=claim && await claimStandardBonus(db,claim,proof);
+    if(!activated)throw new Failure(400,"链接已使用或失效，请改用申请邮箱验证码登录。");
+    onBonus?.();
+    return login(activated.agentId,activated.salt);
   }
   if(action==="email"){
     const email=address(input.email);
     const row=await db.prepare("SELECT e.agentId,e.salt FROM agent_email e JOIN active_agent_links a ON e.agentId=a.id JOIN agent_credentials c ON a.id=c.agentId AND e.salt=c.salt WHERE e.email=?")
       .bind(email).first<{agentId:string;salt:string}>();
-    if(!row){if(input.send===true)return {ok:true};throw invalid()}
+    if(!row){
+      const claim=await pendingBonus(db,{email});
+      if(!claim){if(input.send===true)return {ok:true};throw invalid()}
+      await otp(env,email,"bonus:"+claim.orderId,input,send);
+      if(input.send===true)return {ok:true};
+      const activated=await claimStandardBonus(db,claim);
+      if(!activated)throw invalid();
+      onBonus?.();
+      return login(activated.agentId,activated.salt);
+    }
     await otp(env,email,"login:"+row.salt,input,send);
     if(input.send===true)return {ok:true};
     const updated=await db.prepare("UPDATE agent_email SET verified=1,invitation=NULL WHERE agentId=? AND email=? AND salt=?").bind(row.agentId,email,row.salt).run();

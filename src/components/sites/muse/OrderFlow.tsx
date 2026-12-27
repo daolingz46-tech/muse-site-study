@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { preload } from "react-dom";
 import Image from "next/image";
-import QRCode from "qrcode";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CircleCheck, Clock3, Copy, Download, RefreshCw, ShoppingBag, X } from "lucide-react";
 import { SupportContact, type Contact } from "./SupportContact";
 import { formatMoney, orderHandlingTime, supportQQ, type OrderDetails } from "./catalog";
@@ -62,6 +61,7 @@ function AlipayBrandMark({ size = 20 }: { size?: number }) {
 }
 async function generateAlipayBrandedQr(content: string): Promise<string> {
   const size = 280;
+  const {default:QRCode}=await import("qrcode");
   const raw = await QRCode.toDataURL(content, { width: size, margin: 2, errorCorrectionLevel: "H" });
   if (typeof document === "undefined") return raw;
   const img = new window.Image();
@@ -105,20 +105,19 @@ export function PurchaseNotice({ support, onBack, onContinue, terms, title, paym
       ? { title: "支付宝自动核款", body: "使用支付宝完成付款后，系统将自动确认收款。" }
       : { title: "按实付金额付款", body: "为区分订单，每单在商品合计上加 0～9 分。请先核对最终金额再扫码，无需备注。" };
   if (!vibePayDirect) preload(paymentQrUrl, { as: "image" });
-  const [seconds, setSeconds] = useState(5), [accepted, setAccepted] = useState(false);
-  useEffect(() => { const start = Date.now(); const timer = window.setInterval(() => setSeconds(Math.max(0, 5 - Math.floor((Date.now() - start) / 1000))), 200); return () => window.clearInterval(timer); }, []);
+  useEffect(()=>{ if (vibePayDirect) void import("qrcode").catch(()=>{}); },[vibePayDirect]);
+  const [accepted, setAccepted] = useState(false);
   return <div className="muse-notice muse-step">
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" disabled={busy} onClick={onBack}><ArrowLeft size={15}/> 返回修改</button>
       <h1 id="muse-checkout-title">购买须知</h1><p className="muse-subtitle">{title}</p>
-      {seconds > 0 && <div className="muse-notice-progress" aria-hidden="true"><span style={{ width: `${((5 - seconds) / 5) * 100}%` }} /></div>}
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
       <ul className="muse-terms-list"><li><strong>{payment.title}</strong><p>{payment.body}</p></li>{terms.map(item => <li key={item.title}><strong>{item.title}</strong><p>{item.body}</p></li>)}</ul>
       {support && <SupportContact contact={support}/>}
       <div className="muse-notice-agreement muse-agreement"><label><input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)}/><span className="muse-checkbox-art">{accepted && <Check size={11}/>}</span><span>我已阅读并同意以上购买须知</span></label></div>
       {error && <p className="muse-error" role="alert">{error}</p>}
-      <button className="muse-primary muse-notice-continue" type="button" disabled={busy || seconds > 0 || !accepted} onClick={onContinue}>{busy ? "正在创建订单…" : <>继续下单{seconds > 0 ? ` · ${seconds}s` : ""} <ArrowRight size={16}/></>}</button>
+      <button className="muse-primary muse-notice-continue" type="button" aria-busy={busy} disabled={busy || !accepted} onClick={onContinue}>{busy ? "正在创建订单…" : <>继续下单 <ArrowRight size={16}/></>}</button>
     </div>
   </div>;
 }
@@ -250,7 +249,7 @@ export function OrderPayment({ order, returnedFromAlipay = false, autoLaunchVibe
     if (!isVibePay || !vibeQrSource) return;
     let cancelled = false;
     void generateAlipayBrandedQr(vibeQrSource)
-      .catch(() => QRCode.toDataURL(vibeQrSource, {width:320, margin:4}))
+      .catch(async () => (await import("qrcode")).default.toDataURL(vibeQrSource, {width:320, margin:4}))
       .then(dataUrl => {
         if (!cancelled) setVibeQr({source:vibeQrSource, dataUrl});
       }).catch(() => {

@@ -13,6 +13,10 @@
 .agent-text-button, .agent-order-end span { color:#1d4b8a; font-weight:600; }
 .agent-balances div { background:#edf3fb; border-color:#c4d1e1; }
 .agent-orders, .agent-order { border-color:#d8e0ec; }
+.agent-synced { margin:12px 0 8px; color:#415c78; font-size:12px; display:flex; gap:7px; align-items:center; font-variant-numeric:tabular-nums; }
+.agent-synced::before { content:""; width:7px; height:7px; border-radius:50%; background:#0a9578; }
+.agent-synced[data-stale=true]::before { background:#c68026; }
+.agent-synced[data-stale=true] { color:#90580f; }
 .agent-empty { background:#edf3fb; }
 .agent-password-field { position:relative; }
 .agent-password-field input { padding-right:52px; }
