@@ -11,6 +11,9 @@ export const VIBE_PAY_DEFAULT_PRODUCTS: Readonly<Record<string, string>> = {
   "partner-basic": "DIRECT_9c684f954e963e718b41791096d973c9",
   "partner-pro": "DIRECT_a304dcd5739e30fe989ad582090fc3b9",
   "partner-max": "DIRECT_15406e1a16b830caab3e9f7d03fb1c76",
+  "upgrade-basic-pro": "DIRECT_0e7d2f1742fe34d7b420748b0ee69cb0",
+  "upgrade-basic-max": "DIRECT_e9b1e591a0c8322fb2b9ed7995ae3cf5",
+  "upgrade-pro-max": "DIRECT_b2592e50e15539389c9b46114ab88dbd",
 };
 
 export type VibePayEnv = {
