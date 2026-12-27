@@ -138,6 +138,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     [VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID, "90.00"],
   ]);
   let tamperNextSignature = false;
+  const invitations = new Map();
   let gatewayCalls = 0;
   let paidBuyers = new Set();
   const seenConsults = [];
@@ -157,6 +158,15 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
         },
         outboundService: async request => {
           const url = new URL(request.url);
+          if (url.hostname === "api.resend.com") {
+            const mail = await request.json();
+            const token = mail.text.match(/#activate=([a-f0-9-]+)/)?.[1];
+            if (token) {
+              if (mail.to[0] === "partner-max@example.com") return new Response(null,{status:503});
+              invitations.set(mail.to[0],token);
+            }
+            return Response.json({ok:true});
+          }
           assert.equal(url.hostname, "openapi.alipay.com");
           assert.equal(request.method, "POST");
           gatewayCalls++;
@@ -288,6 +298,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
   // 2) 配置凭证后的完整买断下单、并发免尾数、防伪造验签、自动核款、同邮箱复购隔离、价格变动保护与超时补核
   {
     const mf = makeMf({
+      RESEND_API_KEY: randomUUID(),
       VIBE_PAY_APP_ID: "2021006100000001",
       VIBE_PAY_PRIVATE_KEY: stripPemHeaders(merchantKeys.privateKey),
       VIBE_PAY_ALIPAY_PUBLIC_KEY: stripPemHeaders(alipayKeys.publicKey),
@@ -542,5 +553,67 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     const fallbackOrder = await fallbackAfterPriceChange.json();
     assert.equal(fallbackOrder.vibePay, undefined);
     assert.equal(fallbackOrder.amountCents, 9500);
+
+    const partnerOrder = (planId, expectedUnitPriceCents) => ({
+      product:"partner", method:"alipay", planId, expectedUnitPriceCents,
+      email:planId+"@example.com", requestId:randomUUID(), acceptedTerms:true,
+    });
+    const sample = partnerOrder("partner-basic",990);
+    for (const invalid of [{method:"wechat"}, {quantity:2}, {expectedUnitPriceCents:1}, {planId:"bad"}]) {
+      assert.equal((await postJson(mf,"/api/orders",{...sample,...invalid})).status,400);
+    }
+    tamperNextSignature = true;
+    assert.equal((await postJson(mf,"/api/orders",sample)).status,503);
+    for (const [tier, cents, rate] of [["partner-basic",990,4000],["partner-pro",5990,6000],["partner-max",9900,8000]]) {
+      const payload = partnerOrder(tier,cents);
+      const created = await postJson(mf,"/api/orders",payload);
+      const order = await created.json();
+      assert.equal(created.status,201,order.message);
+      assert.equal(order.vibePay.outProductId,status.products[tier].outProductId);
+      assert.equal(order.amountCents,cents);
+      assert.equal(order.feeCents,0);
+      assert.equal((await (await postJson(mf,"/api/orders",payload)).json()).id,order.id);
+      assert.equal((await postJson(mf,"/api/orders",partnerOrder(tier,cents))).status,409);
+      const lookup = async () => (await postJson(mf,"/api/orders/lookup",{id:order.id,token:order.token,forceVerify:true})).json();
+      assert.equal((await lookup()).status,"pending");
+      paidBuyers.add(order.id);
+      tamperNextSignature = true;
+      assert.equal((await lookup()).status,"pending");
+      await Promise.all([lookup(),lookup()]);
+      assert.equal((await lookup()).status,"complete");
+      assert.equal((await postJson(mf,"/api/orders",partnerOrder(tier,cents))).status,409);
+      const member = await db.prepare(`SELECT p.tier,p.rateBps,a.referralCode,a.isPartner,e.email
+        FROM paid_partners p JOIN active_agent_links a ON a.id=p.agentId JOIN agent_email e ON e.agentId=a.id
+        WHERE p.orderId=?`).bind(order.id).first();
+      assert.equal(member.tier,tier);
+      assert.equal(member.isPartner,1);
+      assert.equal(member.rateBps,rate);
+      assert.equal(member.email,payload.email);
+      if(tier==="partner-max"){
+        const app = await db.prepare("SELECT mailState,credentialSalt IS NOT NULL AS resend FROM partner_applications WHERE email=?").bind(payload.email).first();
+        assert.equal(app.mailState,"failed");
+        assert.equal(app.resend,1);
+      } else {
+        const token = invitations.get(payload.email);
+        assert.ok(token);
+        const login = await postJson(mf,"/api/agent/access",{action:"activate",token});
+        assert.equal(login.status,200);
+        const me = await (await mf.dispatchFetch("https://musetoken.store/api/agent/me",{
+          headers:{Cookie:login.headers.get("Set-Cookie").split(";")[0]},
+        })).json();
+        assert.equal(me.role,"partner");
+        assert.deepEqual(me.membership,{tier,rateBps:rate});
+        assert.equal((await postJson(mf,"/api/agent/access",{action:"activate",token})).status,400);
+      }
+      const referred = await postJson(mf,"/api/orders",{product:"muse",planId:"warranty",expectedUnitPriceCents:800,
+        method:"alipay",requestId:randomUUID(),acceptedTerms:true,email:"buyer@example.com",referralCode:member.referralCode});
+      const sale = await referred.json();
+      assert.equal(referred.status,201,sale.message);
+      await db.prepare("INSERT OR REPLACE INTO order_procurement_cost(orderId,goodsNo,costCents,source,updatedAt) VALUES(?,'',300,'manual',?)")
+        .bind(sale.id,Date.now()).run();
+      const earned = await db.prepare("SELECT commissionCents FROM agent_order_commissions WHERE orderId=?").bind(sale.id).first();
+      assert.equal(earned.commissionCents,500*rate/10000);
+    }
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_purchase'").first()).n,3);
   }
 });

@@ -22,7 +22,7 @@ export type OrderDetails = {
   title: string;
   amountCents: number;
   feeCents: number;
-} & ({ product: "muse" | "gpt" | "muse-token"; email: string; inviteCode?: never }
+} & ({ product: "muse" | "gpt" | "muse-token" | "partner"; email: string; inviteCode?: never }
   | { product: "muse-token"; inviteCode: string; email?: never });
 
 export function formatMoney(cents: number) {

@@ -52,7 +52,7 @@ function readOrder(value: unknown): StoreOrder {
     || typeof value.expiresAt !== "number" || !Number.isFinite(value.expiresAt)
     || !["pending", "reported", "processing", "complete", "expired", "cancelled"].includes(String(value.status))
     || !["alipay", "wechat"].includes(String(value.method))
-    || (value.product !== "muse" && value.product !== "muse-token" && value.product !== "gpt")
+    || (value.product !== "muse" && value.product !== "muse-token" && value.product !== "gpt" && value.product !== "partner")
     || (value.product === "muse-token" && value.title !== token30Title
       ? typeof value.inviteCode !== "string" : typeof value.email !== "string")) {
     throw new Error("订单服务返回异常，请联系支持查询，勿重复付款。");

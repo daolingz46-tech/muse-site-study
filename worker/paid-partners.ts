@@ -1,0 +1,51 @@
+import type { D1Database } from "@cloudflare/workers-types";
+import { partnerMemberships } from "../src/lib/products";
+import { deriveAgentPassword } from "./agent-ledger";
+import { invite } from "./agent-access";
+
+export const membershipAvailable = `NOT EXISTS (SELECT 1 FROM agent_email WHERE email=?)
+  AND NOT EXISTS (SELECT 1 FROM partner_applications WHERE email=? AND status='approved')
+  AND NOT EXISTS (SELECT 1 FROM orders WHERE product='partner' AND target=?
+    AND (status IN ('reported','processing','complete') OR (status='pending' AND expiresAt>?)))`;
+
+// Claim only a verified payment. Foreign keys and the unique order/email constraints
+// roll back the entire batch if a parallel activation wins the race.
+export async function activateMembership(db: D1Database, id: string, send: Parameters<typeof invite>[4]) {
+  const order = await db.prepare(`SELECT target,supplierPlan,amountCents FROM orders
+    WHERE id=? AND product='partner' AND status='processing' AND paidAt IS NOT NULL AND quantity=1`)
+    .bind(id).first<{target:string;supplierPlan:string;amountCents:number}>();
+  if (!order) return;
+  const plan = partnerMemberships.find(item => item.id === order.supplierPlan);
+  if (!plan || plan.priceCents !== order.amountCents) throw Error("membership_price");
+  const member = crypto.randomUUID(), application = crypto.randomUUID(), now = Date.now();
+  const salt = crypto.randomUUID().replaceAll("-", "");
+  const digest = await deriveAgentPassword(crypto.randomUUID() + crypto.randomUUID(), salt);
+  const code = crypto.randomUUID().replaceAll("-", "");
+  const name = plan.label + " · " + code.slice(0, 6);
+  const email = order.target;
+  await db.batch([
+    db.prepare(`INSERT INTO agents(id,name,referralCode,status,createdAt)
+      SELECT ?,?,?,'active',? FROM orders o JOIN order_vibe_pay v ON v.orderId=o.id
+      WHERE o.id=? AND o.product='partner' AND o.target=? AND o.supplierPlan=? AND o.amountCents=?
+        AND o.status='processing' AND o.paidAt IS NOT NULL AND v.confirmedAt IS NOT NULL AND v.decision='ALLOW'`)
+      .bind(member,name,code,now,id,email,plan.id,plan.priceCents),
+    db.prepare("INSERT INTO agent_credentials(agentId,salt,passwordHash,iterations,createdAt) VALUES(?,?,?,100000,?)")
+      .bind(member,salt,digest,now),
+    db.prepare("INSERT INTO agent_email(agentId,email,salt) VALUES(?,?,?)").bind(member,email,salt),
+    db.prepare("INSERT INTO agent_partners(agentId,createdAt) VALUES(?,?)").bind(member,now),
+    db.prepare("INSERT INTO paid_partners(agentId,orderId,tier,rateBps,createdAt) VALUES(?,?,?,?,?)")
+      .bind(member,id,plan.id,plan.shareBps,now),
+    db.prepare(`INSERT INTO partner_applications(id,kind,applicant,email,channel,intro,createdAt,status,reviewedAt,memberId,mailState,mailAt,attempt,credentialSalt)
+      VALUES(?,'promotion',?,?,'官网购买',?,?,'approved',?,?,'sending',?,?,?)`)
+      .bind(application,name,email,plan.label+" · 永久有效 · 毛利分成 "+plan.shareBps/100+"%",now,now,member,now,id,salt),
+    db.prepare("UPDATE partner_applications SET status='handled',reviewedAt=? WHERE kind='promotion' AND email=? AND status='pending'").bind(now,email),
+    db.prepare("INSERT INTO agent_audit(action,agentId,productKey,amountCents,rateBps,createdAt) VALUES('membership_purchase',?,?,?,?,?)")
+      .bind(member,plan.id,plan.priceCents,plan.shareBps,now),
+    db.prepare("UPDATE orders SET status='complete',completedAt=?,updatedAt=?,stockIssue=0 WHERE id=? AND status='processing'").bind(now,now,id),
+  ]);
+  // Access remains available by email code if the invitation needs resending.
+  let state = "sent";
+  try { await invite(db,member,salt,email,send); } catch { state = "failed"; }
+  await db.prepare("UPDATE partner_applications SET mailState=?,mailAt=? WHERE id=? AND attempt=?")
+    .bind(state,Date.now(),application,id).run();
+}
