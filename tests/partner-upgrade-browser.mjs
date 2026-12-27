@@ -65,6 +65,9 @@ try {
     await page.getByRole("button",{name:"补差 ¥40 升级"}).click();
     const qr=page.locator(".agent-upgrade-pay img");
     await expect(qr).toHaveAttribute("src",/^data:image/);
+    await page.getByRole("button",{name:"返回升级选项"}).click();
+    await expect(page.locator(".agent-upgrade-pay")).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"补差 ¥40 升级"})).toBeVisible();
     await page.reload();
     await expect(qr).toHaveAttribute("src",/^data:image/);
     expect(creates).toBe(1);

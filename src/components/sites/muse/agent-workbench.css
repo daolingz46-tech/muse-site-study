@@ -365,6 +365,9 @@ html[data-skin=goat] .agent-page .agent-shell .agent-nav .upgrade-link:not([aria
 .agent-upgrade-options strong {font-size:22px}
 .agent-upgrade-options button {width:100%;justify-content:center}
 .agent-upgrade-pay {display:grid;justify-items:center;gap:14px;margin-top:18px;text-align:center}
+.agent-upgrade-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:10px;width:100%}
+.agent-upgrade-actions button {min-width:170px}
+.agent-upgrade-back {color:#52647f}
 .agent-upgrade-pay img {border-radius:12px;box-shadow:0 8px 24px #1e31541a;max-width:100%;height:auto}
 @media(max-width:600px) {
   .agent-page .agent-shell .agent-nav:has(.upgrade-link) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}

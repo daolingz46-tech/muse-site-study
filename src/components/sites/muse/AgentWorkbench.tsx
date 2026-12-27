@@ -913,6 +913,14 @@ function PartnerUpgrade({agent,onDone}:{agent:Agent;onDone:()=>Promise<void>}) {
     void check();
     return ()=>{active=false;window.clearTimeout(timer);window.removeEventListener("focus",resume);document.removeEventListener("visibilitychange",resume);};
   },[id,agent.id,onDone]);
+  function returnToOptions() {
+    retry.current.clear();
+    setVerifying(false);
+    setOrder(undefined);
+    setId(undefined);
+    setError("");
+  }
+
   async function start(plan:typeof partnerUpgradePlans[number]) {
     if (busy || id) return;
     setBusy(plan.id);setError("");
@@ -937,8 +945,15 @@ function PartnerUpgrade({agent,onDone}:{agent:Agent;onDone:()=>Promise<void>}) {
       <span role="status">{complete ? "已开通，正在更新工作台" : expired ? "订单已失效，请勿继续扫码" :
         order?.stockIssue ? "已收款，升级待店主核查，请勿重复付款" : pending ? "请使用支付宝扫码，付款后自动升级" :
         order?.status==="processing" ? "已收款，正在升级" : "正在核对订单…"}</span>
-      {!complete && <button className="agent-secondary" disabled={verifying} onClick={()=>verify.current()}>{verifying?"正在核对支付结果…":"我已付款，查询结果"}</button>}
-      {expired && <button className="agent-primary" onClick={()=>{retry.current.clear();setOrder(undefined);setId(undefined);setError("");}}>重新选择档位</button>}
+      {!complete && <div className="agent-upgrade-actions">
+        <button type="button" className="agent-secondary" disabled={verifying} onClick={()=>verify.current()}>
+          {verifying?"正在核对支付结果…":"我已付款，查询结果"}
+        </button>
+        <button type="button" className="agent-secondary agent-upgrade-back" onClick={returnToOptions}>
+          返回升级选项
+        </button>
+      </div>}
+      {expired && <button type="button" className="agent-primary" onClick={returnToOptions}>重新选择档位</button>}
     </div> : <div className="agent-upgrade-options">{plans.map(plan=>{
       const ready=agent.upgradePlans?.some(item=>item.id===plan.id && item.configured);
       return <article key={plan.id}>
