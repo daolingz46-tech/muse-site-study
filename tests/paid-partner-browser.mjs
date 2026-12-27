@@ -20,6 +20,13 @@ try {
         return existsSync(file)?route.fulfill({path:file}):route.abort();
       }
       if(path==="/api/skin") return route.fulfill({json:{skin:"goat",revision:Date.now()}});
+      if(path==="/api/vibe-pay/product"){
+        return route.fulfill({json:{products:{
+          "partner-basic":{enabled:false,priceCents:990},
+          "partner-pro":{enabled:true,priceCents:5990},
+          "partner-max":{enabled:true,priceCents:9900},
+        }}});
+      }
       if(path==="/api/orders"){
         creates++;
         payload = request.postDataJSON();
@@ -47,18 +54,24 @@ try {
     for(const button of await page.locator(".tier .btn").all()){
       expect(await button.evaluate(el=>getComputedStyle(el).boxShadow.includes("inset"))).toBe(true);
     }
-    await page.getByRole("button",{name:/申请 API 接入/}).click();
-    await expect(page.getByLabel("店铺类型")).toBeVisible();
-    await page.locator(".close").click();
-    await expect(page.locator(".tier")).toHaveCount(3);
+    await expect(page.getByRole("button",{name:/申请 API 接入/})).toHaveCount(0);
+    await expect(page.locator(".tier")).toHaveCount(6);
+    await expect(page.locator(".tier .btn:disabled")).toHaveCount(4);
+    await expect(page.locator(".tier b")).toHaveText(["40%","60%","80%","45%","65%","85%"]);
+    await expect(page.locator(".tier .btn span:first-child")).toHaveText(["¥19.90","¥59.90","¥99.00","¥25.87","¥77.87","¥128.70"]);
+    await expect(page.locator(".api-plans .btn span:last-child")).toHaveText(Array(3).fill("暂未开放"));
+    await expect(page.locator('[data-tier="partner-basic"]')).toContainText("调价中");
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.waitForTimeout(1100);
-    await page.screenshot({path:"temp/partner-"+width+".png"});
+    await page.screenshot({path:"temp/partner-"+width+".png",fullPage:true});
     await page.getByRole("button",{name:"试算佣金"}).click();
     await expect(page.locator("output div")).toHaveText(["标准 40%　¥2.00","高级 60%　¥3.00","旗舰 80%　¥4.00"]);
     await page.locator(".close").click();
-    for (const tier of ["basic","max","pro"]) {
+    await page.getByRole("button",{name:"试算 API 分成"}).click();
+    await expect(page.locator("output div")).toHaveText(["标准 45%　¥2.25","高级 65%　¥3.25","旗舰 85%　¥4.25"]);
+    await page.locator(".close").click();
+    for (const tier of ["max","pro"]) {
       await page.locator('[data-tier="partner-'+tier+'"]').click();
       await expect(page.locator("dialog form")).toBeVisible();
       if(tier!=="pro") await page.locator(".close").click();

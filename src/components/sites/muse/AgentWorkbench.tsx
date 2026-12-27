@@ -164,7 +164,7 @@ type TeamData = {
   products:Pick<AgentPrice,"name"|"priceCents"|"productKey"|"stockStatus">[];
 };
 
-const estimateLabels = {provisional:"暂定成本",quote:"当前报价",stock:"库存均价",history:"历史采购价",fixed:"固定佣金",missing:"暂无法估算"};
+const estimateLabels = {manual:"手动成本",provisional:"暂定成本",quote:"当前报价",stock:"库存单价",history:"历史采购价",fixed:"固定佣金",missing:"暂无法估算"};
 const missingLabels = {unset:"未设佣金",upstream:"上级未配置",cost:"待核成本",review:"待核佣金"};
 
 function Availability({state}:{state?:StockStatus}) {
@@ -617,7 +617,7 @@ function AgentCatalog({agent}:{agent:Agent}) {
       <details><summary>收益怎么算？</summary>
         <p>{member ? "一级代理向你结算，分成最多为一级本单佣金。"
           : selected ? "店铺将总佣金结给你。你支付二级分成后，剩余金额归你。未设分成时全部归你。"
-          : "毛利等于成交额减去订单成本。优先按实际成本计佣，未录入时使用已设置的暂定成本。按毛利分佣时，亏损不计佣金。"} 此处为单件预估，实际按下单时的规则结算。</p>
+          : "毛利等于成交额减去订单成本。商品设有手动成本时，按下单时的手动单价计算。按毛利分佣时，亏损不计佣金。"} 此处为单件预估，实际按下单时的规则结算。</p>
       </details>
     </div>
     <div className="catalog-tools">
