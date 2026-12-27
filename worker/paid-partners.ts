@@ -24,27 +24,28 @@ export async function activateMembership(db: D1Database, id: string, send: Param
   if (upgrade) {
     if (upgrade.priceCents !== order.amountCents) throw Error("membership_upgrade_price");
     const now = Date.now();
-    const current = await db.prepare(`SELECT p.agentId,p.tier FROM paid_partners p
-      JOIN agent_email e ON e.agentId=p.agentId
-      WHERE e.email=? AND p.tier=? AND e.verified=1`).bind(order.target, upgrade.fromTier).first<{agentId:string;tier:string}>();
-    if (!current) throw Error("membership_upgrade_source");
-    const payment = await db.prepare(`SELECT 1 FROM order_vibe_pay v JOIN orders o ON o.id=v.orderId
-      WHERE v.orderId=? AND v.confirmedAt IS NOT NULL AND v.decision='ALLOW' AND o.status='processing' AND o.paidAt IS NOT NULL`).bind(id).first();
-    if (!payment) return;
-    const [claimed] = await db.batch([
-      db.prepare(`INSERT OR IGNORE INTO partner_upgrades(orderId,agentId,fromTier,toTier,appliedAt)
-        VALUES(?,?,?,?,NULL)`).bind(id,current.agentId,upgrade.fromTier,upgrade.toTier),
-      db.prepare(`UPDATE paid_partners SET tier=?,rateBps=?,orderId=?
-        WHERE agentId=? AND tier=? AND EXISTS (SELECT 1 FROM partner_upgrades WHERE orderId=? AND agentId=?)`)
-        .bind(upgrade.toTier,upgrade.shareBps,id,current.agentId,upgrade.fromTier,id,current.agentId),
+    // Bind the payment to the original account even if the contact email changes.
+    // Each statement depends on the preceding write, all in one D1 transaction.
+    const [claim] = await db.batch([
+      db.prepare(`UPDATE partner_upgrades SET appliedAt=?
+        WHERE orderId=? AND appliedAt IS NULL AND fromTier=? AND toTier=?
+          AND EXISTS (SELECT 1 FROM paid_partners p WHERE p.agentId=partner_upgrades.agentId AND p.tier=partner_upgrades.fromTier)
+          AND EXISTS (SELECT 1 FROM orders o JOIN order_vibe_pay v ON v.orderId=o.id
+            WHERE o.id=partner_upgrades.orderId AND o.status='processing' AND o.paidAt IS NOT NULL
+              AND o.product='partner' AND o.supplierPlan=? AND o.amountCents=? AND o.quantity=1
+              AND v.externalBuyerId=o.id AND v.confirmedAt IS NOT NULL AND v.decision='ALLOW')`)
+        .bind(now,id,upgrade.fromTier,upgrade.toTier,upgrade.id,upgrade.priceCents),
+      db.prepare(`UPDATE paid_partners SET tier=?,rateBps=?
+        WHERE agentId=(SELECT agentId FROM partner_upgrades WHERE orderId=?) AND tier=? AND changes()=1`)
+        .bind(upgrade.toTier,upgrade.shareBps,id,upgrade.fromTier),
+      db.prepare(`INSERT INTO agent_audit(action,agentId,productKey,amountCents,rateBps,createdAt)
+        SELECT 'membership_upgrade',agentId,?,?,?,? FROM partner_upgrades WHERE orderId=? AND changes()=1`)
+        .bind(upgrade.id,upgrade.priceCents,upgrade.shareBps,now,id),
+      db.prepare(`UPDATE orders SET status='complete',completedAt=?,updatedAt=?,stockIssue=0
+        WHERE id=? AND status='processing' AND changes()=1`).bind(now,now,id),
     ]);
-    if (!claimed.meta.changes) return;
-    await db.batch([
-      db.prepare("UPDATE partner_upgrades SET appliedAt=? WHERE orderId=? AND appliedAt IS NULL").bind(now,id),
-      db.prepare("INSERT INTO agent_audit(action,agentId,productKey,amountCents,rateBps,createdAt) VALUES('membership_upgrade',?,?,?,?,?)")
-        .bind(current.agentId,upgrade.id,order.amountCents,upgrade.shareBps,now),
-      db.prepare("UPDATE orders SET status='complete',completedAt=?,updatedAt=?,stockIssue=0 WHERE id=? AND status='processing'").bind(now,now,id),
-    ]);
+    if (!claim.meta.changes && !await db.prepare("SELECT 1 FROM partner_upgrades WHERE orderId=? AND appliedAt IS NOT NULL").bind(id).first())
+      throw Error("membership_upgrade_conflict");
     return;
   }
   const plan = partnerMemberships.find(item => item.id === order.supplierPlan);

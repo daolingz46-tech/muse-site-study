@@ -364,4 +364,18 @@
 .agent-sms-number .agent-secondary { white-space:nowrap; padding-inline:12px; }
 .agent-bind-dialog .agent-bind-exit { margin-top:8px; width:100%; }
 .agent-page:has(.agent-bind-dialog[open]) { overflow:hidden; }
-.agent-upgrade-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:18px}.agent-upgrade-options button{display:flex;align-items:center;justify-content:space-between;gap:10px}.agent-upgrade-options small{font-weight:700}.agent-upgrade-pay{display:grid;justify-items:center;gap:10px;margin-top:18px;text-align:center}.agent-upgrade-pay img{border:10px solid #fff;border-radius:12px;box-shadow:0 8px 24px rgba(30,49,84,.12)}
+
+.agent-page .agent-shell .agent-nav .upgrade-link:not([aria-current]) {color:var(--blue);background:#edf4ff;font-weight:700}
+html[data-skin=goat] .agent-page .agent-shell .agent-nav .upgrade-link:not([aria-current]) {background:#ffead2;color:#9e2314}
+.agent-upgrade-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;margin-top:18px}
+.agent-upgrade-options article {border:1px solid var(--line);border-radius:16px;padding:20px}
+.agent-upgrade-options h3 {margin:0;font-size:18px}
+.agent-upgrade-options p {margin:10px 0 18px;font-size:14px}
+.agent-upgrade-options strong {font-size:22px}
+.agent-upgrade-options button {width:100%;justify-content:center}
+.agent-upgrade-pay {display:grid;justify-items:center;gap:14px;margin-top:18px;text-align:center}
+.agent-upgrade-pay img {border-radius:12px;box-shadow:0 8px 24px #1e31541a;max-width:100%;height:auto}
+@media(max-width:600px) {
+  .agent-page .agent-shell .agent-nav:has(.upgrade-link) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .agent-page .agent-shell .agent-nav:has(.upgrade-link) a {flex-direction:row;font-size:12px}
+}

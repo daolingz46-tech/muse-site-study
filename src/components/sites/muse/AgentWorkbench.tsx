@@ -13,12 +13,12 @@ import {
   ShieldCheck, Smartphone, Store, Tags, Users, UploadCloud, Wallet, Trash2, PauseCircle, PlayCircle, KeyRound,
 } from "lucide-react";
 import { catalogEarnings, memberShare, stockLabels, type StockStatus, type AgentPrice, type EarningsEstimate, type ShareMode } from "@/lib/agent-earnings";
-import { partnerUpgradePlans } from "@/lib/products";
+import { partnerMemberships, partnerUpgradePlans } from "@/lib/products";
 import { storeApiUrl } from "./store-api";
 import { readWithdrawals, withdrawalKey, recoverWithdrawal, checkLegacyWithdrawal, type Withdrawal, type PendingWithdrawal } from "./withdrawal-recovery";
 import "./agent-workbench.css";
 
-type Agent = { membership?:{tier:string;rateBps:number}; upgradePlans?:{id:string;configured:boolean}[]; emailBound?:boolean;stepUp?:boolean;totp?:boolean;canTotp?:boolean;keyCount?:number;bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
+type Agent = { pendingUpgradeId?:string; membership?:{tier:string;rateBps:number}; upgradePlans?:{id:string;configured:boolean}[]; emailBound?:boolean;stepUp?:boolean;totp?:boolean;canTotp?:boolean;keyCount?:number;bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
 type AgentOrder = { memberId?:string;amountCents?:number; memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 
@@ -47,7 +47,7 @@ async function agentRequest(path: string, body?: object): Promise<unknown> {
 function readAgent(value: unknown): Agent {
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !("name" in value) || typeof value.name !== "string" || !("referralCode" in value) || typeof value.referralCode !== "string" || !/^[a-f0-9]{32}$/.test(value.referralCode)) throw new Error("代理资料读取失败，请稍后重试");
   const security=value as Agent;
-  return {membership:(value as Agent).membership,upgradePlans:(value as Agent).upgradePlans,emailBound:security.emailBound,keyCount:security.keyCount,totp:security.totp,canTotp:security.canTotp,stepUp:security.stepUp,bindingRequired:(value as Agent).bindingRequired===true, phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
+  return {pendingUpgradeId:security.pendingUpgradeId,membership:security.membership,upgradePlans:(value as Agent).upgradePlans,emailBound:security.emailBound,keyCount:security.keyCount,totp:security.totp,canTotp:security.canTotp,stepUp:security.stepUp,bindingRequired:(value as Agent).bindingRequired===true, phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
 }
 function readOrders(value: unknown, agentId: string): AgentOrder[] {
   if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("orders" in value) || !Array.isArray(value.orders)) throw new Error("代理账号状态已变化，请重新登录");
@@ -864,51 +864,114 @@ function AgentPhonePrompt({account, onBound, onLogout, busy, error}: {
   </>;
 }
 
-function PartnerUpgrade({ agent, onDone }: { agent: Agent; onDone: () => Promise<void> }) {
-  const [order, setOrder] = useState<{ id: string; token: string; vibePay?: { purchaseUrl?: string; purchaseQrCode?: string }; status?: string } | null>(null);
-  const [qr, setQr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const plans = partnerUpgradePlans.filter(plan => plan.fromTier === agent.membership?.tier && agent.upgradePlans?.some(item => item.id === plan.id && item.configured));
-  useEffect(() => {
-    if (!order || order.status === "complete") return;
+type UpgradeOrder = {
+  id:string; planId:string; amountCents:number; status:string; expiresAt:number; stockIssue?:boolean;
+  vibePay?: {purchaseUrl?:string; purchaseQrCode?:string; checkFailed?:boolean};
+};
+
+function UpgradeQr({payment}:{payment:UpgradeOrder["vibePay"]}) {
+  const qr = payment?.purchaseQrCode;
+  const direct = qr?.startsWith("https://mobilecodec.alipay.com/") ? qr : "";
+  const source = payment?.purchaseUrl || (!direct && qr);
+  const [image,setImage] = useState(direct);
+  const [failed,setFailed] = useState(false);
+  useEffect(()=>{
+    if (image) return;
     let active = true;
-    const timer = window.setInterval(async () => {
+    QRCode.toDataURL(source || "",{width:480,margin:3}).then(url=>{
+      if (active) setImage(url);
+    }).catch(()=>{if (active) setFailed(true);});
+    return ()=>{active=false;};
+  },[image,source]);
+  if (failed) return <span role="alert">二维码暂时无法显示，请刷新恢复原订单。</span>;
+  return image ? <Image unoptimized src={image} width={224} height={224} referrerPolicy="no-referrer"
+    onError={()=>image===direct ? setImage("") : setFailed(true)} alt="支付宝升级二维码"/> :
+    <span role="status">正在生成付款码…</span>;
+}
+
+function PartnerUpgrade({agent,onDone}:{agent:Agent;onDone:()=>Promise<void>}) {
+  const [id,setId] = useState(agent.pendingUpgradeId);
+  const [order,setOrder] = useState<UpgradeOrder>();
+  const [busy,setBusy] = useState("");
+  const [error,setError] = useState("");
+  const retry = useRef(new Map<string,string>());
+  const verify = useRef<()=>void>(()=>{});
+  const plans = partnerUpgradePlans.filter(plan=>plan.fromTier===agent.membership?.tier);
+  const expired = order && ["expired","cancelled"].includes(order.status);
+  const pending = order?.status==="pending";
+  const expiresAt = pending ? order.expiresAt : undefined;
+  useEffect(()=>{
+    if (!expiresAt) return;
+    const timer=window.setTimeout(()=>{
+      setOrder(previous=>previous?.status==="pending" && previous.expiresAt===expiresAt ?
+        {...previous,status:"expired"} : previous);
+    },Math.max(0,expiresAt-Date.now()));
+    return ()=>window.clearTimeout(timer);
+  },[expiresAt]);
+  const complete = order?.status==="complete";
+  useEffect(()=>{
+    if (!id) return;
+    let active=true, running=false, timer:number|undefined;
+    async function check(force=false) {
+      if (!active || running || document.hidden) return;
+      running=true;
+      window.clearTimeout(timer);
       try {
-        const next = await agentRequest("/api/orders/lookup", { id: order.id, token: order.token, forceVerify: true }) as typeof order;
-        if (active) {
-          setOrder(next);
-          if (next.status === "complete") await onDone();
-        }
-      } catch { /* keep polling */ }
-    }, 3500);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [order, onDone]);
-  async function start(plan: typeof partnerUpgradePlans[number]) {
-    if (busy) return;
-    setBusy(true); setError("");
+        const next=await agentRequest("/api/agent/upgrade",{expectedAgentId:agent.id,orderId:id,forceVerify:force}) as UpgradeOrder;
+        if (!active || next.id!==id) return;
+        setOrder(next);
+        setError(next.vibePay?.checkFailed ? "核款稍有延迟，正在重试，请勿重复付款。" : "");
+        if (next.status==="complete") {await onDone(); return;}
+        if (["expired","cancelled"].includes(next.status)) return;
+        timer=window.setTimeout(check,next.status==="pending" ? Math.min(3800,Math.max(100,next.expiresAt-Date.now())) : 3800);
+      } catch (cause) {
+        if (!active) return;
+        setError(errorMessage(cause)+" 将自动重试，请勿重复付款。");
+        timer=window.setTimeout(check,5000);
+      } finally {running=false;}
+    }
+    verify.current=()=>void check(true);
+    const resume=()=>void check();
+    document.addEventListener("visibilitychange",resume);
+    void check();
+    return ()=>{active=false;window.clearTimeout(timer);document.removeEventListener("visibilitychange",resume);};
+  },[id,agent.id,onDone]);
+  async function start(plan:typeof partnerUpgradePlans[number]) {
+    if (busy || id) return;
+    setBusy(plan.id);setError("");
+    const requestId=retry.current.get(plan.id) ?? crypto.randomUUID();
+    retry.current.set(plan.id,requestId);
     try {
-      const result = await agentRequest("/api/agent/upgrade", { planId: plan.id, expectedUnitPriceCents: plan.priceCents, requestId: crypto.randomUUID() }) as typeof order;
-      if (!result?.id || !result.token) throw new Error("无法创建升级订单");
-      setOrder(result);
-      const source = result.vibePay?.purchaseQrCode || result.vibePay?.purchaseUrl;
-      if (source) setQr(await QRCode.toDataURL(source, { width: 260, margin: 1 }));
-    } catch (cause) { setError(errorMessage(cause)); }
-    finally { setBusy(false); }
+      const result=await agentRequest("/api/agent/upgrade",{
+        expectedAgentId:agent.id,planId:plan.id,expectedUnitPriceCents:plan.priceCents,requestId,
+      }) as UpgradeOrder;
+      if (!result.id || result.planId!==plan.id || result.amountCents!==plan.priceCents) throw Error("未能确认升级订单，请刷新工作台。");
+      setOrder(result);setId(result.id);
+    } catch (cause) {setError(errorMessage(cause));}
+    finally {setBusy("");}
   }
-  if (!agent.membership || agent.membership.tier === "partner-max") return <section className="agent-card" id="agent-upgrade"><h2><ArrowUpCircle/>升级合伙人</h2><p className="agent-hint">当前已是旗舰合伙人，无需继续升级。</p></section>;
   return <section className="agent-card" id="agent-upgrade">
     <h2><ArrowUpCircle/>升级合伙人</h2>
-    <p className="agent-hint">按当前档位补差价，付款确认后立即切换更高分成比例。</p>
-    {!plans.length && !error && <p className="agent-hint">升级支付宝商品尚未配置，请联系店主。</p>}
+    <p className="agent-hint">只需补差价。升级后保留原推广链接，新订单按新比例分成。</p>
     {error && <p className="agent-error" role="alert">{error}</p>}
-    {order ? <div className="agent-upgrade-pay">
-      {qr && <Image unoptimized src={qr} width={260} height={260} alt="支付宝升级二维码"/>}
-      <strong>{order.status === "complete" ? "已升级" : "请使用支付宝完成补差价"}</strong>
-      <p className="agent-hint">付款后本页会自动更新，期间请勿重复下单。</p>
-    </div> : <div className="agent-upgrade-options">{plans.map(plan => <button key={plan.id} type="button" className="agent-primary" disabled={busy} onClick={() => void start(plan)}>
-      <span>{plan.label}</span><small>补差 ¥{(plan.priceCents / 100).toFixed(0)}</small><ArrowRight/>
-    </button>)}</div>}
+    {id ? <div className="agent-upgrade-pay">
+      {order && <strong>{partnerUpgradePlans.find(p=>p.id===order.planId)?.label} · ¥{order.amountCents/100}</strong>}
+      {pending && <UpgradeQr payment={order.vibePay}/>}
+      <span role="status">{complete ? "已开通，正在更新工作台" : expired ? "订单已失效，请勿继续扫码" :
+        order?.stockIssue ? "已收款，升级待店主核查，请勿重复付款" : pending ? "请使用支付宝扫码，付款后自动升级" :
+        order?.status==="processing" ? "已收款，正在升级" : "正在核对订单…"}</span>
+      {!complete && <button className="agent-secondary" onClick={()=>verify.current()}>我已付款，查询结果</button>}
+      {expired && <button className="agent-primary" onClick={()=>{retry.current.clear();setOrder(undefined);setId(undefined);setError("");}}>重新选择档位</button>}
+    </div> : <div className="agent-upgrade-options">{plans.map(plan=>{
+      const ready=agent.upgradePlans?.some(item=>item.id===plan.id && item.configured);
+      return <article key={plan.id}>
+        <h3>{partnerMemberships.find(p=>p.id===plan.toTier)?.label}</h3>
+        <p>毛利分成 <strong>{plan.shareBps/100}%</strong> · 永久有效</p>
+        <button type="button" className="agent-primary" disabled={!!busy || !ready} onClick={()=>void start(plan)}>
+          {!ready ? "暂未开放" : busy===plan.id ? "正在生成付款码…" : "补差 ¥"+plan.priceCents/100+" 升级"}<ArrowRight/>
+        </button>
+      </article>;
+    })}</div>}
   </section>;
 }
 
@@ -1089,10 +1152,16 @@ export function AgentWorkbench() {
   }
 
 
+  const upgradeDone = useCallback(async ()=>{
+    const current=readAgent(await agentRequest("/api/agent/me"));
+    setAgent(previous=>previous?.id===current.id ? current : previous);
+    setNotice("已开通"+partnerMemberships.find(p=>p.id===current.membership?.tier)?.label+"，新订单按新比例分成。");
+  },[]);
+  const canUpgrade=agent?.role==="partner" && partnerUpgradePlans.some(plan=>plan.fromTier===agent.membership?.tier);
   const pages = ["agent-orders", "agent-share", "agent-catalog"];
   if (agent?.role !== "member") pages.push("agent-settlement");
   if (agent?.role === "partner") pages.push("agent-team");
-  if (agent?.role === "partner" && agent.membership?.tier !== "partner-max") pages.push("agent-upgrade");
+  if (canUpgrade) pages.push("agent-upgrade");
   const { view, link } = useWorkspaceView(pages);
   if (!agent||token) return <main className="agent-page agent-auth">
     <section className="agent-card agent-login">
@@ -1149,14 +1218,14 @@ export function AgentWorkbench() {
         setAgent(previous=>previous?.id===agent.id ? {...previous,phoneBound:true} : previous);
         setNotice("绑定成功，下次可以用手机号和验证码登录。");
       }}/>}
-      <div className="agent-welcome"><strong>你好，{agent.name}{agent.membership && <small> · 永久有效 · 毛利分成 {agent.membership.rateBps/100}%</small>}</strong>{agent.role!=="member" && <PushGuide/>}</div>
+      <div className="agent-welcome"><strong>你好，{agent.name}{agent.membership && <small> · {partnerMemberships.find(p=>p.id===agent.membership?.tier)?.label} · 永久有效 · 毛利分成 {agent.membership.rateBps/100}%</small>}</strong>{agent.role!=="member" && <PushGuide/>}</div>
       {pushMessage && <p className={pushMessage.error ? "agent-error" : "agent-notice"} role={pushMessage.error ? "alert" : "status"}>{pushMessage.text}</p>}
       <nav className="agent-nav" aria-label="代理工作台快捷入口">
+        {canUpgrade && <a className="upgrade-link" {...link("agent-upgrade")}><ArrowUpCircle/>{agent.pendingUpgradeId?"继续付款":"升级合伙人"}</a>}
         <a {...link("agent-share")}><Link2/>推广链接</a>
         <a {...link("agent-orders")}><ReceiptText/>最近订单</a>
         {agent.role!=="member" && <a {...link("agent-settlement")}><HandCoins/>佣金提现</a>}
         {agent.role==="partner" && <a {...link("agent-team")}><Users/>二级代理</a>}
-        {agent.role==="partner" && agent.membership?.tier !== "partner-max" && <a {...link("agent-upgrade")}><ArrowUpCircle/>{"\u5347\u7ea7\u5408\u4f19\u4eba"}</a>}
         <a {...link("agent-catalog")}><Tags/>商品佣金</a>
       </nav>
       <DeskFeedback error={error} message={notice} close={()=>{setError("");setNotice("");}}/>
@@ -1167,8 +1236,8 @@ export function AgentWorkbench() {
       {agent.role==="partner" && <WorkspaceView active={view==="agent-team"}>
         <TeamManager key={agent.id} agentId={agent.id}/>
       </WorkspaceView>}
-      {agent.role==="partner" && <WorkspaceView active={view==="agent-upgrade"}>
-        <PartnerUpgrade key={`${agent.id}-${agent.membership?.tier}`} agent={agent} onDone={async () => { await refresh(); setNotice("\u5347\u7ea7\u6210\u529f\uff0c\u65b0\u7684\u5206\u6210\u6bd4\u4f8b\u5df2\u751f\u6548"); }} />
+      {canUpgrade && <WorkspaceView active={view==="agent-upgrade"}>
+        <PartnerUpgrade key={agent.id+"-"+agent.membership?.tier} agent={agent} onDone={upgradeDone}/>
       </WorkspaceView>}
       <WorkspaceView active={view==="agent-orders"}>
         <OrderHistory orders={orders} member={agent.role==="member"} partner={agent.role==="partner"}/>

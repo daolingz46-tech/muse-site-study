@@ -8,6 +8,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import {
   VIBE_PAY_DEFAULT_OUT_PRODUCT_ID,
   VIBE_PAY_DEFAULT_PRODUCT_KEY,
+  VIBE_PAY_DEFAULT_PRODUCTS,
   VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID,
   buildAlipaySignString,
   extractAlipayResponseSource,
@@ -132,7 +133,9 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
 
   const apiTiers = [["api-basic",2600,4500],["api-pro",7800,6500],["api-max",12900,8500]];
   const apiIds = Object.fromEntries(apiTiers.map(([key])=>[key,"DIRECT_"+randomUUID().replaceAll("-","")]));
+  const upgrades = [["upgrade-basic-pro",4000],["upgrade-basic-max",7900],["upgrade-pro-max",3900]];
   const chargePrices = new Map([
+    ...upgrades.map(([key,cents])=>[VIBE_PAY_DEFAULT_PRODUCTS[key],(cents/100).toFixed(2)]),
     ...apiTiers.map(([key,cents])=>[apiIds[key],(cents/100).toFixed(2)]),
     ["DIRECT_87696cda28513a8cbf696ba5a6e983d3", "8.00"],
     ["DIRECT_9c684f954e963e718b41791096d973c9", "19.90"],
@@ -318,7 +321,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(status.products.museWarranty.enabled, true);
     assert.equal(status.products.museWarranty.priceCents, 800);
     assert.equal(status.products.museWarranty.outProductId, "DIRECT_87696cda28513a8cbf696ba5a6e983d3");
-    for (const [key, expected] of [["partner-basic", 1990], ["partner-pro", 5990], ["partner-max", 9900]]) {
+    for (const [key, expected] of [["partner-basic", 1990], ["partner-pro", 5990], ["partner-max", 9900], ...upgrades]) {
       const entry = status.products[key];
       assert.equal(entry.enabled, true);
       assert.equal(entry.effectiveUnitPriceCents, expected);
@@ -584,8 +587,9 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     const partnerOrder = (planId, expectedUnitPriceCents) => ({
       product:"partner", method:"alipay", planId, expectedUnitPriceCents,
       applicant:"小林",channel:"社群",intro:"数码分享",
-      email:planId+"@example.com", requestId:randomUUID(), acceptedTerms:true,
+      email:planId+"@example.com", requestId:randomUUID(),
     });
+    const agents = new Map();
     const sample = partnerOrder("partner-basic",1990);
     assert.equal((await postJson(mf,"/api/orders",{...sample,expectedUnitPriceCents:990})).status,400);
     const basicProduct = status.products["partner-basic"].outProductId;
@@ -650,6 +654,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
         const me = await (await mf.dispatchFetch("https://musetoken.store/api/agent/me",{
           headers:{Cookie:login.headers.get("Set-Cookie").split(";")[0]},
         })).json();
+        agents.set(tier,{id:me.id,headers:{Cookie:login.headers.get("Set-Cookie").split(";")[0]}});
         assert.equal(me.role,"partner");
         assert.deepEqual(me.membership,{tier,rateBps:rate});
         assert.equal((await postJson(mf,"/api/agent/access",{action:"activate",token})).status,400);
@@ -683,6 +688,71 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
         JOIN partner_applications p ON a.applicationId=p.id WHERE orderId=?`).bind(order.id).first();
       assert.deepEqual(apiRow,{tier,rateBps:rate,kind:"api",status:"pending",channel:"独立网站"});
     }
-    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_purchase'").first()).n,3);
+    await db.prepare("DELETE FROM rate_limits").run();
+    const basic = agents.get("partner-basic"), pro = agents.get("partner-pro");
+    const upgrade = (agent,body)=>postJson(mf,"/api/agent/upgrade",{expectedAgentId:agent.id,...body},agent.headers);
+    const profile = async agent=>(await mf.dispatchFetch("https://musetoken.store/api/agent/me",{headers:agent.headers})).json();
+    const payloadFor = ([planId,expectedUnitPriceCents])=>({planId,expectedUnitPriceCents,requestId:randomUUID()});
+    const first = payloadFor(upgrades[0]);
+    assert.equal((await postJson(mf,"/api/orders",{...sample,...first,upgradeAgentId:basic.id})).status,400);
+    assert.equal((await postJson(mf,"/api/orders",{...partnerOrder("partner-pro",5990),email:" PARTNER-BASIC@EXAMPLE.COM "})).status,409);
+    assert.equal((await postJson(mf,"/api/agent/upgrade",first)).status,401);
+    assert.equal((await upgrade(basic,{...first,expectedUnitPriceCents:1})).status,400);
+    assert.equal((await upgrade(pro,first)).status,409);
+    assert.equal((await upgrade(basic,{...first,expectedAgentId:pro.id})).status,409);
+    const other = payloadFor(upgrades[1]);
+    const competing = await Promise.all([upgrade(basic,first),upgrade(basic,other)]);
+    assert.deepEqual(competing.map(r=>r.status).sort(),[201,409]);
+    const pendingOrder = await competing.find(r=>r.status===201).json();
+    assert.equal((await profile(basic)).pendingUpgradeId,pendingOrder.id);
+    assert.equal((await upgrade(pro,{orderId:pendingOrder.id})).status,404);
+    await db.prepare("UPDATE orders SET expiresAt=1 WHERE id=?").bind(pendingOrder.id).run();
+    assert.equal((await (await upgrade(basic,{orderId:pendingOrder.id})).json()).status,"expired");
+
+    async function payUpgrade(account,choice,tier,rateBps) {
+      const data=payloadFor(choice);
+      const result=await upgrade(account,data);
+      const order=await result.json();
+      assert.equal(result.status,201,order.message);
+      assert.equal(order.amountCents,choice[1]);
+      assert.equal(order.vibePay.outProductId,VIBE_PAY_DEFAULT_PRODUCTS[choice[0]]);
+      assert.equal(seenConsults.at(-1).callback_url,"https://musetoken.store/agent/?view=agent-upgrade");
+      assert.equal((await (await upgrade(account,data)).json()).id,order.id);
+      const check=async ()=>(await upgrade(account,{orderId:order.id,forceVerify:true})).json();
+      paidBuyers.add(order.id);
+      tamperNextSignature=true;
+      assert.equal((await check()).status,"pending");
+      await Promise.all([check(),check()]);
+      assert.equal((await check()).status,"complete");
+      assert.deepEqual((await profile(account)).membership,{tier,rateBps});
+      assert.equal((await profile(account)).pendingUpgradeId,undefined);
+      assert.ok((await db.prepare("SELECT appliedAt FROM partner_upgrades WHERE orderId=?").bind(order.id).first()).appliedAt);
+      assert.equal((await upgrade(account,payloadFor(choice))).status,409);
+    }
+    await payUpgrade(basic,upgrades[0],"partner-pro",6000);
+    const beforeMax=await profile(basic);
+    const newSale=await (await postJson(mf,"/api/orders",{product:"muse",planId:"warranty",email:"upgraded-sale@example.com",
+      method:"alipay",requestId:randomUUID(),acceptedTerms:true,referralCode:beforeMax.referralCode})).json();
+    const saleRate=()=>db.prepare("SELECT rateBps FROM agent_order_attribution WHERE orderId=?").bind(newSale.id).first();
+    assert.equal((await saleRate()).rateBps,6000);
+    await payUpgrade(basic,upgrades[2],"partner-max",8000);
+    assert.equal((await saleRate()).rateBps,6000);
+    assert.deepEqual((await profile(basic)).upgradePlans,[]);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_upgrade'").first()).n,2);
+    const extra={...partnerOrder("partner-basic",1990),email:"upgrade-direct@example.com"};
+    const checkout=await (await postJson(mf,"/api/orders",extra)).json();
+    paidBuyers.add(checkout.id);
+    const paid=await postJson(mf,"/api/orders/lookup",{id:checkout.id,token:checkout.token,forceVerify:true});
+    assert.equal((await paid.json()).status,"complete");
+    for(let n=0;n<40 && !invitations.has(extra.email);n++) await new Promise(resolve=>setTimeout(resolve,50));
+    const activation=await postJson(mf,"/api/agent/access",{action:"activate",token:invitations.get(extra.email)});
+    assert.equal(activation.status,200);
+    const headers={Cookie:activation.headers.get("Set-Cookie").split(";")[0]};
+    const direct=await profile({headers});
+    await payUpgrade({id:direct.id,headers},upgrades[1],"partner-max",8000);
+    const after=await profile({headers});
+    assert.equal(after.referralCode,direct.referralCode);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_upgrade'").first()).n,3);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_purchase'").first()).n,4);
   }
 });
