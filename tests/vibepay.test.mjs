@@ -131,7 +131,10 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
   const adminPassword = randomUUID() + randomUUID();
 
   const chargePrices = new Map([
-    [VIBE_PAY_DEFAULT_OUT_PRODUCT_ID, "8.00"],
+    ["DIRECT_87696cda28513a8cbf696ba5a6e983d3", "8.00"],
+    ["DIRECT_9c684f954e963e718b41791096d973c9", "9.90"],
+    ["DIRECT_a304dcd5739e30fe989ad582090fc3b9", "59.90"],
+    ["DIRECT_15406e1a16b830caab3e9f7d03fb1c76", "99.00"],
     [VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID, "90.00"],
   ]);
   let tamperNextSignature = false;
@@ -299,6 +302,13 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(status.enabled, true);
     assert.equal(status.products.museWarranty.enabled, true);
     assert.equal(status.products.museWarranty.priceCents, 800);
+    assert.equal(status.products.museWarranty.outProductId, "DIRECT_87696cda28513a8cbf696ba5a6e983d3");
+    for (const [key, expected] of [["partner-basic", 990], ["partner-pro", 5990], ["partner-max", 9900]]) {
+      const entry = status.products[key];
+      assert.equal(entry.enabled, true);
+      assert.equal(entry.effectiveUnitPriceCents, expected);
+      assert.equal(entry.priceCents, expected);
+    }
     assert.equal(status.products.vietnamPlus30.enabled, true);
     assert.equal(status.products.vietnamPlus30.priceCents, 9000);
 
