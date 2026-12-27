@@ -17,7 +17,7 @@ import { storeApiUrl } from "./store-api";
 import { readWithdrawals, withdrawalKey, recoverWithdrawal, checkLegacyWithdrawal, type Withdrawal, type PendingWithdrawal } from "./withdrawal-recovery";
 import "./agent-workbench.css";
 
-type Agent = { emailBound?:boolean;stepUp?:boolean;totp?:boolean;canTotp?:boolean;keyCount?:number;bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
+type Agent = { membership?:{tier:string;rateBps:number}; emailBound?:boolean;stepUp?:boolean;totp?:boolean;canTotp?:boolean;keyCount?:number;bindingRequired?:boolean; phoneBound?:boolean|number; smsEnabled?:boolean; support?:Contact|null; role?: "partner" | "member" | "agent"; id: string; name: string; referralCode: string };
 type AgentOrder = { memberId?:string;amountCents?:number; memberName?:string;memberCents?:number|null;splitMode?:string;splitValue?:number;quantity?:number; code: string; title: string; status: string; createdAt: number; commissionCents: number | null; ruleVersion: number; commissionState: string };
 type Balance = { availableCents: number; pendingCents: number; reservedCents: number; paidCents: number; debtCents:number; reserveShortfallCents:number; hasHold:boolean };
 
@@ -46,7 +46,7 @@ async function agentRequest(path: string, body?: object): Promise<unknown> {
 function readAgent(value: unknown): Agent {
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !("name" in value) || typeof value.name !== "string" || !("referralCode" in value) || typeof value.referralCode !== "string" || !/^[a-f0-9]{32}$/.test(value.referralCode)) throw new Error("代理资料读取失败，请稍后重试");
   const security=value as Agent;
-  return {emailBound:security.emailBound,keyCount:security.keyCount,totp:security.totp,canTotp:security.canTotp,stepUp:security.stepUp,bindingRequired:(value as Agent).bindingRequired===true, phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
+  return {membership:(value as Agent).membership,emailBound:security.emailBound,keyCount:security.keyCount,totp:security.totp,canTotp:security.canTotp,stepUp:security.stepUp,bindingRequired:(value as Agent).bindingRequired===true, phoneBound:(value as Agent).phoneBound===true, smsEnabled:(value as Agent).smsEnabled===true, support:(value as Agent).support, role:"role" in value && (value.role==="partner" || value.role==="member")?value.role:"agent", id: value.id, name: value.name, referralCode: value.referralCode };
 }
 function readOrders(value: unknown, agentId: string): AgentOrder[] {
   if (!value || typeof value !== "object" || !("agentId" in value) || value.agentId !== agentId || !("orders" in value) || !Array.isArray(value.orders)) throw new Error("代理账号状态已变化，请重新登录");
@@ -1099,7 +1099,7 @@ export function AgentWorkbench() {
         setAgent(previous=>previous?.id===agent.id ? {...previous,phoneBound:true} : previous);
         setNotice("绑定成功，下次可以用手机号和验证码登录。");
       }}/>}
-      <div className="agent-welcome"><strong>你好，{agent.name}</strong>{agent.role!=="member" && <PushGuide/>}</div>
+      <div className="agent-welcome"><strong>你好，{agent.name}{agent.membership && <small> · 永久有效 · 毛利分成 {agent.membership.rateBps/100}%</small>}</strong>{agent.role!=="member" && <PushGuide/>}</div>
       {pushMessage && <p className={pushMessage.error ? "agent-error" : "agent-notice"} role={pushMessage.error ? "alert" : "status"}>{pushMessage.text}</p>}
       <nav className="agent-nav" aria-label="代理工作台快捷入口">
         <a {...link("agent-share")}><Link2/>推广链接</a>

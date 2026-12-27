@@ -43,7 +43,7 @@ type AdminOrder = {
   christmasGift?: number | null;
   sourceNote?:string;
   upstreamEnabled?:boolean|null;
-  id: string; code: string; product: "muse" | "muse-token" | "gpt"; title: string;
+  id: string; code: string; product: "muse" | "muse-token" | "gpt" | "partner"; title: string;
   amountCents: number; quantity?: number; target: string; method: "wechat" | "alipay";
   status: string; createdAt: number; reportedAt: number | null;
   paidAt: number | null; canCancelConfirmation?: number;
@@ -930,7 +930,7 @@ export function Workbench() {
               <tbody>{result.orders.map(order => {
                 const outcomeUnknown = order.status === "processing" &&
                   (order.supplierState === "purchase_unknown" || order.supplierState === "mail_unknown");
-                const canStartDelivery = order.status === "processing" && !order.supplierState && !order.emailSentAt;
+                const canStartDelivery = order.product !== "partner" && order.status === "processing" && !order.supplierState && !order.emailSentAt;
                 const canResumeDelivery = order.status === "processing" && !order.emailSentAt &&
                   (order.supplierState === "awaiting" || order.supplierState === "ready");
                 const customItem = order.supplierPlan?.startsWith("custom:");
@@ -996,7 +996,8 @@ export function Workbench() {
                     </div>}
                     {fromLeadxus && <small>采购渠道：Leadxus{supplierToken ? " · 30 次 CDK" : ""}</small>}
                     <div className="wb-order-actions">
-                      {!["processing", "complete", "cancelled"].includes(order.status) && <button className="wb-action wb-verify" onClick={() => open(order)}><ShieldCheck size={14}/>核实收款</button>}
+                      {order.product === "partner" && <small>{order.status==="complete" ? "合伙人已永久开通" : order.status==="processing" ? "已核款，待开通，请核查邮箱" : "由支付宝自动核款"}</small>}
+                      {order.product !== "partner" && !["processing", "complete", "cancelled"].includes(order.status) && <button className="wb-action wb-verify" onClick={() => open(order)}><ShieldCheck size={14}/>核实收款</button>}
                       {(customItem || (order.product==="muse-token" && !supplierToken && order.contactEmail)) && (canStartDelivery || canResumeDelivery) &&
                         <button type="button" className="wb-action wb-send" disabled={!!supplierBusy} onClick={()=>void supplierDeliver(order,false,true)}>使用库存发货</button>}
                       {supplierItem && (canStartDelivery || canResumeDelivery) && <button
@@ -1033,7 +1034,7 @@ export function Workbench() {
                       <details className="owner-actions">
                         <summary>更多操作<ChevronDown size={14}/></summary>
                         <div className="wb-order-actions">
-                          {(order.product !== "muse-token" || supplierToken || order.contactEmail) && <button className="wb-action" onClick={() => setHistoryOrder(order)}>查看发货内容</button>}
+                          {order.product !== "partner" && (order.product !== "muse-token" || supplierToken || order.contactEmail) && <button className="wb-action" onClick={() => setHistoryOrder(order)}>查看发货内容</button>}
                           {(order.product !== "muse-token" || order.contactEmail) && <button className="wb-action" onClick={() => setTimelineOrder(order)}>客户邮件与订单</button>}
                           <OrderTraffic id={order.id}/>
                           {["pending","expired","reported"].includes(order.status) &&

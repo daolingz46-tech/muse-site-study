@@ -5,7 +5,7 @@
 - 默认已绑定：
   - 8 元 `Muse AI · 新号 + 10亿 Token`（`museWarranty`）→ `DIRECT_87696cda28513a8cbf696ba5a6e983d3`
   - 90 元 `GPT Plus 成品号 · 1 个月全程质保`（`vietnamPlus30`）→ `DIRECT_e99c088fcace39669224cc80cb23eec6`
-- 合伙人首购商品已登记，可查询支付宝状态。合伙人申请流程保持不变，升级补差价不能使用全价商品。
+- 合伙人首次购买仅支持单份支付宝直连，核款后永久开通。保留原有合作申请入口。已有账号不能用全价商品补差升级。
   - 标准合伙人 9.90 元（`partner-basic`）→ `DIRECT_9c684f954e963e718b41791096d973c9`
   - 高级合伙人 59.90 元（`partner-pro`）→ `DIRECT_a304dcd5739e30fe989ad582090fc3b9`
   - 旗舰合伙人 99.00 元（`partner-max`）→ `DIRECT_15406e1a16b830caab3e9f7d03fb1c76`

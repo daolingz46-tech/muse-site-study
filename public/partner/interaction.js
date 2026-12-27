@@ -71,11 +71,35 @@ function review(api, name, data) {
   }
 }
 function estimate(api){
-openView('<h2 id="title">'+(api?'单件差价':'单笔佣金')+'试算</h2><p>示例数字可修改，不代表实际合作报价。</p><label>'+(api?'你的售价':'有效订单金额')+'（元）<input type="number" min="0" max="999999" step=".01" value="100"></label><label>'+(api?'供货价（元）':'佣金比例（%）')+'<input type="number" step=".01" min="0" max="'+(api?999999:100)+'" value="'+(api?80:5)+'"></label><output aria-live="polite"></output><small>'+(api?'售价 − 供货价，未扣支付手续费和售后成本。':'有效订单金额 × 佣金比例。')+'</small><button class="btn" data-action="applyFor" data-api="'+api+'">'+(api?'申请 API 接入':'申请推广合作')+' →</button>')
+if(!api){
+  openView(`<h2 id="title">合伙人佣金试算</h2><p>输入一笔有效推广商品订单的金额和采购成本，比较三档分成。</p>
+    <label>商品实收（元）<input type="number" min="0" max="999999" step=".01" value="8"></label>
+    <label>采购成本（元）<input type="number" min="0" max="999999" step=".01" value="3"></label>
+    <output aria-live="polite"></output><small>仅作示例，实际分成以订单核算为准。毛利为零或负数时不产生佣金。</small>`)
+  const inputs = [...pane.querySelectorAll('input')]
+  function compare(){
+    const result = pane.querySelector('output')
+    if(inputs.some(input=>!input.value||!input.validity.valid)){
+      result.textContent='请填写有效金额'
+      return
+    }
+    const [sale,cost] = inputs.map(input=>Math.round(input.valueAsNumber*100))
+    result.replaceChildren()
+    for(const [name,rate] of [['标准',40],['高级',60],['旗舰',80]]){
+      const line = document.createElement('div')
+      line.textContent = name+' '+rate+'%　¥'+(Math.round(Math.max(0,sale-cost)*rate/100)/100).toFixed(2)
+      result.append(line)
+    }
+  }
+  inputs.forEach(input=>input.oninput=compare)
+  compare()
+  return
+}
+openView('<h2 id="title">单件差价试算</h2><p>示例数字可修改，不代表实际合作报价。</p><label>你的售价（元）<input type="number" min="0" max="999999" step=".01" value="100"></label><label>供货价（元）<input type="number" step=".01" min="0" max="999999" value="80"></label><output aria-live="polite"></output><small>售价 − 供货价，未扣支付手续费和售后成本。</small><button class="btn" data-action="applyFor" data-api="'+api+'">申请 API 接入 →</button>')
 const fields=[...pane.querySelectorAll("input")]
 function recalc(){
 const [a,b]=fields.map(f=>Math.round(f.valueAsNumber*100))
-pane.querySelector("output").textContent=fields.some(f=>!f.value||!f.validity.valid)?'请填写有效金额或比例':(api?'单件差价 ':'预计佣金 ')+'¥ '+((api?a-b:Math.round(a*b/10000))/100).toFixed(2)
+pane.querySelector("output").textContent=fields.some(f=>!f.value||!f.validity.valid)?'请填写有效金额或比例':'单件差价 ¥ '+((a-b)/100).toFixed(2)
 }
 fields.forEach(f=>f.oninput=recalc);recalc()
 }

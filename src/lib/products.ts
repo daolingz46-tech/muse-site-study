@@ -24,6 +24,12 @@ export const token30 = { id: "30", label: "30亿 Token", amountCents: 450 } as c
 export const token30Key = "token:" + token30.label;
 export const token30Title = "Muse Token · " + token30.label;
 
+export const partnerMemberships = [
+  { id: "partner-basic", title: "合伙人 · 标准版", priceCents: 990, shareBps: 4000, label: "标准合伙人", details: ["永久有效", "毛利分成 40%"] },
+  { id: "partner-pro", title: "合伙人 · 高级版", priceCents: 5990, shareBps: 6000, label: "高级合伙人", details: ["永久有效", "毛利分成 60%"] },
+  { id: "partner-max", title: "合伙人 · 旗舰版", priceCents: 9900, shareBps: 8000, label: "旗舰合伙人", details: ["永久有效", "毛利分成 80%"] },
+] as const;
+
 export const tokenPlans = [
   { id: "300", label: "300亿 Token", amountCents: 3990 },
   token30,

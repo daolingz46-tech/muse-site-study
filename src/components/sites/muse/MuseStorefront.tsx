@@ -1070,7 +1070,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   }
 
   const openOrder = useCallback((order: StoreOrder) => {
-    const targetProduct: Product = order.planId === geminiPro.id || /^Gemini (Pro|Ultra)/i.test(order.title) ? "gemini" : /^Claude /i.test(order.title) ? "claude" : order.product;
+    const targetProduct: Product = order.product === "partner" ? "muse" : order.planId === geminiPro.id || /^Gemini (Pro|Ultra)/i.test(order.title) ? "gemini" : /^Claude /i.test(order.title) ? "claude" : order.product;
     setSavedOrders(saveOrder(order));
     setActiveOrder(order);
     setFreshOrderId("");
