@@ -240,7 +240,6 @@ function checkout(ref,initial) {
     <strong class="pay-amount"></strong>
     <p class="recipient"></p>
     <div class="pay-qr" hidden><img alt="支付宝付款二维码" width="216" height="216" referrerpolicy="no-referrer"></div>
-    <a class="open-alipay" hidden rel="noopener noreferrer">打开支付宝</a>
     <p role="status"></p>
     <button class="btn verify">查询支付结果</button>
     <button class="secondary restart" hidden>重新填写资料</button>
