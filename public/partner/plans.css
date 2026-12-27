@@ -1,24 +1,9 @@
 .plans {position:relative;margin:-42px auto 0;padding:0}
-.product-picker {display:flex;align-items:center;gap:16px;justify-content:space-between;margin-bottom:12px;padding:9px 16px;background:#fff;border:1px solid #e4e8fa;border-radius:16px;font-size:14px}
-.product-picker label {display:flex;align-items:center;gap:12px;min-width:0;white-space:nowrap;margin:0;flex:1}
-.product-picker select {margin:0;flex:1;min-width:0;padding:6px 8px;max-width:440px;font-size:14px;cursor:pointer;text-overflow:ellipsis;background:white}
-.retail {flex:none;font-weight:600}
-.earnings {grid-column:1/-1;display:grid;gap:5px;font-size:14px;border-top:1px solid #eee;padding-top:10px}
-.earnings:empty::before {content:"每单预计佣金　—";line-height:28.8px;opacity:.65}
-.api-plans .earnings:empty::before {content:"参考拿货价　—"}
-.api-plans .earnings:empty::after {content:"预计分成　—";line-height:28.8px;opacity:.65}
-.earnings span {display:flex;align-items:center;justify-content:space-between}
-.earnings strong {color:var(--accent);font-size:18px;font-variant-numeric:tabular-nums}
-html[data-skin=goat] .product-picker {background:#fffaf1;border-color:#ffdfb1}
-html[data-skin=goat] .earnings {border-color:#ffddbc}
-@media(max-width:760px){
-  .product-picker {padding:8px 10px;gap:8px;font-size:13px}
-  .product-picker label {font-size:0;gap:0}
-  .product-picker select {font-size:14px}
-  .earnings {grid-row:4;margin-top:6px;font-size:13px;padding-top:6px}
-  .earnings strong {font-size:16px}
-  .earnings:empty::before,.api-plans .earnings:empty::after {line-height:25.6px}
-}
+.cost-contact {display:inline-block}
+.copy-qq {background:none;border:0;padding:3px;color:#174ebd;font:inherit;white-space:nowrap;cursor:pointer}
+.copy-qq:hover {text-decoration:underline;text-underline-offset:3px}
+.copy-qq span {display:inline-block;min-width:3em;text-align:left}
+html[data-skin=goat] .copy-qq {color:#ae2317}
 .tier-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .tier {--accent:#1e55cf;display:grid;grid-template-columns:1fr auto;align-items:center;gap:14px 4px;padding:25px;border-radius:22px;background:white;box-shadow:0 10px 30px #192f620d}
 .tier:nth-child(2) {--accent:#5844cd}
@@ -35,7 +20,6 @@ body .tier:nth-child(3) .btn {--top:#e9aa46;--base:#985014;--edge:#724014;--shad
 html[data-skin=goat] .plan-note {background:#fff8eee6;border-radius:12px;padding:9px 12px;margin:14px 0 20px}
 .plan-heading {display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
 .plan-heading h2 {margin:0;font-size:20px}
-.plan-heading .secondary {color:inherit;font-weight:600;padding:0}
 .plans:first-of-type .plan-heading {color:white;padding:0 12px}
 .plans.api-plans {margin-top:26px}
 .tier .btn:disabled {cursor:not-allowed;filter:saturate(.55);opacity:.82}

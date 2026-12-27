@@ -8,7 +8,7 @@ import { isSiteSkin, type SkinSetting } from "../src/lib/site-skin";
 import { hongyun, HongyunError } from "./hongyun";
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit, token30, token30Key, token30Title } from "../src/lib/products";
-import { memberShare, type EarningsEstimate, type ShareMode, type StockStatus } from "../src/lib/agent-earnings";
+import type { EarningsEstimate, StockStatus } from "../src/lib/agent-earnings";
 import { secureResponse } from "./security-headers";
 import {recordTraffic, trafficOrderStatement, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
@@ -1250,17 +1250,17 @@ async function agentQuoteCents(env:Env,key:string,policy:Supply|undefined) {
   } catch { return undefined; }
 }
 
-async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}, includeStock:boolean) {
+async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null;isPartner:number}, includeStock:boolean) {
   const products = await agentProducts(env.DB);
+  // Keep stock refresh working for old clients without exposing cost-derived amounts.
+  if (agent.isPartner || agent.partnerId) {
+    return products.map(({productKey,stockStatus})=>({productKey,stockStatus:includeStock?stockStatus:undefined}));
+  }
   const policies=await supplyMap(env);
-  const payee = agent.partnerId ?? agent.id;
-  const membership = await env.DB.prepare("SELECT rateBps FROM paid_partners WHERE agentId=?").bind(payee).first<{rateBps:number}>();
   const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?")
-    .bind(payee).all<{productKey:string;rateBps:number}>();
+    .bind(agent.id).all<{productKey:string;rateBps:number}>();
   const defaults = await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules")
     .all<{productKey:string;amountCents:number}>();
-  const splits = await env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")
-    .bind(agent.id).all<{productKey:string;mode:ShareMode;value:number}>();
   const history = await env.DB.prepare(`WITH recent AS (
     SELECT CASE WHEN o.product='muse-token' THEN o.title ELSE o.supplierPlan END AS plan,
       ROUND(c.costCents*1.0/o.quantity) AS cents,
@@ -1277,12 +1277,9 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
 
   return Promise.all(products.map(async (product):Promise<EarningsEstimate>=>{
     const {productKey,priceCents,name}=product;
-    const split=splits.results.find(r=>r.productKey===productKey);
-    const rate=membership ?? rates.results.find(r=>r.productKey===productKey);
+    const rate=rates.results.find(r=>r.productKey===productKey);
     let pool=defaults.results.find(r=>r.productKey===productKey)?.amountCents;
-    const rule:EarningsEstimate["rule"]=agent.partnerId
-      ? split && {mode:split.mode,value:split.value}
-      : rate ? {mode:"percent",value:rate.rateBps} : pool!=null ? {mode:"fixed",value:pool} : undefined;
+    const rule:EarningsEstimate["rule"]=rate ? {mode:"percent",value:rate.rateBps} : pool!=null ? {mode:"fixed",value:pool} : undefined;
     const key=agentSupplyKey(productKey,name);
     const policy=policies.get(key);
     const keys=catalogStockKeys(key);
@@ -1314,7 +1311,7 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null}
       pool=Math.floor((Math.max(0,priceCents-cost)*rate.rateBps+5000)/10000);
     }
     if (pool==null || pool>priceCents) return missing("review");
-    return {...base,source,cents:split?memberShare(pool,split.mode,split.value):pool};
+    return {...base,source,cents:pool};
   }));
 }
 
@@ -1635,7 +1632,13 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
       LEFT JOIN agent_team_splits t ON t.orderId=a.orderId
       LEFT JOIN commission_controls c ON c.orderId=a.orderId
       WHERE ${where} ORDER BY o.createdAt DESC LIMIT 100`).bind(Number(!!agent.partnerId),Date.now(),agent.id).all();
-    return json({agentId:agent.id,orders:rows.results},200,{"Cache-Control":"no-store"});
+    const orders = agent.isPartner || agent.partnerId
+      ? rows.results.map(row => {
+          if (row.status==="complete" && row.commissionState!=="awaiting") return row;
+          return {...row,commissionCents:null,memberCents:undefined,commissionState:"awaiting"};
+        })
+      : rows.results;
+    return json({agentId:agent.id,orders},200,{"Cache-Control":"no-store"});
   }
   if (path === "/api/agent/balance" && request.method === "GET") return json({agentId:agent.id,...await agentBalance(env.DB,agent.id,Date.now())});
   if(request.method==="POST" && (path==="/api/agent/payout-code"||path==="/api/agent/withdrawals")){
@@ -4129,20 +4132,6 @@ const worker = {
       if (path === "/api/navigation" && request.method === "GET") return withCors(json(await tabOrder(env),200,{"Cache-Control":"no-store"}));
       if (path === "/api/announcement" && request.method === "GET") {
         return withCors(json({ announcement: await readSiteAnnouncement(env.DB) }, 200, { "Cache-Control": "no-store" }));
-      }
-      if (path === "/api/partner-earnings" && request.method === "GET") {
-        await limit(env,request,"partner-earnings",60,60);
-        const [products,policies] = await Promise.all([agentProducts(env.DB),supplyMap(env)]);
-        const items = products.flatMap(({productKey,name,priceCents,available})=>{
-          const key = agentSupplyKey(productKey,name);
-          const policy = policies.get(key);
-          if (!available || !policy?.fixedCost || policy.unitCents == null) return [];
-          const profit = Math.max(0,priceCents-policy.unitCents);
-          const shares = Object.fromEntries(partnerMemberships.map(plan=>
-            [plan.id, Math.floor((profit*plan.shareBps+5000)/10000)]));
-          return [{key,name,priceCents,shares}];
-        });
-        return withCors(json({items}));
       }
       if (path === "/api/vibe-pay/product" && request.method === "GET") {
         await limit(env, request, "vibe-pay-product", 60, 60);

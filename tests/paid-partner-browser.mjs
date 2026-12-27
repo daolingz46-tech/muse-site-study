@@ -20,10 +20,10 @@ try {
         return existsSync(file)?route.fulfill({path:file}):route.abort();
       }
       if(path==="/api/skin") return route.fulfill({json:{skin:"goat",revision:Date.now()}});
-      if(path==="/api/partner-earnings") return route.fulfill({json:{items:[
-        {key:"museWarranty",name:"Muse AI 新号",priceCents:800,shares:{"partner-basic":200,"partner-pro":300,"partner-max":400,"api-basic":225,"api-pro":325,"api-max":425}},
-        {key:"another",name:"示例商品",priceCents:1600,shares:{"partner-basic":400,"partner-pro":600,"partner-max":800,"api-basic":450,"api-pro":650,"api-max":850}},
-      ]}});
+      if(path==="/api/partner-earnings") {
+        errors.push("unexpected earnings request");
+        return route.abort();
+      }
       if(path==="/api/partner-reservations"){
         reservation=request.postDataJSON();
         return route.fulfill({json:{ok:true}});
@@ -69,21 +69,20 @@ try {
     await expect(page.locator(".tier .btn span:first-child")).toHaveText(["¥19.90","¥59.90","¥99.00","¥26","¥78","¥129"]);
     await expect(page.locator(".api-plans .btn span:last-child")).toHaveText(Array(3).fill("免费预约"));
     await expect(page.locator('[data-tier="partner-basic"]')).toContainText("开通标准版");
-    await expect(page.locator(".earnings").first()).toContainText("¥2.00");
-    await expect(page.locator(".api-plans .earnings").first()).toContainText("¥5.75");
+    await expect(page.locator(".product-picker,.earnings,[data-action=estimate]")).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText(/参考拿货价|预计佣金|预计分成|试算/);
+    await expect(page.locator(".cost-contact")).toHaveCount(2);
+    await page.context().grantPermissions(["clipboard-write","clipboard-read"],{origin:base});
+    for(const button of await page.locator(".copy-qq").all()) {
+      await expect(button).toContainText("QQ 3557785836");
+      await button.click();
+      await expect(button).toContainText("已复制");
+      expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe("3557785836");
+    }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.waitForTimeout(1100);
     await page.screenshot({path:"temp/partner-"+width+".png",fullPage:true});
-    await page.getByRole("button",{name:"试算佣金"}).click();
-    await expect(page.locator("output div")).toHaveText(["标准 40%　¥2.00","高级 60%　¥3.00","旗舰 80%　¥4.00"]);
-    await page.locator(".close").click();
-    await page.getByRole("button",{name:"试算 API 分成"}).click();
-    await expect(page.locator("output div")).toHaveText(["标准 45%　¥2.25","高级 65%　¥3.25","旗舰 85%　¥4.25"]);
-    await page.locator(".close").click();
-    await page.locator(".product-picker select").first().selectOption("another");
-    await expect(page.locator(".api-plans .retail")).toHaveText("售价 ¥16.00");
-    await expect(page.locator(".api-plans .earnings").first()).toContainText("¥11.50");
     await page.locator('[data-tier="api-pro"]').click();
     await page.getByLabel("怎么称呼你").fill("小林");
     await page.getByLabel("店铺名称或网址").fill("测试店铺");

@@ -562,16 +562,10 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(fallbackOrder.amountCents, 9500);
 
     await db.prepare("DELETE FROM rate_limits").run();
-    const earnings = async ()=>(await (await mf.dispatchFetch("https://musetoken.store/api/partner-earnings")).json()).items.find(p=>p.key==="museWarranty");
-    await db.prepare("UPDATE product_supply SET fixedCost=0,unitCents=300 WHERE productKey='museWarranty'").run();
-    assert.equal(await earnings(),undefined);
-    await db.prepare("UPDATE product_supply SET fixedCost=1 WHERE productKey='museWarranty'").run();
-    const preview=await earnings();
-    assert.equal(preview.priceCents,800);
-    assert.deepEqual(preview.shares,{"partner-basic":200,"partner-pro":300,"partner-max":400,"api-basic":225,"api-pro":325,"api-max":425});
-    assert.deepEqual(Object.keys(preview).sort(),["key","name","priceCents","shares"]);
-    await db.prepare("UPDATE product_supply SET unitCents=900 WHERE productKey='museWarranty'").run();
-    assert.ok(Object.values((await earnings()).shares).every(n=>n===0));
+    await db.prepare("UPDATE product_supply SET fixedCost=1,unitCents=900 WHERE productKey='museWarranty'").run();
+    const preview = await mf.dispatchFetch("https://musetoken.store/api/partner-earnings");
+    assert.equal(preview.status,405); // Unhandled GET routes are rejected by the POST-only fallback.
+    assert.doesNotMatch(await preview.text(),/shares|priceCents|costCents/);
 
     const reserve = input=>postJson(mf,"/api/partner-reservations",input);
     const reservation = {applicant:"小林",channel:"独立网站",intro:"测试店铺",email:"reserve@example.com",planId:"api-basic"};
@@ -690,6 +684,14 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     }
     await db.prepare("DELETE FROM rate_limits").run();
     const basic = agents.get("partner-basic"), pro = agents.get("partner-pro");
+    for(const {headers} of agents.values()){
+      const get=async endpoint=>(await mf.dispatchFetch("https://musetoken.store/api/agent/"+endpoint,{headers})).json();
+      const previews=(await get("estimates?stock=1")).items;
+      assert.ok(previews.length && previews.every(item=>Object.keys(item).sort().join(",")==="productKey,stockStatus"));
+      const prices=(await get("prices")).items;
+      assert.ok(prices.length && prices.every(item=>item.rateBps && item.commissionCents===null));
+      assert.doesNotMatch(JSON.stringify(prices),/unitCents|costCents|shares|profitCents|quoteCents/i);
+    }
     const upgrade = (agent,body)=>postJson(mf,"/api/agent/upgrade",{expectedAgentId:agent.id,...body},agent.headers);
     const profile = async agent=>(await mf.dispatchFetch("https://musetoken.store/api/agent/me",{headers:agent.headers})).json();
     const payloadFor = ([planId,expectedUnitPriceCents])=>({planId,expectedUnitPriceCents,requestId:randomUUID()});

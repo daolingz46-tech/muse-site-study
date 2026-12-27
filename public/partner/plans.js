@@ -2,6 +2,11 @@ import QRCode from "qrcode";
 import { supportQQ } from "../../src/components/sites/muse/catalog";
 import { saveOrder } from "../../src/components/sites/muse/saved-orders";
 
+const box = document.querySelector("dialog");
+const pane = document.querySelector("#pane");
+box.addEventListener("click", event => {
+  if (event.target.closest('[data-action="close"]')) box.close();
+});
 const choices = Array.from(document.querySelectorAll("[data-tier]"));
 const storageKey = "partner-checkout-v1";
 const sessions = new Map();
@@ -26,62 +31,21 @@ async function refreshPrices() {
   } catch { /* Free reservations remain available. */ }
 }
 
-const pickers = [...document.querySelectorAll(".product-picker select")];
-const money = cents => "¥"+(cents/100).toFixed(2);
-let selectedKey;
-function renderEarnings(items,key) {
-  const product = items.find(item=>item.key===key) ?? items[0];
-  selectedKey = product?.key;
-  for (const picker of pickers) {
-    picker.replaceChildren();
-    for (const item of items) picker.add(new Option(item.name,item.key));
-    if (product) picker.value = selectedKey;
-    else picker.add(new Option("暂无可预估的商品",""));
-    picker.disabled = !product;
-    picker.closest(".product-picker").querySelector(".retail").textContent =
-      product ? "售价 "+money(product.priceCents) : "";
-    picker.onchange = ()=>renderEarnings(items,picker.value);
-  }
-  for (const choice of choices) {
-    const output = choice.closest(".tier").querySelector(".earnings");
-    output.replaceChildren();
-    if (!product) continue;
-    const api = choice.dataset.tier.startsWith("api-");
-    const share = product.shares[choice.dataset.tier];
-    const line = (label,cents)=>{
-      const row = document.createElement("span");
-      const amount = document.createElement("strong");
-      amount.textContent = money(cents);
-      row.append(label,amount);
-      output.append(row);
-    };
-    if (api) line("参考拿货价",product.priceCents-share);
-    line(api?"预计分成":"每单预计佣金",share);
-  }
-}
-let loading = false, previousItems;
-async function loadEarnings() {
-  if (loading || document.hidden) return;
-  loading = true;
-  try {
-    const response = await fetch("/api/partner-earnings",{cache:"no-store",signal:AbortSignal.timeout(9000)});
-    if (!response.ok) throw Error();
-    const {items} = await response.json();
-    const snapshot = JSON.stringify(items);
-    if (snapshot !== previousItems) {
-      renderEarnings(items,selectedKey);
-      previousItems = snapshot;
+for (const button of document.querySelectorAll(".copy-qq")) {
+  button.querySelector("b").textContent = supportQQ;
+  const label = button.querySelector("span");
+  let timer;
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(supportQQ);
+      label.textContent = "已复制";
+      clearTimeout(timer);
+      timer = setTimeout(()=>{ label.textContent = "复制"; },1800);
+    } catch {
+      window.prompt("请复制店主 QQ",supportQQ);
     }
-  } catch {
-    if (!selectedKey) {
-      previousItems = undefined;
-      for (const picker of pickers) picker.replaceChildren(new Option("暂时无法读取商品",""));
-    }
-  } finally { loading = false; }
+  };
 }
-loadEarnings();
-document.addEventListener("visibilitychange",loadEarnings);
-setInterval(loadEarnings,60000);
 
 function remember(ref) {
   sessions.set(ref.planId,ref);
@@ -115,7 +79,9 @@ async function post(path,data) {
 function show(content,planId) {
   box.classList.remove("api");
   box.dataset.plan = planId || "";
-  openView(content);
+  pane.innerHTML = content;
+  if (!box.open) box.showModal();
+  else box.querySelector(".close").focus();
   box.scrollTop = 0;
 }
 function start(choice) {
