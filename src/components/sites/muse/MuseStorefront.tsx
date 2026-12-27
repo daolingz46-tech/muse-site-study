@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
 import { customerOrderStatus, DeliveryContents, DeliveryNotice, orderDeliveryText, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
-import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms } from "./catalog";
+import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms, token30Terms } from "./catalog";
 import { createStoreOrder, fetchVibePayProductStatus, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary, type VibePayProductStatus } from "./store-api";
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
 import { SupportContact, type Contact } from "./SupportContact";
@@ -24,7 +24,7 @@ import { ProductSubpanel } from "./ProductSubpanel";
 import { VisitSourceQuestion } from "./VisitSourceQuestion";
 import { AnnouncementBar } from "./AnnouncementBar";
 import { ChristmasGift } from "./ChristmasGift";
-import { christmasGift } from "@/lib/products";
+import { christmasGift, token30 } from "@/lib/products";
 
 type Product = keyof typeof productPaths;
 type TopTabId = typeof storeTabs[number]["id"];
@@ -713,7 +713,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   includeSales("gpt:mailCom",57);
   includeSales("gpt:" + codexPhone.id,0);
   for (const plan of gptPlans) includeSales("gpt:" + plan.id,plan.id === "philippinesTopup" ? 82 : 100);
-  for (const plan of tokenPlans) includeSales("token:" + plan.id,plan.id === "300" ? 76 : 100);
+  for (const plan of tokenPlans) includeSales("token:" + plan.id,plan.id === token30.id ? 0 : plan.id === "300" ? 76 : 100);
   for (const item of [...customProducts.filter(item=>item.category.toUpperCase()==="GPT"),...otherProducts]) includeSales("gpt:custom:" + item.id,0);
   const customProduct = customProducts.find(item => `custom:${item.id}` === gptPlanId);
   const gptPlan = gptPlans.find(plan => plan.id === gptPlanId) || gptPlans[0];
@@ -722,6 +722,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   const isOld = product === "muse" && accountPlan === museOld.id;
   const isLimited = product === "muse" && accountPlan === muse310.id;
   const isToken = product === "muse-token";
+  const isToken30 = isToken && selectedTokenPlan.id === token30.id;
   const gift = giftCheckout && product === "gpt" && !isPhone && gptPlanId === christmasGift.planId;
   const productTitle = gift ? "ChatGPT Plus 成品账号 · 1 个月" : isOld ? museOld.title : isLimited ? muse310.title : isPhone ? codexPhone.title : isGemini ? (monthly?.title ?? geminiPro.title) : product === "gmail" ? gmailAccount.title : product === "mail" ? "Mail.com · 邮箱账号" : usesPlan ? (customProduct?.title || `GPT · ${gptPlan.label}`) : isToken ? `Muse Token · ${selectedTokenPlan.label}` : accountTitle;
   let purchaseTerms: ReadonlyArray<{ title: string; body: string }> = isLimited ? [{ title: "绝版号 · 无封号记录超稳老号", body: muse310.guide }] : isOld ? [
@@ -741,7 +742,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
   } else if (isGemini) {
     purchaseTerms = monthly ? (monthly.id === ultraId ? ultraTerms : monthlyTerms) : geminiTerms;
   } else if (isToken) {
-    purchaseTerms = tokenTerms;
+    purchaseTerms = isToken30 ? token30Terms : tokenTerms;
   } else if (product === "gmail") {
     purchaseTerms = gmailAccount.terms;
   } else if (product === "mail") {
@@ -1001,7 +1002,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     }
     if (isPhone && stock[codexPhone.id] === false) { setError("接码商品暂时缺货，请稍后重试。"); return; }
     if (usesPlan && !isPhone && gptPlanId.startsWith("custom:") && !customProduct) { setError("该商品已下架，请重新选择商品。"); return; }
-    if (isToken && !inviteCode.trim()) {
+    if (isToken && !isToken30 && !inviteCode.trim()) {
       setError("请填写需要充值的账号邀请码");
       document.getElementById("muse-invite-code")?.focus();
       return;
@@ -1043,7 +1044,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
         const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, referralCode, planId: isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
           expectedUnitPriceCents: quotedPrice,
           christmasGift: gift || undefined,
-          email: email.trim(), inviteCode: isToken ? inviteCode.trim() : undefined, quantity,
+          email: email.trim(), inviteCode: isToken && !isToken30 ? inviteCode.trim() : undefined, quantity,
           method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
         setOrderOverride(product);
@@ -1081,7 +1082,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
     setPaymentMethod(order.method);
     setQuantity(order.quantity ?? 1);
     if (order.product === "muse-token") {
-      setInviteCode(order.inviteCode);
+      setInviteCode(order.inviteCode ?? "");
+      if (order.email) setEmail(order.email);
       setTokenPlanId(tokenPlans.find(plan => order.title === `Muse Token · ${plan.label}`)?.id || tokenPlans[0].id);
     } else {
       setEmail(order.email);
@@ -1429,8 +1431,9 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                     title={"Muse Token · " + plan.label}
                     logo="muse-logo.svg"
                     amountCents={priceFor("token:" + plan.label, plan.amountCents)}
-                    priceLabel={plan.id === "10" ? "手动充值" : "兑换码"}
-                    details={plan.id === "10" ? ["按购买份数充值到同一个 Muse 账号"] : ["每份 1 张兑换码，可用于不同账号", "新号限邀 3 人 · 老号限邀 30 人", "充值前请核对账号剩余额度"]}
+                    badge={plan.id === token30.id ? "自助兑换" : undefined}
+                    priceLabel={plan.id === token30.id ? "自动发卡" : plan.id === "10" ? "手动充值" : "兑换码"}
+                    details={plan.id === token30.id ? ["核款后自动发码和兑换链接", "可分次充值，支持多个邀请码", "新号上限 30 亿 · 老号上限 300 亿"] : plan.id === "10" ? ["按购买份数充值到同一个 Muse 账号"] : ["每份 1 张兑换码，可用于不同账号", "新号限邀 3 人 · 老号限邀 30 人", "充值前请核对账号剩余额度"]}
                     sales={sales.get("token:" + plan.id)}
                     onChoose={() => { setTokenPlanId(plan.id); setError(""); }}
                   />)}
@@ -1485,13 +1488,13 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
               </div>
               <form className="muse-checkout-viewport" onSubmit={submitDetails} noValidate>
               {product === "muse" && !isLimited && <p className="muse-invite-limit">{isOld ? oldInviteLimit : newInviteLimit}</p>}
-              {usesPlan && !isPhone && <>
+              {((usesPlan && !isPhone) || isToken30) && <>
                 <details className="muse-product-summary">
                   <summary>所选商品详情</summary>
                   {purchaseTerms.map(item => <div key={item.title}><strong>{item.title}</strong><p>{item.body}</p></div>)}
                 </details>
               </>}
-              {isToken && <>
+              {isToken && !isToken30 && <>
                 <div className="muse-email-field muse-invite-field">
                   <label htmlFor="muse-invite-code">账号邀请码 <span className="muse-required-badge">* 必填</span></label>
                   <div className={`muse-input-wrap ${error.includes("邀请码") ? "has-error" : ""}`}><Ticket size={17}/><input id="muse-invite-code" placeholder="必填：请输入需要充值的账号邀请码" required aria-invalid={error.includes("邀请码")} aria-describedby="muse-invite-hint" autoComplete="off" maxLength={128} spellCheck={false} value={inviteCode} onChange={event => { setInviteCode(event.target.value); setError(""); }}/></div>
@@ -1505,7 +1508,7 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
                   <input id="muse-email" type="email" placeholder="you@example.com" autoComplete="off" maxLength={254}
                     value={email} onChange={event => { setEmail(event.target.value); setError(""); }} />
                 </div>
-                  <p className="muse-field-hint">{isLimited ? "绝版账号、30 次 CDK 和兑换链接将发到此邮箱" : monthly ? "确认收款后将卡密和兑换说明发至此邮箱" : isGemini ? "兑换码和兑换地址将发送至此邮箱" : "交付资料将发送至此邮箱，请仔细核对"}</p>
+                  <p className="muse-field-hint">{isToken30 ? "核款后自动发送兑换码和兑换链接。兑换时再填写 6 位大写邀请码。" : isLimited ? "绝版账号、30 次 CDK 和兑换链接将发到此邮箱" : monthly ? "确认收款后将卡密和兑换说明发至此邮箱" : isGemini ? "兑换码和兑换地址将发送至此邮箱" : "交付资料将发送至此邮箱，请仔细核对"}</p>
               </div>
               {gift ? <div className="muse-payment-row">
                 <span>圣诞礼物</span><strong>1 份 · 核实收款后计入</strong>

@@ -9,11 +9,21 @@ export const tokenTerms = [
   { title: "处理时间", body: `${orderHandlingTime}。` },
 ];
 
+export const token30Terms = [
+  { title: "① 购买前请注意", body: "每份含 30 亿 Token，不含 Muse 账号。新号累计上限为 30 亿，老号累计上限为 300 亿。下单前请查看账号当前 Token 数量和剩余额度，以账号实际可充额度为准。" },
+  { title: "② 自动发货｜兑换码自助充值", body: "店主确认到账后，系统自动将兑换码和兑换地址发到收件邮箱，商城订单页也可查看卡密。\n1. 打开发货邮件中的兑换链接。\n2. 输入兑换码。\n3. 填写 Muse 账号的 6 位大写邀请码，选择充值次数。\n4. 核对后提交，系统自动处理充值。\n5. 在兑换平台的订单页查询充值结果。" },
+  { title: "③ 邀请码填写须知", body: "请在兑换时填写 6 位大写邀请码，提交前逐位核对。若因填写错误导致充值异常，请及时联系客服核实。" },
+  { title: "④ 充值额度说明", body: "1 份 = 1 张兑换码，共 30 亿 Token。可在兑换页面自定义充值次数，分配给多个邀请码。每个邀请码的累计充值量不得超过对应账号的上限。" },
+  { title: "⑤ 售后保障说明", body: "本商品为虚拟充值消耗品，仅保障 Token 成功到账。系统充值失败或未到账，请联系客服核实。到账后不支持无理由退款。账号封禁、风控、使用限制、Token 消耗及其他非充值原因造成的问题不在保障范围内。" },
+  { title: "温馨提示", body: "请确认商品规则和账号情况后再下单。妥善保管兑换码和订单链接，避免泄露或被他人使用。" },
+];
+
 export type OrderDetails = {
   title: string;
   amountCents: number;
   feeCents: number;
-} & ({ product: "muse" | "gpt"; email: string } | { product: "muse-token"; inviteCode: string });
+} & ({ product: "muse" | "gpt" | "muse-token"; email: string; inviteCode?: never }
+  | { product: "muse-token"; inviteCode: string; email?: never });
 
 export function formatMoney(cents: number) {
   return (cents / 100).toFixed(2);

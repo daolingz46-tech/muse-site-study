@@ -20,8 +20,13 @@ export type GeminiOffer = {
 export type GeminiSupplierStock = "in_stock" | "out_of_stock" | "unknown";
 export type GeminiCatalogOffer = GeminiOffer & { supplierStock: GeminiSupplierStock };
 
+export const token30 = { id: "30", label: "30亿 Token", amountCents: 450 } as const;
+export const token30Key = "token:" + token30.label;
+export const token30Title = "Muse Token · " + token30.label;
+
 export const tokenPlans = [
   { id: "300", label: "300亿 Token", amountCents: 3990 },
+  token30,
   { id: "10", label: "10亿 Token", amountCents: 150 },
 ] as const;
 
