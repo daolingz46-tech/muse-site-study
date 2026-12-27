@@ -1859,6 +1859,36 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>) {
   return json({ ok: true, sentAt: now, to: recipient, resent: resend || Boolean(previous) });
 }
 
+// Use the same guard in the workbench and at write time. A quote or a Plus
+// reservation is reversible, a purchase or an attempted delivery is not.
+const canCancelConfirmation = `status='processing' AND paidAt IS NOT NULL
+  AND completedAt IS NULL AND delivery IS NULL AND COALESCE(reference,'') NOT LIKE 'vibepay:%'
+  AND EXISTS (SELECT 1 FROM audit WHERE orderId=orders.id AND action='confirm' AND createdAt=orders.paidAt)
+  AND NOT EXISTS (SELECT 1 FROM order_vibe_pay WHERE orderId=orders.id AND (confirmedAt IS NOT NULL OR decision='ALLOW'))
+  AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=orders.id)
+  AND NOT EXISTS (SELECT 1 FROM purchase_reservations WHERE orderId=orders.id)
+  AND NOT EXISTS (SELECT 1 FROM order_procurement_cost WHERE orderId=orders.id AND source<>'provisional')
+  AND NOT EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=orders.id)
+  AND NOT EXISTS (SELECT 1 FROM delivery_history WHERE orderId=orders.id AND state NOT IN ('contact_pending','contact_sent'))
+  AND NOT EXISTS (SELECT 1 FROM plus_stock WHERE orderId=orders.id AND usedAt IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM commission_controls WHERE orderId=orders.id AND state IN ('hold','refunded'))`;
+
+async function cancelConfirmation(env: Env, input: Record<string, unknown>) {
+  if (input.checked !== true || !Number.isSafeInteger(input.paidAt)) {
+    throw new HttpError(400, "请核对账单并确认未到账、未交付");
+  }
+  const id = str(input.id, 64), now = Date.now();
+  const [cancelled] = await env.DB.batch([
+    env.DB.prepare(`UPDATE orders SET status='cancelled',paidAt=NULL,reference=NULL,stockIssue=0,
+      expiresAt=MIN(expiresAt,?),updatedAt=? WHERE id=? AND paidAt=? AND ${canCancelConfirmation}`)
+      .bind(now - 1, now, id, Number(input.paidAt)),
+    env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,'cancel_confirmation',? WHERE changes()=1").bind(id, now),
+    env.DB.prepare("UPDATE plus_stock SET orderId=NULL WHERE orderId=? AND usedAt IS NULL AND changes()=1").bind(id),
+  ]);
+  if (!cancelled.meta.changes) throw new HttpError(409, "无法撤销核款。请刷新并核对到账、采购和发货记录。");
+  return json({ ok: true });
+}
+
 async function updateAdminOrder(env: Env, input: Record<string, unknown>, requireStatus?: string) {
   const row = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(str(input.id, 64)).first<Row>();
   if (!row) throw new HttpError(404, "订单不存在");
@@ -2971,12 +3001,14 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     const input = await body(request), id = str(input.id, 64), goodsNo = str(input.goodsNo, 100), supplierName = str(input.supplierName, 100);
     const cents = input.costCents;
     if (!Number.isSafeInteger(cents) || Number(cents) < 0 || Number(cents) > 100000000) throw new HttpError(400, "请填写有效的采购总成本");
-    const order = await env.DB.prepare("SELECT status,paidAt FROM orders WHERE id=?").bind(id).first<{status:string;paidAt:number|null}>();
-    if (!order || !order.paidAt || !["processing", "complete"].includes(order.status)) throw new HttpError(409, "请先核实收款");
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) VALUES(?,?,?,?,'manual',?) ON CONFLICT(orderId) DO UPDATE SET goodsNo=excluded.goodsNo,supplierName=excluded.supplierName,costCents=excluded.costCents,source='manual',updatedAt=excluded.updatedAt").bind(id,goodsNo,supplierName,Number(cents),Date.now()),
-      env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) VALUES(?,'order_cost_manual',?)").bind(id,Date.now()),
+    const [saved] = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt)
+        SELECT id,?,?,?,'manual',? FROM orders WHERE id=? AND paidAt IS NOT NULL AND status IN ('processing','complete')
+        ON CONFLICT(orderId) DO UPDATE SET goodsNo=excluded.goodsNo,supplierName=excluded.supplierName,
+        costCents=excluded.costCents,source='manual',updatedAt=excluded.updatedAt`).bind(goodsNo,supplierName,Number(cents),Date.now(),id),
+      env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,'order_cost_manual',? WHERE changes()=1").bind(id,Date.now()),
     ]);
+    if (!saved.meta.changes) throw new HttpError(409, "请先核实收款");
     return json({ok:true});
   }
   if (path === "/api/admin/leadxus-catalog" && request.method === "GET") {
@@ -3213,7 +3245,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     const values = [search, search, search, `%${search.replace(/[\\%_]/g, "\\$&")}%`, specialStage ? "" : status, status];
     if (telegramRef !== null) values.push(/^[0-9a-f]{32}$/.test(telegramRef) ? telegramRef : "");
     const [rows, counts, summaries, business, supply, notes] = await env.DB.batch<Record<string, string | number | null>>([
-      env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,(SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT reason FROM agent_self_orders WHERE orderId=orders.id) AS selfReason,(SELECT g.name FROM agent_self_orders so JOIN agents g ON g.id=so.promoterId WHERE so.orderId=orders.id) AS selfPromoter,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
+      env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,
+        CASE WHEN status='processing' AND ${owner ? 1 : 0} THEN (${canCancelConfirmation}) ELSE 0 END AS canCancelConfirmation,
+        (SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT reason FROM agent_self_orders WHERE orderId=orders.id) AS selfReason,(SELECT g.name FROM agent_self_orders so JOIN agents g ON g.id=so.promoterId WHERE so.orderId=orders.id) AS selfPromoter,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
       env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values),
       env.DB.prepare("SELECT COUNT(*) AS total, COUNT(CASE WHEN christmasGift=1 THEN paidAt END) AS gifts, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
       env.DB.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(status='complete'),0) AS completed,
@@ -3639,7 +3673,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
           if (candidate && !candidate.instruction?.trim()) throw new HttpError(409,"备选货源的库存缺少专属教程，请先核查后再发货。");
         }
         await env.DB.batch([
-        env.DB.prepare("INSERT OR IGNORE INTO supplier_fulfillment(orderId,state,tradeNo,card,instruction,inventoryId,updatedAt) SELECT ?,'ready',tradeNo,card,CASE product WHEN 'muse-basic-43844575' THEN ? WHEN 'muse-basic-66668406' THEN ? WHEN 'gpt:G95786160' THEN ? WHEN 'gpt:G88655555' THEN ? WHEN 'gpt:G63757710' THEN ? ELSE instruction END,id,? FROM current_inventory WHERE product=? AND orderId IS NULL AND batchOrderId IS NULL AND (product NOT IN ('gpt:G75777360','gpt:G24324524','gpt:G19335525') OR LENGTH(TRIM(COALESCE(instruction,'')))>0) AND NOT EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=?) ORDER BY costCents IS NULL,costCents,createdAt,id LIMIT 1").bind(id, muse438Guide, muse666Guide, newQualificationGuide, qualificationGuide, supplier637Guide, Date.now(), product, id),
+        env.DB.prepare("INSERT OR IGNORE INTO supplier_fulfillment(orderId,state,tradeNo,card,instruction,inventoryId,updatedAt) SELECT ?,'ready',tradeNo,card,CASE product WHEN 'muse-basic-43844575' THEN ? WHEN 'muse-basic-66668406' THEN ? WHEN 'gpt:G95786160' THEN ? WHEN 'gpt:G88655555' THEN ? WHEN 'gpt:G63757710' THEN ? ELSE instruction END,id,? FROM current_inventory WHERE product=? AND orderId IS NULL AND batchOrderId IS NULL AND (product NOT IN ('gpt:G75777360','gpt:G24324524','gpt:G19335525') OR LENGTH(TRIM(COALESCE(instruction,'')))>0) AND NOT EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=?) AND EXISTS (SELECT 1 FROM orders WHERE id=? AND status='processing' AND paidAt IS NOT NULL) ORDER BY costCents IS NULL,costCents,createdAt,id LIMIT 1").bind(id, muse438Guide, muse666Guide, newQualificationGuide, qualificationGuide, supplier637Guide, Date.now(), product, id, id),
         env.DB.prepare("UPDATE inventory_cards SET orderId=? WHERE id=(SELECT inventoryId FROM supplier_fulfillment WHERE orderId=?) AND orderId IS NULL AND batchOrderId IS NULL").bind(id, id),
         env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) SELECT ?,substr(product,5),'AI贝贝',costCents,'supplier',? FROM inventory_cards WHERE id=(SELECT inventoryId FROM supplier_fulfillment WHERE orderId=?) AND product='gpt:G88230690'").bind(id,Date.now(),id),
         env.DB.prepare("INSERT OR IGNORE INTO order_procurement_cost(orderId,goodsNo,supplierName,costCents,source,updatedAt) SELECT ?,substr(product,5),CASE product WHEN 'gpt:G95786160' THEN 'huaiyesu' WHEN 'gpt:G88655555' THEN 'lzz_ai小铺' WHEN 'gpt:G63757710' THEN '692972690@qq.com' ELSE '原货源商（名称待核实）' END,costCents,'supplier',? FROM inventory_cards WHERE id=(SELECT inventoryId FROM supplier_fulfillment WHERE orderId=?) AND product IN ('gpt:G95786160','gpt:G88655555','gpt:G75777360','gpt:G63757710')").bind(id,Date.now(),id),
@@ -3795,7 +3829,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     return json({ ok: true, configured: true, enabled: anyEnabled, products });
   }
   if (path === "/api/admin/update" && request.method === "POST") {
-    return updateAdminOrder(env, await body(request));
+    const input = await body(request);
+    if (input.action === "cancel_confirmation") {
+      if (!owner) throw new HttpError(403, "仅店主可撤销核款");
+      return cancelConfirmation(env, input);
+    }
+    return updateAdminOrder(env, input);
   }
   throw new HttpError(404, "接口不存在");
 }

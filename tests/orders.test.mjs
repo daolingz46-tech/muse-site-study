@@ -176,6 +176,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.match(cookies,/^muse_admin=[a-f0-9]{64}$/);
     const settlement = () => mf.dispatchFetch(site+"/api/admin/owner-withdrawals",{headers:{Cookie:cookies}});
     assert.equal((await settlement()).status,200);
+    assert.equal((await call("/api/admin/update",{action:"cancel_confirmation"}, cookies)).status,403);
     await db.prepare("DELETE FROM telegram_delivery_partners WHERE chatId=?").bind(chatId).run();
     assert.equal((await settlement()).status,401);
   });
@@ -1685,10 +1686,18 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await reserved(multi)).length,0);
     await stock({...batch,batch:randomUUID()});
     assert.equal((await stock({action:"reserve",id:multi})).data.items.length,2);
-    await stock({action:"release",id:multi});
+    const undo = async id => {
+      const {paidAt} = await db.prepare("SELECT paidAt FROM orders WHERE id=?").bind(id).first();
+      return call("/api/admin/update",{id,action:"cancel_confirmation",paidAt,checked:true},session);
+    };
+    assert.equal((await undo(first)).status,409);
+    assert.equal((await undo(multi)).status,200);
+    assert.equal((await reserved(multi)).length,0);
     const held=(await stock({action:"reserve",id:second})).data.items;
     deliveryFailure=true;
     try {assert.equal((await send(second,String(held[0].id))).status,502);} finally {deliveryFailure=false;}
+    assert.equal((await undo(second)).status,409);
+    assert.equal((await reserved(second)).length,1);
     assert.equal((await stock({action:"release",id:second})).status,409);
     const external=await buy();await confirm(external);
     assert.equal((await call("/api/admin/confirm-external-delivery",{id:external,checked:true,note:"模拟外部交付确认"},session)).status,200);
@@ -2190,6 +2199,40 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/orders/report",{id:a.id,token:a.token,remarkConfirmed:true})).data.status,"reported");assert.equal((await call("/api/admin/update",{id:a.id,action:"cancel"},session)).status,200);
     assert.equal((await call("/api/orders/report",{id:a.id,token:a.token,remarkConfirmed:true})).data.status,"reported");
     await call("/api/admin/update",{id:a.id,action:"confirm"},session);assert.equal((await call("/api/admin/update",{id:a.id,action:"cancel"},session)).status,409);
+  });
+
+  await t.test("店主撤销误核款仅限同一次人工确认且未采购、未发货的订单", async () => {
+    await db.prepare("DELETE FROM rate_limits").run();
+    const {id} = (await call("/api/orders",{...input,requestId:randomUUID()})).data;
+    const update = data => call("/api/admin/update",{id,...data},session);
+    const list = async () => (await call("/api/admin/orders?q="+id,undefined,session)).data;
+    const before = await list();
+    assert.equal((await update({action:"confirm",reference:"TEST-MANUAL-CANCEL"})).status,200);
+    const confirmed = await list();
+    const {paidAt,canCancelConfirmation,amountCents} = confirmed.orders[0];
+    assert.equal(canCancelConfirmation,1);
+    assert.equal(confirmed.summary.revenueCents,before.summary.revenueCents+amountCents);
+    const undo = {action:"cancel_confirmation",checked:true,paidAt};
+    assert.equal((await update({...undo,checked:false})).status,400);
+    assert.equal((await update({...undo,paidAt:paidAt-1})).status,409);
+    await db.prepare("INSERT INTO supplier_fulfillment(orderId,state,updatedAt) VALUES(?,'purchase_unknown',?)").bind(id,paidAt).run();
+    assert.equal((await list()).orders[0].canCancelConfirmation,0);
+    assert.equal((await update(undo)).status,409);
+    await db.prepare("DELETE FROM supplier_fulfillment WHERE orderId=?").bind(id).run();
+    await db.prepare(`INSERT INTO order_vibe_pay(orderId,outProductId,externalBuyerId,decision,lastCheckedAt,confirmedAt,createdAt,updatedAt)
+      VALUES(?,'test','test','ALLOW',1,1,1,1)`).bind(id).run();
+    assert.equal((await update(undo)).status,409);
+    await db.prepare("DELETE FROM order_vibe_pay WHERE orderId=?").bind(id).run();
+    assert.equal((await update(undo)).status,200);
+    assert.equal((await update(undo)).status,409);
+    assert.equal((await update({action:"complete",checked:true})).status,409);
+    const after = await list();
+    const row = after.orders[0];
+    assert.deepEqual([row.status,row.paidAt,row.reference,row.canCancelConfirmation],["cancelled",null,null,0]);
+    assert.equal(after.summary.revenueCents,before.summary.revenueCents);
+    assert.equal(after.summary.processing,before.summary.processing);
+    const audit = await db.prepare("SELECT action FROM audit WHERE orderId=? AND action IN ('confirm','cancel_confirmation') ORDER BY id").bind(id).all();
+    assert.deepEqual(audit.results.map(item=>item.action),["confirm","cancel_confirmation"]);
   });
 
   await t.test("商品销量只增加后续已核实收款的对应订单",async()=>{
