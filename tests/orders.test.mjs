@@ -2367,7 +2367,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
 
   await t.test("来源会话去重、只存域名、核款成交归因与重试隔离",async()=>{
     await db.prepare("DELETE FROM rate_limits").run();
-    const visit=randomUUID(),payload={id:visit,referrer:"https://www.google.com/search?q=PRIVATE-QUERY",page:"/",product:"muse",device:"mobile",wechat:true};
+    const visit=randomUUID(),visitorId=randomUUID(),payload={id:visit,visitorId,pageView:true,referrer:"https://www.google.com/search?q=PRIVATE-QUERY",page:"/",product:"muse",device:"mobile",wechat:true};
     assert.equal((await call("/api/admin/traffic?days=7")).status,401);
     assert.equal((await call("/api/traffic",payload)).status,200);
     await call("/api/traffic",{...payload,referrer:"https://evil.example/",product:"gpt"});
@@ -2383,6 +2383,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
     await call("/api/admin/update",{id:created.data.id,action:"confirm"},session);
     await call("/api/orders",{...orderInput,trafficId:randomUUID()});
     report=(await call("/api/admin/traffic?days=7",undefined,session)).data;row=report.rows.find(x=>x.platform==="Google");assert.equal(row.paidOrders,1);assert.equal(row.revenueCents,800);assert.equal(row.convertedVisits,1);assert.doesNotMatch(JSON.stringify(report),/traffic-test|PRIVATE-QUERY/);
+    assert.equal(row.payingVisitors,1);
+    assert.equal(row.orderingVisitors,1);
+    assert.equal(row.visitors,1);
+    assert.equal(row.pageViews,2);
+    assert.ok(!JSON.stringify(report).includes(visitorId));
     assert.deepEqual(report.reportedSources,[{source:"twitter",responses:1,paidOrders:1}]);
     const snapshot=async()=> (await call("/api/admin/orders",undefined,session)).data.business;
     const before=await snapshot();
@@ -2393,6 +2398,23 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const filtered=(await call("/api/admin/traffic?days=7",undefined,session)).data;
     assert.equal(filtered.rows.find(x=>x.platform==="Google").orders,0);
     assert.equal(filtered.reportedSources[0].paidOrders,0);
+    assert.equal(filtered.summary.payingVisitors,0);
+    const earlier=randomUUID();
+    await call("/api/traffic",{...payload,id:earlier});
+    await db.prepare("UPDATE traffic_visits SET createdAt=? WHERE id=?").bind(Date.now()-86400000*10,earlier).run();
+    await call("/api/traffic",{...payload,id:randomUUID(),utmSource:"wechat"});
+    await call("/api/traffic",{...payload,id:randomUUID(),visitorId:randomUUID()});
+    await call("/api/traffic",{id:randomUUID(),visitorId:"invalid"});
+    await call("/api/traffic",{...payload,pageView:false});
+    for (const days of [1,7,30]) {
+      const stats=(await call("/api/admin/traffic?days="+days,undefined,session)).data;
+      assert.equal(stats.summary.visitors,2);
+      assert.equal(stats.summary.returningVisitors,days===30 ? 0 : 1);
+      assert.equal(stats.summary.unidentified,1);
+      assert.equal(stats.summary.pageViews,days===30 ? 5 : 4);
+      assert.equal(stats.rows.find(x=>x.platform==="wechat").visitors,1);
+      assert.equal(stats.rows.find(x=>x.platform==="Google").visitors,2);
+    }
     await db.prepare("DELETE FROM business_excluded_accounts WHERE localPart='traffic-test'").run();
     const detail=await call(`/api/admin/traffic-order?id=${created.data.id}`,undefined,session);assert.equal(detail.data.source.platform,"Google");
     assert.equal((await call("/api/admin/traffic?days=-1",undefined,session)).status,400);

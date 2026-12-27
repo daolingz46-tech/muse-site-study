@@ -2606,7 +2606,7 @@ const unconfiguredRefund = `a.ruleVersion=0 AND a.commissionCents=0 AND o.paidAt
 async function authenticatedAdmin(env: Env, request: Request, path: string, owner:boolean) {
   if (path === "/api/admin/traffic" && request.method === "GET") {
     const days=Number(new URL(request.url).searchParams.get("days") || "7");
-    if (![7,30,90].includes(days)) throw new HttpError(400,"请选择 7、30 或 90 天");
+    if (![1,7,30,90].includes(days)) throw new HttpError(400,"请选择今天、近 7、30 或 90 天");
     return json(await trafficReport(env.DB,days));
   }
   if (path === "/api/admin/traffic-order" && request.method === "GET") {
@@ -3234,7 +3234,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
   if (path === "/api/admin/visits" && request.method === "GET") {
     const now = Date.now(), day = Math.floor((now + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000;
     const summary = await env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(createdAt>=?),0) AS today, COALESCE(SUM(createdAt>=?),0) AS last7Days FROM visits").bind(day, now - 7 * 86400000).first();
-    const recent = await env.DB.prepare("SELECT id,page,source,device,createdAt FROM visits ORDER BY createdAt DESC LIMIT 50").all();
+    const recent = await env.DB.prepare("SELECT v.id,v.page,v.source,v.device,v.createdAt,t.platform,t.channel FROM visits v LEFT JOIN traffic_visits t ON t.id=v.id ORDER BY v.createdAt DESC LIMIT 50").all();
     return json({ summary, recent: recent.results });
   }
   if (path === "/api/admin/skin" && request.method === "POST") {

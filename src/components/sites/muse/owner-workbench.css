@@ -166,12 +166,23 @@ button.owner-summary:hover,button.owner-summary[aria-pressed=true] { border-colo
 .owner-traffic details[open] summary { margin-bottom: 10px; }
 .owner-traffic [role=alert] { color: #a33f0a; }
 .owner-traffic [role=status] { color: #224da2; }
-.owner-traffic .traffic-breakdown { margin-block: 16px; }
+.owner-traffic .traffic-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+.owner-traffic .traffic-metrics div { padding: 14px; border-radius: 12px; background: #f3f6fd; color: #435473; font-size: 13px; }
+.owner-traffic .traffic-metrics dd { margin: 6px 0 0; font-size: 22px; color: #253960; font-weight: 650; font-variant-numeric: tabular-nums; }
+.owner-traffic .traffic-metrics div:first-child { background: #e8efff; }
+.owner-traffic .traffic-metrics div:first-child dd { color: #1b51ca; }
+.owner-traffic .traffic-breakdown { margin-block: 16px; overflow-x: auto; }
+.owner-traffic .traffic-breakdown table { min-width: 920px; }
 .owner-traffic table { width: 100%; min-width: 0; font-size: 13px; text-align: left; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .owner-traffic th, .owner-traffic td { padding: 14px 10px; border-bottom: 1px solid #e0e8f6; }
 .owner-traffic th { white-space: normal; color: #253960; font-weight: 600; }
 .owner-traffic thead th { color: #435473; background-color: #f3f6fd; }
-.owner-traffic .traffic-breakdown th[scope=row] { width: 36%; }
+.owner-traffic .traffic-breakdown th[scope=row] { width: 23%; }
 .owner-traffic .traffic-breakdown th small { display: block; margin-top: 4px; color: #566580; font-size: 12px; font-weight: 400; }
 .owner-traffic .traffic-breakdown td:last-child { color: #1b51ca; font-weight: 600; }
 .owner-traffic .traffic-links fieldset { min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px; margin: 16px 0; }
