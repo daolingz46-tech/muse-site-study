@@ -83,7 +83,7 @@ button.owner-summary:hover,button.owner-summary[aria-pressed=true] { border-colo
 .owner-detail-bar .wb-cost { margin:0; }
 .owner-detail-bar details[open] { width:100%; }
 .owner-actions .wb-order-actions { margin-top:8px; }
-.owner-actions .wb-action.owner-cancel { color:#a32015; border-color:#f2bcb6; background:white; }
+.owner-operations .wb-action.owner-cancel { color:#a32015; border-color:#f2bcb6; background:white; }
 @media(max-width:1160px) {
   .owner-nav { gap:15px; }
   .owner-identity span, .owner-controls span { display:none; }

@@ -40,6 +40,7 @@ type AdminOrder = {
   id: string; code: string; product: "muse" | "muse-token" | "gpt"; title: string;
   amountCents: number; quantity?: number; target: string; method: "wechat" | "alipay";
   status: string; createdAt: number; reportedAt: number | null;
+  paidAt: number | null; canCancelConfirmation?: number;
   reference: string | null; emailSentAt?: number | null; emailSendCount?: number;
   selfReason?: "session" | "email" | null; selfPromoter?:string|null;
   agentId?: string | null; agentName?: string | null; commissionCents?: number | null; commissionRuleVersion?: number | null; commissionControlState?: string | null;
@@ -747,7 +748,28 @@ export function Workbench() {
     } catch (cause) { setMailError(cause instanceof Error ? cause.message : "邮件发送失败，请稍后重试"); }
     finally { setMailBusy(false); }
   }
-  async function cancelOrder(order:AdminOrder) { if (!window.confirm(order.status === "reported" ? `订单 ${order.code} 的客户已反馈付款，请先核对微信或支付宝收款记录。确认未到账并取消该订单？` : `取消订单 ${order.code}？请确认客户尚未付款。`)) return; try {await api("update",{id:order.id,action:"cancel"});await load();} catch(e) {setError(e instanceof Error?e.message:"取消失败，请刷新后重试");} }
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  async function cancelOrder(order: AdminOrder) {
+    const undo = order.status === "processing";
+    const method = order.method === "wechat" ? "微信" : "支付宝";
+    const message = undo
+      ? `订单 ${order.code} · ${order.title} · ${method} ¥${formatMoney(order.amountCents)}\n\n请核对${method}账单，确认没有收到这笔钱，也没有采购、发货或充值。\n撤销后将扣回统计收入并释放预留库存，不会发起退款。\n\n确认撤销核款并取消订单？`
+      : order.status === "reported"
+        ? `订单 ${order.code} 的客户已反馈付款，请先核对微信或支付宝收款记录。确认未到账并取消该订单？`
+        : `取消订单 ${order.code}？请确认客户尚未付款。`;
+    if (cancelling || !window.confirm(message)) return;
+    setCancelling(order.id);
+    try {
+      await api("update", undo
+        ? { id: order.id, action: "cancel_confirmation", checked: true, paidAt: order.paidAt }
+        : { id: order.id, action: "cancel" });
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "取消失败，请刷新后重试");
+    } finally {
+      setCancelling(null);
+    }
+  }
   async function save(event: FormEvent) {
     event.preventDefault(); if (!selected || busy) return; setBusy(true); setActionError("");
     try { await api("update", { id: selected.id, action: selected.status === "processing" ? "complete" : "confirm", checked: selected.status === "processing" ? checked : true, reference, delivery }); const finished=selected; setSelected(null); await load(); if(finished.status === "processing" && finished.product !== "muse-token" && finished.costCents == null) openCost(finished); }
@@ -993,6 +1015,9 @@ export function Workbench() {
                       {order.product === "muse-token" && !supplierToken && canStartDelivery &&
                         <button type="button" className="wb-action wb-send" onClick={() => open(order)}>完成充值</button>}
                       {(order.product !== "muse-token" || order.contactEmail) && <button className="wb-action" onClick={() => { setContactMessage(""); setContactError(""); setContactOrder(order); }}><Mail size={14}/>联系客户</button>}
+                      {!!order.canCancelConfirmation && <button type="button" className="wb-action owner-cancel"
+                        disabled={!!cancelling || !!supplierBusy} aria-label={`撤销核款并取消订单 ${order.code}`}
+                        onClick={() => void cancelOrder(order)}>{cancelling === order.id ? "取消中…" : "取消订单"}</button>}
                       {!!order.contactedAt && <span className="wb-done">已联系</span>}{order.status === "complete" && <span className="wb-done">已交付 · 可售后</span>}
                     </div>
                     <div className="owner-detail-bar">
@@ -1004,7 +1029,7 @@ export function Workbench() {
                           {(order.product !== "muse-token" || order.contactEmail) && <button className="wb-action" onClick={() => setTimelineOrder(order)}>客户邮件与订单</button>}
                           <OrderTraffic id={order.id}/>
                           {["pending","expired","reported"].includes(order.status) &&
-                            <button type="button" className="wb-action owner-cancel" aria-label={`取消订单 ${order.code}`}
+                            <button type="button" className="wb-action owner-cancel" disabled={!!cancelling} aria-label={`取消订单 ${order.code}`}
                               onClick={() => void cancelOrder(order)}>取消订单</button>}
                         </div>
                       </details>
