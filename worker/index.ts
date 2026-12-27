@@ -545,6 +545,10 @@ async function effectiveVibePayUnitPriceCents(env: Env, productKey: string): Pro
   const override = await checkoutPrice(env.DB,productKey);
   if (override) return override.priceCents;
   if (productKey === "museWarranty") return accountPriceCents;
+  // Full membership prices only. Registering a cashier does not open sales or upgrades.
+  if (productKey === "partner-basic") return 990;
+  if (productKey === "partner-pro") return 5990;
+  if (productKey === "partner-max") return 9900;
   if (productKey === museOld.id) return museOld.priceCents;
   if (productKey === muse310.id) return muse310.priceCents;
   if (productKey === codexPhone.id) return codexPhone.priceCents;

@@ -2,12 +2,15 @@
 
 export const VIBE_PAY_API_PREFIX = "alipay.aipay.nowpaydirect.";
 export const VIBE_PAY_DEFAULT_GATEWAY_URL = "https://openapi.alipay.com/gateway.do";
-export const VIBE_PAY_DEFAULT_OUT_PRODUCT_ID = "DIRECT_9132966961783fd7886bff86191d158b";
+export const VIBE_PAY_DEFAULT_OUT_PRODUCT_ID = "DIRECT_87696cda28513a8cbf696ba5a6e983d3";
 export const VIBE_PAY_DEFAULT_PRODUCT_KEY = "museWarranty";
 export const VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID = "DIRECT_e99c088fcace39669224cc80cb23eec6";
 export const VIBE_PAY_DEFAULT_PRODUCTS: Readonly<Record<string, string>> = {
   museWarranty: VIBE_PAY_DEFAULT_OUT_PRODUCT_ID,
   vietnamPlus30: VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID,
+  "partner-basic": "DIRECT_9c684f954e963e718b41791096d973c9",
+  "partner-pro": "DIRECT_a304dcd5739e30fe989ad582090fc3b9",
+  "partner-max": "DIRECT_15406e1a16b830caab3e9f7d03fb1c76",
 };
 
 export type VibePayEnv = {
