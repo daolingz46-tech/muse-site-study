@@ -1,4 +1,5 @@
 import {currentTrafficId} from "./traffic-client";
+import {token30Title} from "@/lib/products";
 import type { StoreOrder } from "./OrderFlow";
 
 const storeApiBase = (process.env.NEXT_PUBLIC_STORE_API_BASE_URL || "").replace(/\/+$/, "");
@@ -52,8 +53,8 @@ function readOrder(value: unknown): StoreOrder {
     || !["pending", "reported", "processing", "complete", "expired", "cancelled"].includes(String(value.status))
     || !["alipay", "wechat"].includes(String(value.method))
     || (value.product !== "muse" && value.product !== "muse-token" && value.product !== "gpt")
-    || (value.product !== "muse-token" && typeof value.email !== "string")
-    || (value.product === "muse-token" && typeof value.inviteCode !== "string")) {
+    || (value.product === "muse-token" && value.title !== token30Title
+      ? typeof value.inviteCode !== "string" : typeof value.email !== "string")) {
     throw new Error("订单服务返回异常，请联系支持查询，勿重复付款。");
   }
   if (value.qrImageUrl !== undefined && (typeof value.qrImageUrl !== "string"

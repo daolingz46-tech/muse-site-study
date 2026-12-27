@@ -379,6 +379,7 @@ a.muse-primary { text-decoration: none; }
 .muse-product-summary summary { color: #303d51; cursor: pointer; font-size: 13px; font-weight: 650; }
 .muse-product-summary div { margin-top: 10px; }
 .muse-product-summary strong { display: block; color: #46566e; font-size: 12px; }
+.muse-product-summary p, .muse-terms-list p { white-space: pre-line; }
 .muse-product-summary p { margin: 3px 0 0; color: #68778e; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
 .muse-product-summary a { color: #2d52ba; font-size: 12px; text-decoration: underline; }
 .muse-back { display: flex; align-items: center; gap: 6px; margin: 0 0 20px; padding: 3px 0; border: 0; background: none; color: #7a8290; font-size: 12px; }

@@ -1,5 +1,6 @@
 "use client";
 
+import { token30Key } from "@/lib/products";
 import { isMuseAccount, parseStockCards } from "@/lib/stock-cards";
 import { useMemo, useEffect, useRef, useState, type FormEvent } from "react";
 import { BookOpen, CalendarDays, PackagePlus, X } from "lucide-react";
@@ -32,7 +33,7 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
   const [done,setDone] = useState("");
   const [today] = useState(()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10));
   const current = options?.batches[index];
-  const gemini = item.key==="geminiPro3m";
+  const needsUrl = item.key==="geminiPro3m" || item.key===token30Key;
   const limited = item.key==="muse310";
   const muse=isMuseAccount(item.key);
   const parsed=useMemo(()=>parseStockCards(item.key,cards),[item.key,cards]);
@@ -53,6 +54,7 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
       const value=data as Options;
       setOptions(value);
       if (editing) loadBatch(value.batches[0]);
+      else if (item.key===token30Key) { setSource("default"); setContent(value.template); }
     }).catch(()=>{ if (active) setError("读取教程失败，请重新打开。"); });
     return ()=>{active=false;dialog.close();};
   },[item.key,editing,api]);
@@ -107,9 +109,10 @@ export function ProductStockDialog({item, editing, api, close, refresh}: Props) 
             {muse && <small>每份含邮箱和接码网址，可同行或相邻两行，支持空格、制表符和分隔线。</small>}
             {parsed.error ? <small className="entry-invalid" role="alert">{parsed.error}</small> :
               lines>0 && <small role="status">已识别 {lines} 份{muse?"完整账号":"卡密"}，本次重复 {parsed.count-lines} 份</small>}
+            {item.key===token30Key && <small>每行只填一张 30 亿兑换码，下面填写本批通用兑换链接。核实到账后自动发货，请勿混入 300 亿卡。</small>}
             {limited && <small>绝版号由店主在 16688 手动采购并发货，不自动消耗库存。</small>}
           </label>
-          {gemini && <label>兑换地址<input required type="url" pattern="https://.+" maxLength={500} placeholder="https://" value={redeemUrl} onChange={e=>setUrl(e.target.value)}/></label>}
+          {needsUrl && <label>兑换地址<input required type="url" pattern="https://.+" maxLength={500} placeholder="https://" value={redeemUrl} onChange={e=>setUrl(e.target.value)}/></label>}
         </>}
         <label>使用教程
           <select required value={source} onChange={e=>choose(e.target.value)}>

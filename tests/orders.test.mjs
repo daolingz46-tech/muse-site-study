@@ -1852,6 +1852,65 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal(cost.goodsNo,"G75777360");assert.equal(cost.costCents,425);
   });
 
+  await t.test("30 亿独立库存，核款后按份自动发送对应兑换地址，失败不重发", async () => {
+    await db.prepare("DELETE FROM rate_limits").run();
+    const key = "token:30亿 Token", email = "token30@example.test";
+    const stock = data => call("/api/admin/product-stock",{key,...data},session);
+    const {template} = (await stock({action:"list"})).data;
+    assert.match(template,/6 位大写邀请码/);
+    const add = (cards,redeemUrl) => stock({action:"import",cards,redeemUrl,unitCents:100,content:template});
+    const order = (quantity=1,mail=email) => call("/api/orders",{product:"muse-token",planId:"30",quantity,
+      method:"wechat",email:mail,acceptedTerms:true,requestId:randomUUID(),expectedUnitPriceCents:450});
+    const state = async () => (await call("/api/catalog/custom")).data.holds[key];
+    const confirm = id => call("/api/admin/update",{id,action:"confirm",confirmAutoCard:true},session);
+    const before = [motherPosts,supplierPurchases];
+    assert.equal(await state(),"soldOut");
+    assert.equal((await order()).status,409);
+    assert.equal((await add("DEMO-A","http://example.test/a")).status,400);
+    assert.equal((await add("DEMO-A","https://example.test/a")).data.added,1);
+    assert.equal((await add("DEMO-B","https://example.test/b")).data.added,1);
+    assert.equal((await add("DEMO-B","https://example.test/b")).data.added,0);
+    assert.equal(await state(),undefined);
+    assert.equal((await order(1,"")).status,400);
+    assert.equal((await order(3)).status,409);
+    const checkouts = await Promise.all([order(2),order(2)]);
+    assert.deepEqual(checkouts.map(r=>r.status).sort(),[201,409]);
+    const buyer = checkouts.find(r=>r.status===201).data;
+    assert.deepEqual([buyer.email,buyer.inviteCode,buyer.amountCents],[email,undefined,900]);
+    assert.equal(await state(),"soldOut");
+    const mails = () => sentMessages.filter(m=>m.to===email && m.purpose==="buyer_delivery");
+    assert.equal((await call("/api/orders/report",buyer)).data.status,"reported");
+    assert.equal((await call("/api/admin/update",{id:buyer.id,action:"confirm"},session)).status,400);
+    await db.prepare("UPDATE orders SET expiresAt=0 WHERE id=?").bind(buyer.id).run();
+    assert.equal(await state(),"soldOut");
+    const held = await db.prepare("SELECT id,tradeNo,product FROM inventory_cards WHERE product=? LIMIT 1").bind("owner:"+key).first();
+    assert.equal((await call("/api/admin/inventory-delete",{product:held.product,tradeNo:held.tradeNo,ids:[held.id]},session)).status,409);
+    assert.equal(mails().length,0);
+    const responses = await Promise.all([confirm(buyer.id),confirm(buyer.id)]);
+    assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+    assert.equal(mails().length,1);
+    const delivered = (await call("/api/orders/lookup",buyer)).data;
+    assert.equal(delivered.status,"complete");
+    for (const code of ["DEMO-A","DEMO-B"]) {
+      const link = "https://example.test/"+code.at(-1).toLowerCase();
+      assert.ok(delivered.deliveryText.includes(code+"\n"+link));
+      assert.ok(mails()[0].html.includes(link));
+    }
+    assert.equal((await db.prepare("SELECT costCents FROM order_procurement_cost WHERE orderId=?").bind(buyer.id).first()).costCents,200);
+    assert.equal((await add("DEMO-C","https://example.test/c")).data.added,1);
+    const failed = (await order()).data;
+    deliveryFailure=true;
+    try {assert.match((await confirm(failed.id)).data.message,/未确认/);} finally {deliveryFailure=false;}
+    assert.equal((await confirm(failed.id)).status,409);
+    assert.equal((await call("/api/admin/update",{id:failed.id,action:"complete",checked:true},session)).status,409);
+    assert.equal((await call("/api/admin/supplier-deliver",{id:failed.id,stockOnly:true},session)).status,409);
+    const pending = (await call("/api/orders/lookup",failed)).data;
+    assert.deepEqual([pending.status,pending.deliveryText,pending.stockIssue],["processing",undefined,true]);
+    assert.equal(await state(),"soldOut");
+    assert.deepEqual([motherPosts,supplierPurchases],before);
+    await db.prepare("DELETE FROM rate_limits").run();
+  });
+
   await t.test("Muse 300 亿按份采购绝版号同款 30 次 CDK，核价后只发卡，不占用账号", async () => {
     await db.prepare("DELETE FROM rate_limits").run();
     const make = async email => (await call("/api/orders",{...input,planId:"300",email,requestId:randomUUID()})).data;
