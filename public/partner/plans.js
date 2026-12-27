@@ -58,7 +58,7 @@ function forget(ref) {
   } catch {}
 }
 function identify(order,ref) {
-  const choice = choices.find(item=>item.dataset.tier === order.planId);
+  const choice = choices.find(item=>(item.dataset.plan || item.dataset.tier) === order.planId && Boolean(item.dataset.gift) === (order.partnerGift === true));
   const legacyBasic = ref && order.planId === "partner-basic" && order.amountCents === 990;
   if (!choice || order.product !== "partner" || order.method !== "alipay" ||
       (!legacyBasic && order.amountCents !== Number(choice.dataset.price)) || !order.vibePay ||
@@ -85,9 +85,10 @@ function show(content,planId) {
   box.scrollTop = 0;
 }
 function start(choice) {
-  const tier = choice.closest(".tier");
+  const tier = choice.closest(".tier") || choice.closest(".holiday-offer");
   const price = Number(choice.dataset.price);
-  const planId = choice.dataset.tier;
+  const planId = choice.dataset.plan || choice.dataset.tier;
+  const gift = choice.dataset.gift === "1";
   const api = planId.startsWith("api-");
   const reserve = api && choice.hasAttribute("data-reserve");
   show(`<h2 id="title"></h2><p class="plan-summary"></p>
@@ -143,7 +144,7 @@ function start(choice) {
           <button class="btn" data-action="close">完成</button></div>`,planId);
         return;
       }
-      const order = await post("",{...details,requestId,product:"partner",planId,
+      const order = await post("",{...details,requestId,product:"partner",planId,partnerGift:gift || undefined,
         expectedUnitPriceCents:price,method:"alipay",quantity:1});
       if (identify(order) !== choice) throw Error("plan");
       const ref = {id:order.id,token:order.token,planId};
@@ -188,7 +189,7 @@ function activated(order,choice) {
     <strong></strong><p class="recipient"></p>
     <p>请查收激活邮件，也可用邮箱验证码登录。</p>
     <a class="btn" href="/agent/">登录合伙人工作台</a></div>`,order.planId);
-  pane.querySelector("strong").textContent = order.title+" · "+choice.closest(".tier").querySelector("b").textContent+" 毛利分成";
+  pane.querySelector("strong").textContent = order.title+" · "+(choice.closest(".tier")?.querySelector("b")?.textContent || "40%")+" 毛利分成";
   pane.querySelector(".recipient").textContent = order.email;
   if (order.planId.startsWith("api-")) {
     pane.querySelector(".recipient + p").textContent = "请凭订单码 "+order.code+" 联系店主完成 API 对接。店主 QQ "+supportQQ;
@@ -249,7 +250,7 @@ function checkout(ref,initial) {
       order.status === "processing" ? "已收款，正在开通" : "正在核款";
     if (!rendered) {
       view.querySelector(".pay-amount").textContent = "¥"+(order.amountCents/100).toFixed(2);
-      view.querySelector(".recipient").textContent = choice.closest(".tier").querySelector("h2").textContent+" · "+order.email;
+      view.querySelector(".recipient").textContent = (choice.closest(".tier") || choice.closest(".holiday-offer")).querySelector("h2").textContent+" · "+order.email;
       if (pending) renderQr(order);
       rendered = true;
     }
@@ -353,4 +354,8 @@ for (const choice of choices.filter(item=>item.dataset.reserve)) {
 }
 restore();
 refreshPrices();
+if (new URLSearchParams(location.search).get("gift") === "1") {
+  const giftChoice = choices.find(item => item.dataset.gift === "1");
+  if (giftChoice) giftChoice.click();
+}
 window.addEventListener("hashchange",()=>{ if (location.hash.startsWith("#o=")) restore(); });

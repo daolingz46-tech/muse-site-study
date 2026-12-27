@@ -58,6 +58,14 @@ export const christmasGift = {
   limit: 10,
   soldOut: "10 份圣诞礼物已领完",
 } as const;
+export const christmasPartnerGift = {
+  planId: "partner-basic",
+  paymentKey: "partner-basic-gift",
+  priceCents: 490,
+  nominalPriceCents: 1990,
+  limit: 10,
+  soldOut: "10 份标准合伙人圣诞礼物已领完",
+} as const;
 export const gmailAccount = {
   id: "gmailAccount",
   title: "全新 Gmail 账号 · 100% 支持移动端登录",

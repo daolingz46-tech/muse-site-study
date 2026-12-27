@@ -1227,7 +1227,8 @@ function ProductView({ routeProduct }: { routeProduct: Product }) {
           <Snowfall />
           {!servicePreview && giftRemaining !== null && holds && !holds[christmasGift.planId] &&
             !checkoutOpen && step === "details" && !dialog &&
-            <ChristmasGift busy={giftBusy} remaining={giftRemaining} price={plusPrice} refresh={refreshCatalog} onCheckout={openGiftCheckout}/>}
+            <ChristmasGift busy={giftBusy} remaining={giftRemaining} price={plusPrice} refresh={refreshCatalog} onCheckout={openGiftCheckout}
+              onPartnerGift={() => { window.location.href = assetBase + "/partner/?gift=1"; }}/>}
           <ProductLogo group={activeTopTab} secondary={isToken || isPhone} />
           <BrandPosition brand={isPhone ? "codex" : activeTopTab} />
           <div className="muse-pagination" aria-hidden="true" data-visible={isMuseGroup}><i className={product === "muse" ? "active" : ""}/><i className={product === "muse-token" ? "active" : ""}/></div>

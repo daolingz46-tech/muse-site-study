@@ -25,6 +25,11 @@ html[data-skin=goat] .plan-note {background:#fff8eee6;border-radius:12px;padding
 .tier .btn:disabled {cursor:not-allowed;filter:saturate(.55);opacity:.82}
 .tier .btn:disabled:hover {transform:none}
 .plans + #faq {padding-top:8px}
+.holiday-offer {width:93%;margin:26px auto 0;padding:20px 24px;border:1px solid #ffd2a6;border-radius:18px;background:linear-gradient(110deg,#fff6e7,#fff);display:flex;align-items:center;gap:18px;justify-content:space-between}
+.holiday-offer h2 {font-size:20px;color:#9b4d13;margin:0}
+.holiday-offer p {color:#7a604b;font-size:14px;margin:3px 0 0}
+.holiday-offer s {color:#9b8d82;margin-left:8px;font-size:14px}
+.holiday-offer .btn {flex:none;min-width:210px;background:#bf5e1a}
 @media(max-width:760px){
   .plan-heading h2 {font-size:17px}
   .plans:first-of-type .plan-heading {margin-bottom:10px}
@@ -72,4 +77,6 @@ dialog[data-plan] .btn {min-height:48px;margin-top:16px}
   .tier b {font-size:23px}
   .tier .btn {grid-area:1/2/4/3;flex-direction:column;gap:0;width:116px;white-space:nowrap;line-height:1.55;font-size:14px;padding:10px 15px;border-radius:15px}
   .plan-note {font-size:13px;margin:14px 0 20px}
+  .holiday-offer {width:93%;flex-direction:column;align-items:stretch;padding:16px;margin-top:20px}
+  .holiday-offer .btn {width:100%;min-width:0}
 }

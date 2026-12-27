@@ -41,6 +41,7 @@ function needsInvite(order: AdminOrder) {
 
 type AdminOrder = {
   christmasGift?: number | null;
+  partnerGift?: number | null;
   sourceNote?:string;
   upstreamEnabled?:boolean|null;
   id: string; code: string; product: "muse" | "muse-token" | "gpt" | "partner"; title: string;
@@ -967,7 +968,7 @@ export function Workbench() {
           }}>
             <option value="">全部状态</option>
             {Object.entries(labels).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
-            <option value="christmas">圣诞已核款 {result.summary.gifts ?? 0} / 10</option>
+            <option value="christmas">圣诞礼物已核款 {(result.summary.gifts ?? 0) + (result.summary.partnerGifts ?? 0)} / 20</option>
             <option value="delivery">待发货（排除异常）</option>
             <option value="attention">异常待处理</option>
             {status.startsWith("review:") && <option value={status}>待核实利润（{status.slice(7)}）</option>}
@@ -1013,7 +1014,7 @@ export function Workbench() {
                     <strong className="wb-code">{order.code}</strong>
                     {order.selfReason && <span className="wb-agent-badge">自购不分佣 · {order.selfPromoter} · {order.selfReason==="email"?"本人邮箱":"本人登录"}</span>}
                     {order.agentId && <span className="wb-agent-badge">代理订单 · {order.agentName || "代理待核实"}</span>}
-                    <span>{order.title}{order.christmasGift === 1 && " · 圣诞特价（核对付款备注订单码）"}</span>
+                    <span>{order.title}{order.christmasGift === 1 && " · 圣诞账号特价（核对付款备注订单码）"}{order.partnerGift === 1 && " · 圣诞合伙人礼物"}</span>
                     {order.sourceNote && <details className="order-supply-note">
                       <summary>查看货源</summary><SourceNote note={order.sourceNote}/>
                     </details>}
