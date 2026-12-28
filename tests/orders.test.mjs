@@ -2549,6 +2549,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/traffic",{...payload,reportedSource:"douyin"})).status,200);
     assert.equal((await call("/api/traffic",{...payload,reportedSource:"private@example.com"})).status,400);
     const saved=await db.prepare("SELECT * FROM traffic_visits WHERE id=?").bind(visit).first();
+    await call("/api/traffic",{...payload,product:"claude",pageView:false});
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM traffic_views WHERE visitId=? AND product='claude'").bind(visit).first()).n,1);
     assert.equal(saved.platform,"Google");assert.equal(saved.channel,"search");assert.equal(saved.referrerHost,"www.google.com");assert.equal(saved.wechat,1);assert.doesNotMatch(JSON.stringify(saved),/PRIVATE-QUERY/);
     const orderInput={product:"muse",planId:"warranty",email:"traffic-test@shop.example",method:"alipay",acceptedTerms:true,requestId:randomUUID(),trafficId:visit};
     const created=await call("/api/orders",orderInput);assert.equal(created.status,201);
@@ -2591,6 +2593,8 @@ test("订单、收款核实和交付的数据库流程", async t => {
     }
     await db.prepare("DELETE FROM business_excluded_accounts WHERE localPart='traffic-test'").run();
     const detail=await call(`/api/admin/traffic-order?id=${created.data.id}`,undefined,session);assert.equal(detail.data.source.platform,"Google");
+    assert.equal(detail.data.source.wechat,1);
+    assert.equal(detail.data.source.referrerHost,"www.google.com");
     assert.equal((await call("/api/admin/traffic?days=-1",undefined,session)).status,400);
     assert.equal((await call("/api/traffic",{...payload,id:"bad"})).status,400);
     const absent=await call("/api/orders",{...orderInput,requestId:randomUUID(),trafficId:randomUUID()});assert.equal(absent.status,201);

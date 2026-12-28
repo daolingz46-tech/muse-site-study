@@ -19,6 +19,22 @@ export function isReportedSource(value: unknown): value is ReportedSource {
   return reportedSources.some(([source]) => source === value);
 }
 
+// A generic marketing tag is not a survey answer. In particular, "wechat"
+// alone does not establish which group, feed or account led to the visit.
+const platformLabels = new Map<string,string>([
+  ["chatgpt.com","ChatGPT"],["chat.openai.com","ChatGPT"],["chatgpt","ChatGPT"],
+  ["copilot.microsoft.com","Microsoft Copilot"],["copilot.com","Microsoft Copilot"],["copilot","Microsoft Copilot"],
+  ["bing.com","Bing"],["bing","Bing"],["google.com","Google"],["google","Google"],
+  ["wechat","微信"],["weixin","微信"],["wechat_official","微信公众号"],["wechat_channels","微信视频号"],
+  ["bilibili","哔哩哔哩"],["douyin","抖音"],["xiaohongshu","小红书"],["xhs","小红书"],["twitter","推特（X）"],
+]);
+export function platformLabel(name: string) {
+  return platformLabels.get(name.toLowerCase()) ?? name;
+}
+export const trafficEvidence: Record<string,string> = {
+  tag:"链接标记", click:"广告平台标记", referrer:"浏览器来源", unknown:"未提供来源",
+};
+
 export const visitorPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 export const trafficId = /^[a-f0-9-]{36}$/i;
 export function campaignLabel(value: unknown): string {
@@ -47,13 +63,15 @@ const domains: [string,string,string][] = [
   ["chatgpt.com","ChatGPT","ai"],["chat.openai.com","ChatGPT","ai"],["perplexity.ai","Perplexity","ai"],["gemini.google.com","Gemini","ai"],["claude.ai","Claude","ai"],["deepseek.com","DeepSeek","ai"],["doubao.com","豆包","ai"],
   ["xiaohongshu.com","小红书","social"],["xhslink.com","小红书","social"],["douyin.com","抖音","social"],["weibo.com","微博","social"],["zhihu.com","知乎","social"],["bilibili.com","哔哩哔哩","social"],["mp.weixin.qq.com","微信公众号","wechat"],
 ];
+// Match a specific service such as mp.weixin.qq.com before its parent domain.
+domains.sort((a,b)=>b[0].length-a[0].length);
 export function classifyTraffic(input: Record<string,unknown>) {
   let host="";
   try { const url=new URL(String(input.referrer || "")); if (["https:","http:"].includes(url.protocol) && !url.username && !url.password && url.hostname.length<=253) host=url.hostname.toLowerCase(); } catch { /* Missing referrer is unknown. */ }
   if (host === "musetoken.store" || host.endsWith(".musetoken.store") ||
       !host.includes(".") || /(^|\.)\d+\.\d+\.\d+\.\d+$|[a-f\d]{24}|\d{8,}|\.local$|\.internal$/.test(host)) host="";
   const source=campaignLabel(input.utmSource),medium=campaignLabel(input.utmMedium),campaign=campaignLabel(input.utmCampaign),content=campaignLabel(input.utmContent);
-  const match=domains.slice().sort((a,b)=>b[0].length-a[0].length).find(([domain])=>host===domain || host.endsWith(`.${domain}`));
+  const match=domains.find(([domain])=>host===domain || host.endsWith(`.${domain}`));
   const click=input.clickSource==="bing" ? "Bing Ads" : input.clickSource==="google" ? "Google Ads" :
     input.clickSource==="tiktok" ? "TikTok Ads" : "";
   const channel=source ? "campaign" : click ? "ads" : match?.[2] || (host ? "external" : "unknown");

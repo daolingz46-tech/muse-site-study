@@ -20,7 +20,7 @@ import dynamic from "next/dynamic";
 import { WorkspaceTools, useWorkspaceView, WorkspaceView } from "./WorkspaceView";
 import { OrderOverview, OwnerHeader, type OrderSummary } from "./OwnerNavigation";
 import { DailyProfit, type ProfitDay } from "./DailyProfit";
-import { reportedSources } from "@/lib/traffic";
+import { platformLabel, reportedSources, trafficEvidence } from "@/lib/traffic";
 import { SkinEditor } from "./SkinEditor";
 import { AnnouncementEditor } from "./AnnouncementEditor";
 import { storeTabs, orderedTabs } from "@/lib/store-tabs";
@@ -1201,8 +1201,9 @@ export function Workbench() {
       </section> : <p role="status">经营数据暂时无法获取，请稍后刷新。</p>}
       {result.dailyProfit && <DailyProfit rows={result.dailyProfit} onReview={day => { filterOrders(`review:${day}`); showSection("orders"); }} />}
       <WorkspaceView active={section==="stats"}><TrafficPanel /></WorkspaceView>
-    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2>{visitsFailed && <p role="alert">访客数据未能更新，将自动重试。</p>}<p>这里按访问次数统计。直接打开网址或浏览器未提供来源且链接没有渠道标记时，显示“直接或未识别来源”。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map((visit,i) => <div className="wb-visit-row" key={visit.createdAt+"-"+i}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{(visit.channel!=="unknown" && visit.platform) ||
+    <section className="wb-visitors"><div className="wb-visitor-heading"><div><h2>访客数据</h2>{visitsFailed && <p role="alert">访客数据未能更新，将自动重试。</p>}<p>这里按访问次数统计，最近 50 次按时间排列。同一浏览器重复来访可能计多次，去重人数见上方「独立访客 UV」。没有渠道标记或来源记录时，无法区分直接打开和应用隐藏来源。</p></div><div className="wb-visitor-stats"><span>今日 <b>{visits?.summary.today ?? "—"}</b></span><span>近 7 天 <b>{visits?.summary.last7Days ?? "—"}</b></span><span>累计 <b>{visits?.summary.total ?? "—"}</b></span></div></div><div className="wb-visit-list"><div className="wb-visit-row wb-visit-head"><span>访问时间</span><span>页面</span><span>来源</span><span>设备</span></div>{visits?.recent.map((visit,i) => <div className="wb-visit-row" key={visit.createdAt+"-"+i}><span>{date(visit.createdAt)}</span><span>{visit.page === "/" ? "商店首页" : visit.page}</span><span>{(visit.channel!=="unknown" && visit.platform && platformLabel(visit.platform)) ||
         (visit.referral ? "代理链接" : visit.reportedSource ? "自报 · "+reportedSources.find(([key])=>key===visit.reportedSource)?.[1] : visitSourceLabels[visit.source]) || "其他网站"}
+        {visit.evidence && visit.evidence!=="unknown" && <small> · {trafficEvidence[visit.evidence]}</small>}
         {visit.campaign && <small> · {visit.campaign}</small>}</span><span>{visitDeviceLabels[visit.device] || "电脑"}</span></div>)}{visits && visits.recent.length === 0 && <p className="wb-visit-empty">还没有访客记录；访客打开商店后会自动统计。</p>}</div></section>
     </div>
     <div hidden={section !== "settings"}>
