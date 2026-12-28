@@ -760,7 +760,16 @@ async function syncVibePayOrder(
       }
       const updated = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>();
       if (orderUpdate.meta.changes) {
-        const targetRow = updated ?? row;
+        let targetRow = updated ?? row;
+        // The payment decision is now authoritative. Let local stock orders
+        // deliver in the background so the buyer's lookup stays responsive.
+        // autoDeliverVibePayInventory never purchases from a supplier and
+        // deliberately skips the GPT Plus half-price qualification inventory.
+        if (targetRow.product !== "partner") {
+          const autoDelivery = autoDeliverVibePayInventory(env, targetRow, ctx);
+          if (ctx) ctx.waitUntil(autoDelivery); else await autoDelivery;
+          targetRow = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>() ?? targetRow;
+        }
         if (row.product==="partner") {
           const upgraded=partnerUpgradePlans.some(p=>p.id===row.supplierPlan);
           const event=targetRow.status!=="complete" ? "processing" : upgraded ? "upgraded" :
@@ -2797,6 +2806,72 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
   return json({ ok: true });
 }
 
+// Vibe Pay is the only customer-facing payment path that can prove payment
+// without a shop-owner review. When that proof is present, a ready local card
+// may be reserved and emailed in the background. Supplier purchasing remains a
+// shop-owner action, and the GPT Plus 90/89 yuan inventory is intentionally
+// excluded because it contains half-price qualification accounts that need a
+// separate top-up card.
+const manualOnlyVibePayInventoryPlans = new Set(["vietnamPlus30", museOld.id, muse310.id]);
+
+function vibePayInventoryCandidates(order: Row): string[] {
+  const owner = ownerStockKey(order);
+  if (owner) return [owner];
+  if (order.supplierPlan === geminiPro.id) return [geminiInventory];
+  return inventoryProducts(order);
+}
+
+async function autoDeliverVibePayInventory(env: Env, order: Row, ctx?: ExecutionContextLike): Promise<boolean> {
+  if (order.product === "partner" || order.status !== "processing" || !order.paidAt) return false;
+  if (manualOnlyVibePayInventoryPlans.has(order.supplierPlan || "")) return false;
+  const recipient = isMuseToken300(order) ? order.contactEmail : order.target;
+  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) return false;
+  if (!hasEmailConfig(env) || !await hasBuyerDelivery(env)) return false;
+
+  const existing = await readSupplierTask(env, order.id);
+  if (existing?.state === "ready") {
+    try {
+      await sendSupplierTask(env, order, recipient, existing, ctx);
+      return true;
+    } catch (error) {
+      console.error("vibepay_auto_delivery_failed", error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  }
+  if (existing) return false;
+
+  const candidates = vibePayInventoryCandidates(order);
+  for (const product of candidates) {
+    const alias = stockAlias(product);
+    const available = await env.DB.prepare("SELECT COUNT(*) AS count FROM current_inventory WHERE product IN (?,?) AND orderId IS NULL AND batchOrderId IS NULL")
+      .bind(product, alias).first<{ count: number }>();
+    if ((available?.count ?? 0) < order.quantity) continue;
+    try {
+      const task = await reserveInventoryBatch(env, order, product);
+      await sendSupplierTask(env, order, recipient, task, ctx);
+      return true;
+    } catch (error) {
+      // A failed reservation or mail send is left for the existing owner-side
+      // recovery flow. Never fall through to a supplier purchase here.
+      console.error("vibepay_auto_delivery_failed", error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  }
+  return false;
+}
+
+async function retryVibePayInventoryDeliveries(env: Env, ctx?: ExecutionContextLike) {
+  if (!hasEmailConfig(env) || !await hasBuyerDelivery(env)) return;
+  const rows = await env.DB.prepare(`SELECT o.* FROM orders o
+    JOIN order_vibe_pay vp ON vp.orderId=o.id
+    WHERE o.product!='partner' AND o.status='processing' AND o.paidAt IS NOT NULL
+      AND vp.confirmedAt IS NOT NULL AND o.reference LIKE 'vibepay:%'
+    ORDER BY o.updatedAt ASC LIMIT 20`).all<Row>();
+  for (const order of rows.results) {
+    await autoDeliverVibePayInventory(env, order, ctx).catch(() => undefined);
+  }
+}
+
 function adminPhone(value: unknown) {
   const phone = str(value, 24).replace(/[ -]/g, "");
   return /^1[3-9]\d{9}$/.test(phone) ? "+86" + phone : /^\+[1-9]\d{7,14}$/.test(phone) ? phone : "";
@@ -4590,6 +4665,7 @@ const worker = {
       sendSecurityPushes(env).catch(() => console.error("security_queue_failed")),
       (async () => {
         await syncPendingVibePayOrders(env,ctx).catch(() => console.error("vibe_pay_scheduled_sync_failed"));
+        await retryVibePayInventoryDeliveries(env,ctx).catch(() => console.error("vibepay_inventory_retry_failed"));
         await Promise.all([
           syncTelegramOrders(env).catch(() => console.error("telegram_order_sync_failed")),
           sendOrderEmails(env),

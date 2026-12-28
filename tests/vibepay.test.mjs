@@ -352,6 +352,27 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(museOrder.vibePay.outProductId, VIBE_PAY_DEFAULT_OUT_PRODUCT_ID);
     assert.equal(museOrder.vibePay.decision, "PURCHASE_REQUIRED");
 
+    // A locally stocked product is delivered after Vibe Pay confirms payment.
+    await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt,costCents) VALUES(?,?,?,?,?,?,?)")
+      .bind("vibepay-muse-stock", "muse-7day", "vibepay-muse-card", "vibepay-muse-hash", "vibepay-muse-batch", Date.now(), 100).run();
+    paidBuyers.add(museOrder.id);
+    const museConfirmed = await postJson(mf, "/api/orders/lookup", {
+      id: museOrder.id,
+      token: museOrder.token,
+      forceVerify: true,
+    });
+    assert.equal(museConfirmed.status, 200);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const museDelivered = await postJson(mf, "/api/orders/lookup", {
+      id: museOrder.id,
+      token: museOrder.token,
+      forceVerify: true,
+    });
+    const museDeliveredData = await museDelivered.json();
+    assert.equal(museDeliveredData.status, "complete");
+    assert.equal((await db.prepare("SELECT state FROM supplier_fulfillment WHERE orderId=?").bind(museOrder.id).first()).state, "sent");
+    assert.ok(dispatches.some(item => item.id === `supplier-delivery:${museOrder.id}`));
+
     // 创建第 1 笔 90 元 GPT Plus 成品号订单
     const reqId1 = randomUUID();
     const createRes1 = await postJson(mf, "/api/orders", {
@@ -373,6 +394,11 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(order1.vibePay.decision, "PURCHASE_REQUIRED");
     assert.ok(order1.vibePay.purchaseUrl.includes(order1.id));
     assert.ok(order1.vibePay.purchaseQrCode.includes(order1.id));
+
+    // GPT Plus stock at this price represents a half-price qualification
+    // account. It must stay manual until the matching top-up card is paired.
+    await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt,costCents) VALUES(?,?,?,?,?,?,?)")
+      .bind("vibepay-plus-qualification", "gpt:G82369242", "vibepay-plus-qualification-card", "vibepay-plus-qualification-hash", "vibepay-plus-batch", Date.now(), 8900).run();
 
     const firstConsult = seenConsults.at(-1);
     assert.equal(firstConsult.external_buyer_id, order1.id);
@@ -476,6 +502,8 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(confirmed.deliveryText, undefined);
     assert.equal(confirmed.vibePay.decision, "ALLOW");
     assert.equal(confirmed.vibePay.checkFailed, undefined);
+    assert.equal((await db.prepare("SELECT orderId FROM inventory_cards WHERE id=?").bind("vibepay-plus-qualification").first()).orderId, null);
+    assert.equal(await db.prepare("SELECT orderId FROM supplier_fulfillment WHERE orderId=?").bind(order1.id).first(), null);
     assert.ok(typeof confirmed.vibePay.confirmedAt === "number");
 
     const dbOrder1 = await db.prepare("SELECT status, paidAt, reference FROM orders WHERE id=?").bind(order1.id).first();
