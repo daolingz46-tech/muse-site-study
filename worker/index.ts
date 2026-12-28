@@ -637,7 +637,12 @@ async function effectiveVibePayUnitPriceCents(env: Env, productKey: string): Pro
   if (productKey === christmasPartnerGift.paymentKey) return christmasPartnerGift.priceCents;
   if (productKey === museOld.id) return museOld.priceCents;
   if (productKey === muse310.id) return muse310.priceCents;
+  const tokenPrice = tokenPlans.find(plan => `token:${plan.label}` === productKey)?.amountCents;
+  if (tokenPrice !== undefined) return tokenPrice;
   if (productKey === codexPhone.id) return codexPhone.priceCents;
+  if (productKey === geminiPro.id) return (await getGeminiOffer(env.DB, Date.now())).earlyRemaining > 0 ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents;
+  if (productKey === "geminiPro3mEarly") return geminiPro.earlyPriceCents;
+  if (productKey === "geminiPro3mRegular") return geminiPro.regularPriceCents;
   if (Object.hasOwn(GPT_SUPPLIER_PRODUCTS, productKey)) {
     return GPT_SUPPLIER_PRODUCTS[productKey as keyof typeof GPT_SUPPLIER_PRODUCTS].priceCents;
   }
@@ -1063,8 +1068,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     purchaseQrCode: string | null;
   } | null = null;
   // The ordinary Plus payment link is priced independently. Gifts use the unique four-digit payment remark.
-  const paymentProductKey = partnerGift ? christmasPartnerGift.paymentKey : supplierPlan;
-  const mappedOutProductId = paymentProductKey && !gift ? vibePayOutProductIdForKey(env, paymentProductKey) : null;
+  const paymentProductKey = partnerGift ? christmasPartnerGift.paymentKey : input.product === "muse-token" ? `token:${tokenPlans.find(plan => plan.id === input.planId)?.label || ""}` : supplierPlan;
+  const mappedOutProductId = paymentProductKey && !gift ? vibePayOutProductIdForKey(env, paymentProductKey, amount) : null;
   // Recheck the current tier and competing orders inside the serialized order insert.
   const availability = upgrade ? `EXISTS (
     SELECT 1 FROM paid_partners p JOIN active_agent_links a ON a.id=p.agentId

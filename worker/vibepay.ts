@@ -5,9 +5,22 @@ export const VIBE_PAY_DEFAULT_GATEWAY_URL = "https://openapi.alipay.com/gateway.
 export const VIBE_PAY_DEFAULT_OUT_PRODUCT_ID = "DIRECT_87696cda28513a8cbf696ba5a6e983d3";
 export const VIBE_PAY_DEFAULT_PRODUCT_KEY = "museWarranty";
 export const VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID = "DIRECT_e99c088fcace39669224cc80cb23eec6";
+export const VIBE_PAY_GEMINI_EARLY_OUT_PRODUCT_ID = "DIRECT_a6cca46550c83e8a8d0d6236db6a9139";
+export const VIBE_PAY_GEMINI_REGULAR_OUT_PRODUCT_ID = "DIRECT_7be48bba096b35a6ba89cf333ea41925";
 export const VIBE_PAY_DEFAULT_PRODUCTS: Readonly<Record<string, string>> = {
   museWarranty: VIBE_PAY_DEFAULT_OUT_PRODUCT_ID,
+  museOld: "DIRECT_fdb0364827883efcb2bd880e5d204459",
+  muse310: "DIRECT_51fb5feaf4bb3110a8e8152962b6346a",
+  "token:300亿 Token": "DIRECT_e28bceccb44834c3beb4889b4b888428",
+  "token:30亿 Token": "DIRECT_8823795a48cf353ba9e6334e13c5555",
+  "token:10亿 Token": "DIRECT_0c5c60eaa63d31aa86c448802063ee98",
+  gmailAccount: "DIRECT_4b7b955797cf37d9ad142185649d9f50",
+  mailCom: "DIRECT_e7c940fa3ee03d7c8c1c154ad0253758",
+  philippinesTopup: "DIRECT_093673cdbc59322b2db04bfea4fd2f5",
+  codexPhone: "DIRECT_179761f9756a3c05b736c4f3ea24f2ba",
   vietnamPlus30: VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID,
+  geminiPro3mEarly: VIBE_PAY_GEMINI_EARLY_OUT_PRODUCT_ID,
+  geminiPro3mRegular: VIBE_PAY_GEMINI_REGULAR_OUT_PRODUCT_ID,
   "partner-basic": "DIRECT_9c684f954e963e718b41791096d973c9",
   "partner-basic-gift": "DIRECT_b650ca7b359a3ee9a6176cedd8cb4fca",
   "partner-pro": "DIRECT_a304dcd5739e30fe989ad582090fc3b9",
@@ -100,8 +113,12 @@ export function vibePayProductsMap(env: VibePayEnv): Record<string, string> {
   return map;
 }
 
-export function vibePayOutProductIdForKey(env: VibePayEnv, productKey: string): string | null {
+export function vibePayOutProductIdForKey(env: VibePayEnv, productKey: string, amountCents?: number): string | null {
   const map = vibePayProductsMap(env);
+  if (productKey === "geminiPro3m" && amountCents !== undefined) {
+    const priceKey = amountCents === 4900 ? "geminiPro3mEarly" : amountCents === 12000 ? "geminiPro3mRegular" : "";
+    return priceKey && Object.hasOwn(map, priceKey) ? map[priceKey] : null;
+  }
   return Object.hasOwn(map, productKey) ? map[productKey] : null;
 }
 
