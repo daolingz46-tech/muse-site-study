@@ -1276,6 +1276,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
         const items=(await call("/api/agent/prices",undefined,auth)).data.items;
         const fresh=items.find(i=>i.productKey==="museAccount");
         const old=items.find(i=>i.productKey==="museOld");
+        if(auth===child.cookie) {
+          assert.equal(fresh.takeHomeCents,null);
+          assert.equal(fresh.pendingReason,"unset");
+        }
         assert.equal(fresh.priceCents,800);
         assert.match(fresh.name,/新号/);
         assert.equal(old.priceCents,1200);
@@ -1408,19 +1412,36 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const ownerRate=(id,rateBps)=>call("/api/admin/agent-rate",{id,productKeys,rateBps},session);
       assert.equal((await ownerRate(member.id,4000)).status,403);
       assert.equal((await ownerRate(parent,null)).status,400);
-      await teamContext.test("店主可查暂定和手动成本，两级合伙人不能获取对应收益预估",async()=>{
+      await teamContext.test("两级代理按本人规则预估单件到手，不返回成本或上级佣金",async()=>{
         const productKey="gpt:philippinesTopup";
         const products=(await call("/api/admin/agents",undefined,session)).data.products;
         assert.equal(products.find(p=>p.productKey===productKey).provisionalUnitCents,10500);
         assert.equal((await manage({...rule,productKey,mode:"percent",value:2500})).status,200);
+        const takeHome=async auth=>{
+          const {data}=await call("/api/agent/prices",undefined,auth);
+          const item=data.items.find(p=>p.productKey===productKey);
+          assert.doesNotMatch(JSON.stringify(item),/costCents|unitCents|profitCents|pool|source/i);
+          if(auth===child.cookie) assert.equal(item.rateBps,undefined);
+          return item.takeHomeCents;
+        };
         for (const rateBps of [4000,8000]) {
           assert.equal((await call("/api/admin/agent-rate",{id:parent,productKey,rateBps},session)).status,200);
+          assert.equal(await takeHome(login.cookie),rateBps===4000 ? 920 : 1840);
+          assert.equal(await takeHome(child.cookie),rateBps===4000 ? 230 : 460);
           await privatePreview(login.cookie,productKey);
           await privatePreview(child.cookie,productKey);
         }
         const setCost=unitCents=>call("/api/admin/product-supply",{key:"philippinesTopup",action:"cost",unitCents},session);
         try {
           assert.equal((await setCost(0)).status,200);
+          assert.equal(await takeHome(child.cookie),2560);
+          assert.equal((await setCost(12798)).status,200);
+          assert.equal(await takeHome(login.cookie),2);
+          assert.equal(await takeHome(child.cookie),1);
+          assert.equal((await manage({...rule,productKey,mode:"fixed",value:500})).status,200);
+          assert.equal(await takeHome(child.cookie),2);
+          assert.equal((await setCost(13000)).status,200);
+          assert.equal(await takeHome(child.cookie),0);
           await privatePreview(login.cookie,productKey);
           await privatePreview(child.cookie,productKey);
         } finally {
@@ -1439,13 +1460,15 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(splits.filter(r=>r.memberId===member.id && r.mode==="percent" && r.value===2500).length,productKeys.length);
       assert.equal((await manage(rule)).status,200);
       assert.deepEqual((await call("/api/agent/orders",undefined,child.cookie)).data.orders.map(o=>o.commissionCents).sort((a,b)=>a-b),[80,160,240]);
-      await teamContext.test("二级无法查询上游成本状态及历史收益估算，退款记录仍可见",async()=>{
+      await teamContext.test("二级只看到本人金额，不返回上游成本明细，退款记录仍可见",async()=>{
         const check=()=>privatePreview(child.cookie,"muse310");
+        const preview=async()=>(await call("/api/agent/prices",undefined,child.cookie)).data.items.find(p=>p.productKey==="muse310");
         await db.prepare("DELETE FROM agent_team_rules WHERE memberId=?").bind(member.id).run();
         await check();
         await db.prepare("DELETE FROM agent_product_rates WHERE productKey='muse310' AND agentId=?").bind(parent).run();
         assert.equal((await manage({...rule,productKey:"muse310",mode:"percent",value:2500})).status,200);
         await check();
+        assert.equal((await preview()).pendingReason,"upstream");
         const order=(await call("/api/orders",{...checkout,planId:"muse310",referralCode:member.referralCode,requestId:randomUUID()})).data;
         await db.prepare("UPDATE orders SET status='complete',paidAt=?,completedAt=? WHERE id=?").bind(Date.now(),Date.now(),order.id).run();
         await db.prepare("INSERT INTO order_procurement_cost(orderId,goodsNo,costCents,source,updatedAt) VALUES(?,'test',450,'supplier',?)").bind(order.id,Date.now()).run();
