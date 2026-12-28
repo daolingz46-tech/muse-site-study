@@ -142,7 +142,7 @@ export function ChristmasGift({ remaining, busy, price, refresh, onCheckout, onP
             }}>
               {retry || waiting ? "重新查询" : !ready ? "查询中…" : discount ? "领取优惠" : "按当前价下单"} <ArrowRight size={18}/>
             </button>
-            <button className="noel-partner-claim" type="button" onClick={onPartnerGift}>🎁 另有 10 份标准合伙人礼物，4.9 元开通</button>
+            <button className="noel-partner-claim" type="button" onClick={onPartnerGift}>🎁 标准合伙人限时免费开通</button>
             {ready && discount && <small>每个邮箱限一份，核实收款后计入</small>}
           </div>}
         </div>

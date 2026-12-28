@@ -31,18 +31,18 @@ export const token30Key = "token:" + token30.label;
 export const token30Title = "Muse Token · " + token30.label;
 
 export const partnerMemberships = [
-  { id: "partner-basic", title: "合伙人 · 标准版", priceCents: 1990, shareBps: 4000, label: "标准合伙人", details: ["永久有效", "毛利分成 40%"] },
-  { id: "partner-pro", title: "合伙人 · 高级版", priceCents: 5990, shareBps: 6000, label: "高级合伙人", details: ["永久有效", "毛利分成 60%"] },
-  { id: "partner-max", title: "合伙人 · 旗舰版", priceCents: 9900, shareBps: 8000, label: "旗舰合伙人", details: ["永久有效", "毛利分成 80%"] },
+  { id: "partner-basic", title: "合伙人 · 标准版", priceCents: 0, shareBps: 2000, label: "标准合伙人", details: ["限时免费 · 永久有效", "利润分成 20%"] },
+  { id: "partner-pro", title: "合伙人 · 高级版", priceCents: 1990, shareBps: 4000, label: "高级合伙人", details: ["永久有效", "利润分成 40%"] },
+  { id: "partner-max", title: "合伙人 · 高级旗舰", priceCents: 4990, shareBps: 6500, label: "高级旗舰", details: ["永久有效", "利润分成 65%"] },
   { id: "api-basic", title: "API 合伙人 · 标准版", priceCents: 2600, shareBps: 4500, label: "标准 API 合伙人", details: ["永久有效", "毛利分成 45%"] },
   { id: "api-pro", title: "API 合伙人 · 高级版", priceCents: 7800, shareBps: 6500, label: "高级 API 合伙人", details: ["永久有效", "毛利分成 65%"] },
   { id: "api-max", title: "API 合伙人 · 旗舰版", priceCents: 12900, shareBps: 8500, label: "旗舰 API 合伙人", details: ["永久有效", "毛利分成 85%"] },
 ] as const;
 
 export const partnerUpgradePlans = [
-  { id: "upgrade-basic-pro", title: "合伙人升级 · 标准→高级", priceCents: 4000, fromTier: "partner-basic", toTier: "partner-pro", shareBps: 6000, label: "标准升高级" },
-  { id: "upgrade-basic-max", title: "合伙人升级 · 标准→旗舰", priceCents: 7900, fromTier: "partner-basic", toTier: "partner-max", shareBps: 8000, label: "标准升旗舰" },
-  { id: "upgrade-pro-max", title: "合伙人升级 · 高级→旗舰", priceCents: 3900, fromTier: "partner-pro", toTier: "partner-max", shareBps: 8000, label: "高级升旗舰" },
+  { id: "upgrade-basic-pro", title: "合伙人升级 · 标准→高级", priceCents: 1990, fromTier: "partner-basic", toTier: "partner-pro", shareBps: 4000, label: "标准升高级" },
+  { id: "upgrade-basic-max", title: "合伙人升级 · 标准→旗舰", priceCents: 4990, fromTier: "partner-basic", toTier: "partner-max", shareBps: 6500, label: "标准升旗舰" },
+  { id: "upgrade-pro-max", title: "合伙人升级 · 高级→旗舰", priceCents: 3000, fromTier: "partner-pro", toTier: "partner-max", shareBps: 6500, label: "高级升旗舰" },
 ] as const;
 
 export const tokenPlans = [

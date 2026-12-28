@@ -5,10 +5,8 @@
 - 默认已绑定：
   - 8 元 `Muse AI · 新号 + 10亿 Token`（`museWarranty`）→ `DIRECT_87696cda28513a8cbf696ba5a6e983d3`
   - 90 元 `GPT Plus 成品号 · 1 个月全程质保`（`vietnamPlus30`）→ `DIRECT_e99c088fcace39669224cc80cb23eec6`
-- 合伙人首次购买仅支持单份支付宝直连，核款后永久开通。API 合伙人付款后需联系店主人工对接。已有账号不能用全价商品补差升级。
-  - 标准合伙人 19.90 元（`partner-basic`）→ `DIRECT_9c684f954e963e718b41791096d973c9`
-  - 高级合伙人 59.90 元（`partner-pro`）→ `DIRECT_a304dcd5739e30fe989ad582090fc3b9`
-  - 旗舰合伙人 99.00 元（`partner-max`）→ `DIRECT_15406e1a16b830caab3e9f7d03fb1c76`
+- 推广合伙人标准档限时免费，验证邮箱开通，不创建支付订单。高级合伙人 19.90 元，高级旗舰 49.90 元。新开通分成依次为 20%、40%、65%，原有已开通权益保留。
+- 上线前先核对 partner-pro、partner-max、upgrade-basic-pro、upgrade-basic-max、upgrade-pro-max 对应支付宝商品分别为 19.90、49.90、19.90、49.90、30.00 元。确认旧订单已妥善处理，并先应用 0079 迁移。不要复用其他商品的支付入口。
 - API 标准、高级、旗舰使用 `VIBE_PAY_PRODUCTS` 中的 `api-basic`、`api-pro`、`api-max`，单价分别为 26、78、129 元。未配置或金额不匹配时仅允许免费预约，记录进入后台 API 接入列表。
 - 也支持通过 `VIBE_PAY_PRODUCTS`（JSON 映射）额外扩展更多商品。
 - 服务端接口前缀：`alipay.aipay.nowpaydirect.`

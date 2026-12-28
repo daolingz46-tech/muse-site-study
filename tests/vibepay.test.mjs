@@ -133,7 +133,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
 
   const apiTiers = [["api-basic",2600,4500],["api-pro",7800,6500],["api-max",12900,8500]];
   const apiIds = Object.fromEntries(apiTiers.map(([key])=>[key,"DIRECT_"+randomUUID().replaceAll("-","")]));
-  const upgrades = [["upgrade-basic-pro",4000],["upgrade-basic-max",7900],["upgrade-pro-max",3900]];
+  const upgrades = [["upgrade-basic-pro",1990],["upgrade-basic-max",4990],["upgrade-pro-max",3000]];
   // Store checkout fixtures in creation order, including both Gemini tiers.
   const storeItems = [
     ["museOld", "muse", "museOld", 1200, "204459"],
@@ -154,12 +154,12 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     ...apiTiers.map(([key,cents])=>[apiIds[key],(cents/100).toFixed(2)]),
     ["DIRECT_87696cda28513a8cbf696ba5a6e983d3", "8.00"],
     ["DIRECT_9c684f954e963e718b41791096d973c9", "19.90"],
-    ["DIRECT_a304dcd5739e30fe989ad582090fc3b9", "59.90"],
-    ["DIRECT_15406e1a16b830caab3e9f7d03fb1c76", "99.00"],
+    ["DIRECT_a304dcd5739e30fe989ad582090fc3b9", "19.90"],
+    ["DIRECT_15406e1a16b830caab3e9f7d03fb1c76", "49.90"],
     [VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID, "90.00"],
   ]);
   let tamperNextSignature = false;
-  const invitations = new Map();
+  const invitations = new Map(), freeCodes = new Map();
   const dispatches=[];
   let gatewayCalls = 0;
   let paidBuyers = new Set();
@@ -183,6 +183,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
           const url = new URL(request.url);
           if (url.hostname === "api.resend.com") {
             const mail = await request.json();
+            if(mail.subject.includes("免费开通标准合伙人")) freeCodes.set(mail.to[0],mail.text.match(/[0-9]{8}/)?.[0]);
             dispatches.push({id:request.headers.get("Idempotency-Key"),time:Date.now(),subject:mail.subject});
             const token = mail.text.match(/#activate=([a-f0-9-]+)/)?.[1];
             if (token) {
@@ -340,7 +341,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(status.products.museWarranty.enabled, true);
     assert.equal(status.products.museWarranty.priceCents, 800);
     assert.equal(status.products.museWarranty.outProductId, "DIRECT_87696cda28513a8cbf696ba5a6e983d3");
-    for (const [key, expected] of [["partner-basic", 1990], ["partner-pro", 5990], ["partner-max", 9900], ...upgrades]) {
+    for (const [key, expected] of [["partner-pro", 1990], ["partner-max", 4990], ...upgrades]) {
       const entry = status.products[key];
       assert.equal(entry.enabled, true);
       assert.equal(entry.effectiveUnitPriceCents, expected);
@@ -712,9 +713,32 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       email:planId+"@example.com", requestId:randomUUID(),
     });
     const agents = new Map();
-    const sample = partnerOrder("partner-basic",1990);
+    const sample = partnerOrder("partner-pro",1990);
+    const freeSignup = async email=>{
+      const data={...partnerOrder("partner-basic",0),email,action:"free-partner"};
+      const access=body=>postJson(mf,"/api/agent/access",{...data,...body});
+      const before=await db.prepare("SELECT COUNT(*) AS n FROM orders").first();
+      assert.equal((await access({planId:"partner-max",send:true})).status,400);
+      assert.equal((await access({send:true})).status,200);
+      const code=freeCodes.get(email);
+      assert.ok(code);
+      assert.equal((await access({code:"bad"})).status,400);
+      assert.equal(await db.prepare("SELECT 1 FROM agent_email WHERE email=?").bind(email).first(),null);
+      const activation=await access({code});
+      assert.equal(activation.status,200);
+      assert.equal((await access({code})).status,400);
+      assert.deepEqual(await db.prepare("SELECT COUNT(*) AS n FROM orders").first(),before);
+      const headers={Cookie:activation.headers.get("Set-Cookie").split(";")[0]};
+      const me=await (await mf.dispatchFetch("https://musetoken.store/api/agent/me",{headers})).json();
+      assert.deepEqual(me.membership,{tier:"partner-basic",rateBps:2000});
+      return {id:me.id,headers};
+    };
+    for (const price of [0,490,1990]) {
+      assert.equal((await postJson(mf,"/api/orders",{...partnerOrder("partner-basic",price),partnerGift:price===490})).status,400);
+    }
+    agents.set("partner-basic",await freeSignup("partner-basic@example.com"));
     assert.equal((await postJson(mf,"/api/orders",{...sample,expectedUnitPriceCents:990})).status,400);
-    const basicProduct = status.products["partner-basic"].outProductId;
+    const basicProduct = status.products["partner-pro"].outProductId;
     chargePrices.set(basicProduct,"9.90");
     assert.equal((await postJson(mf,"/api/orders",sample)).status,503);
     chargePrices.set(basicProduct,"19.90");
@@ -724,7 +748,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     }
     tamperNextSignature = true;
     assert.equal((await postJson(mf,"/api/orders",sample)).status,503);
-    for (const [tier, cents, rate] of [["partner-basic",1990,4000],["partner-pro",5990,6000],["partner-max",9900,8000]]) {
+    for (const [tier, cents, rate] of [["partner-pro",1990,4000],["partner-max",4990,6500]]) {
       const payload = partnerOrder(tier,cents);
       const createdAt=Date.now();
       const created = await postJson(mf,"/api/orders",payload);
@@ -835,7 +859,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     const payloadFor = ([planId,expectedUnitPriceCents])=>({planId,expectedUnitPriceCents,requestId:randomUUID()});
     const first = payloadFor(upgrades[0]);
     assert.equal((await postJson(mf,"/api/orders",{...sample,...first,upgradeAgentId:basic.id})).status,400);
-    assert.equal((await postJson(mf,"/api/orders",{...partnerOrder("partner-pro",5990),email:" PARTNER-BASIC@EXAMPLE.COM "})).status,409);
+    assert.equal((await postJson(mf,"/api/orders",{...partnerOrder("partner-pro",1990),email:" PARTNER-BASIC@EXAMPLE.COM "})).status,409);
     assert.equal((await postJson(mf,"/api/agent/upgrade",first)).status,401);
     assert.equal((await upgrade(basic,{...first,expectedUnitPriceCents:1})).status,400);
     assert.equal((await upgrade(pro,first)).status,409);
@@ -872,32 +896,24 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       assert.ok((await db.prepare("SELECT appliedAt FROM partner_upgrades WHERE orderId=?").bind(order.id).first()).appliedAt);
       assert.equal((await upgrade(account,payloadFor(choice))).status,409);
     }
-    await payUpgrade(basic,upgrades[0],"partner-pro",6000);
+    await payUpgrade(basic,upgrades[0],"partner-pro",4000);
     const beforeMax=await profile(basic);
     const newSale=await (await postJson(mf,"/api/orders",{product:"muse",planId:"warranty",email:"upgraded-sale@example.com",
       method:"alipay",requestId:randomUUID(),acceptedTerms:true,referralCode:beforeMax.referralCode})).json();
     const saleRate=()=>db.prepare("SELECT rateBps FROM agent_order_attribution WHERE orderId=?").bind(newSale.id).first();
-    assert.equal((await saleRate()).rateBps,6000);
-    await payUpgrade(basic,upgrades[2],"partner-max",8000);
-    assert.equal((await saleRate()).rateBps,6000);
+    assert.equal((await saleRate()).rateBps,4000);
+    await payUpgrade(basic,upgrades[2],"partner-max",6500);
+    assert.equal((await saleRate()).rateBps,4000);
     assert.deepEqual((await profile(basic)).upgradePlans,[]);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_upgrade'").first()).n,2);
-    const extra={...partnerOrder("partner-basic",1990),email:"upgrade-direct@example.com"};
-    const checkout=await (await postJson(mf,"/api/orders",extra)).json();
-    paidBuyers.add(checkout.id);
-    const paid=await postJson(mf,"/api/orders/lookup",{id:checkout.id,token:checkout.token,forceVerify:true});
-    assert.equal((await paid.json()).status,"complete");
-    for(let n=0;n<40 && !invitations.has(extra.email);n++) await new Promise(resolve=>setTimeout(resolve,50));
-    const activation=await postJson(mf,"/api/agent/access",{action:"activate",token:invitations.get(extra.email)});
-    assert.equal(activation.status,200);
-    const headers={Cookie:activation.headers.get("Set-Cookie").split(";")[0]};
+    const {headers}=await freeSignup("upgrade-direct@example.com");
     const direct=await profile({headers});
-    await payUpgrade({id:direct.id,headers},upgrades[1],"partner-max",8000);
+    await payUpgrade({id:direct.id,headers},upgrades[1],"partner-max",6500);
     stream.webSocket.close(1000);
     assert.equal(notifications.filter(n=>n.kind==="upgraded").length,3);
     const after=await profile({headers});
     assert.equal(after.referralCode,direct.referralCode);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_upgrade'").first()).n,3);
-    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_purchase'").first()).n,4);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_purchase'").first()).n,2);
   }
 });

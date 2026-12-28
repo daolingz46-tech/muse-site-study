@@ -4,13 +4,13 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerE
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X } from "lucide-react";
+import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X, Headset, ArrowUp } from "lucide-react";
 import { customerOrderStatus, DeliveryContents, DeliveryNotice, orderDeliveryText, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms, token30Terms } from "./catalog";
 import { createStoreOrder, fetchVibePayProductStatus, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary, type VibePayProductStatus } from "./store-api";
 import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
-import { SupportContact, type Contact } from "./SupportContact";
+import { SupportContact, SupportGroup, type Contact } from "./SupportContact";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
 import { byDisplayOrder, byTierOrder, type DisplayOrder } from "@/lib/catalog-order";
 import { orderedTabs, storeTabs } from "@/lib/store-tabs";
@@ -1611,7 +1611,25 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
       </main>
 
       {!servicePreview && !checkoutOpen && step==="details" && <SearchContent path={pagePath}/>}
-      <footer className="muse-footer"><span>© 2026 {storeName}</span><button className="muse-support-link" type="button" onClick={() => { setRequestText(""); setRequestError(""); requestId.current = ""; setDialog("request"); }}>没有想要的？告诉我们</button><button className="muse-support-link" type="button" onClick={() => setDialog("support")}>{contact ? "联系售后" : "联系支持 · QQ："+supportQQ} <ArrowUpRight size={12}/></button></footer>
+      <footer className="muse-footer">
+        <nav aria-label="商城服务">
+          <button className="muse-support-link" type="button" onClick={() => window.scrollTo({top: 0})}>
+            <ArrowUp size={18} aria-hidden="true"/>
+            <span><b>返回顶部</b><small>© 2026 {storeName}</small></span>
+          </button>
+          <button className="muse-support-link" type="button" aria-haspopup="dialog"
+            onClick={() => { setRequestText(""); setRequestError(""); requestId.current = ""; setDialog("request"); }}>
+            <MessageCircle size={18} aria-hidden="true"/>
+            <span><b>点击联系</b><small>没有想要的？告诉我们</small></span>
+          </button>
+          <div className="muse-footer-support">
+            <button className="muse-support-link" type="button" aria-haspopup="dialog" onClick={() => setDialog("support")}>
+              <Headset size={18} aria-hidden="true"/>售后<ArrowUpRight size={13} aria-hidden="true"/>
+            </button>
+            <SupportGroup />
+          </div>
+        </nav>
+      </footer>
 
       {dialog && <dialog ref={dialogRef} className="muse-dialog" aria-labelledby="muse-dialog-title" onCancel={() => setDialog(null)} onClick={event => {
         if (event.target !== event.currentTarget) return;
@@ -1632,6 +1650,7 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
             <button className="muse-primary" type="button" onClick={() => setDialog(null)}>关闭</button>
           </> : dialog === "support" ? <>
             <h2 id="muse-dialog-title">联系支持</h2>
+            <div className="muse-group-row"><strong>售后</strong><SupportGroup /></div>
             {contact ? <SupportContact contact={contact}/> : <><p className="muse-dialog-subtitle">复制 QQ 号，在 QQ 中搜索添加</p>
             <p className="muse-support-number">QQ：{supportQQ}</p>
             <button className="muse-primary" type="button" onClick={async () => {
