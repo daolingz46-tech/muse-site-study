@@ -1,5 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { partnerMemberships } from "../src/lib/products";
+import { christmasPartnerGift, partnerMemberships } from "../src/lib/products";
 import { deriveAgentPassword } from "./agent-ledger";
 import { ApplicationError } from "./partner-applications";
 
@@ -12,7 +12,7 @@ export const membershipAvailable = `NOT EXISTS (SELECT 1 FROM agent_email WHERE 
 export const standardPlan = partnerMemberships[0];
 
 // The caller has consumed a one-use email challenge. Never trust a client tier or rate.
-export async function enrollStandard(db:D1Database,email:string,applicant:string,channel:string,intro:string) {
+export async function enrollStandard(db:D1Database,email:string,applicant:string,channel:string,intro:string,fromGift=false) {
   const member=crypto.randomUUID(), now=Date.now();
   const salt=crypto.randomUUID().replaceAll("-","");
   const digest=await deriveAgentPassword(crypto.randomUUID()+crypto.randomUUID(),salt);
@@ -31,8 +31,15 @@ export async function enrollStandard(db:D1Database,email:string,applicant:string
     db.prepare(`INSERT INTO partner_applications(id,kind,applicant,email,channel,intro,createdAt,status,reviewedAt,memberId)
       SELECT ?,'promotion',?,?,?,?,?,'approved',?,? WHERE changes()=1`)
       .bind(crypto.randomUUID(),applicant,email,channel,intro,now,now,member),
+    // Attribute the first ten gifts (including legacy purchases) in the same transaction.
+    // The standard tier stays free even when all holiday spots have been used.
     db.prepare(`INSERT INTO agent_audit(action,agentId,productKey,amountCents,rateBps,createdAt)
-      SELECT 'membership_free',?,?,0,?,? WHERE changes()=1`).bind(member,standardPlan.id,standardPlan.shareBps,now),
+      SELECT 'membership_free',?,CASE WHEN ?=1 AND
+        (SELECT COUNT(*) FROM orders WHERE partnerGift=1 AND paidAt IS NOT NULL) +
+        (SELECT COUNT(*) FROM agent_audit WHERE action='membership_free' AND productKey=?) < ?
+        THEN ? ELSE ? END,0,?,? WHERE changes()=1`)
+      .bind(member,fromGift ? 1 : 0,christmasPartnerGift.paymentKey,christmasPartnerGift.limit,
+        christmasPartnerGift.paymentKey,standardPlan.id,standardPlan.shareBps,now),
     db.prepare("UPDATE partner_applications SET status='handled',reviewedAt=? WHERE kind='promotion' AND email=? AND status='pending' AND changes()=1")
       .bind(now,email),
   ]);

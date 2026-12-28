@@ -1,5 +1,5 @@
 import {checkoutTraffic} from "./traffic-client";
-import {token30Title} from "@/lib/products";
+import {christmasGift, christmasPartnerGift, token30Title} from "@/lib/products";
 import type { StoreOrder } from "./OrderFlow";
 
 import {storeApiBase,storeApiUrl} from "./store-url";
@@ -81,6 +81,18 @@ function readOrder(value: unknown): StoreOrder {
     throw new Error("交付资料返回异常，请联系支持。");
   }
   const order = value as StoreOrder;
+  if (order.partnerGift || order.christmasGift) {
+    const partner = order.partnerGift === true;
+    if (!/^M[a-f0-9]{32}$/.test(order.id) || !/^[a-f0-9]{64}$/.test(order.token)
+      || order.quantity !== 1 || order.amountCents !== (partner ? christmasPartnerGift.legacyPriceCents : christmasGift.priceCents) || order.feeCents !== 0
+      || (partner
+        ? order.product !== "partner" || order.planId !== christmasPartnerGift.planId || order.method !== "alipay"
+          || order.christmasGift || !order.vibePay
+        : order.product !== "gpt" || order.christmasGift !== true || order.vibePay
+          || (order.status === "pending" && order.qrImageUrl !== "/api/payment-qr/" + order.method))) {
+      throw new Error("礼物订单信息不符，请先查单，切勿重复付款。");
+    }
+  }
   return order.qrImageUrl && storeApiBase ? { ...order, qrImageUrl: storeApiUrl(order.qrImageUrl) } : order;
 }
 

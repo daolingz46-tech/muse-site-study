@@ -2,6 +2,7 @@ import {generateAuthenticationOptions,generateRegistrationOptions,verifyAuthenti
 import {Secret,TOTP} from "otpauth";
 import type {D1Database} from "@cloudflare/workers-types";
 import { enrollStandard, standardPlan } from "./free-partner";
+import { validDeliveryAddress } from "../src/lib/delivery-address";
 import {claimStandardBonus,pendingBonus} from "./partner-bonus";
 import {seal,open} from "./admin-factors";
 import {ApplicationError as Failure} from "./partner-applications";
@@ -57,7 +58,13 @@ async function otp(env:Context,email:string,scope:string,input:Input,send:Mail){
     if(saved.meta.changes){
       const purpose=scope.startsWith("free:")?"免费开通标准合伙人":scope.startsWith("pay:")?"确认提现及收款码":scope.startsWith("bind:")?"绑定登录邮箱":"登录代理工作台";
       const msg=purpose+"，验证码 "+code+"，5 分钟内有效。请勿转发或告知他人。";
-      await send(email,"卡密大王 · "+purpose,"<p>"+msg+"</p>",msg);
+      try {
+        await send(email,"卡密大王 · "+purpose,"<p>"+msg+"</p>",msg);
+      } catch(error) {
+        // Only invalidate this failed delivery, never a newer challenge.
+        await db.prepare("DELETE FROM agent_checks WHERE scope=? AND value=?").bind(scope,await hash(code)).run();
+        throw error;
+      }
     }
     return;
   }
@@ -82,13 +89,14 @@ export async function access(env:Context,input:Input,send:Mail,sessionHash:strin
   if(action==="free-partner"){
     if(input.planId!==standardPlan.id || standardPlan.priceCents!==0) throw new Failure(400,"请刷新页面核对档位。");
     const email=address(input.email);
+    if(!validDeliveryAddress(email))throw new Failure(400,"请填写有效的联系邮箱。");
     const applicant=String(input.applicant??"").trim(), channel=String(input.channel??""), intro=String(input.intro??"").trim();
     if(!applicant || applicant.length>60 || !intro || intro.length>120 || /[\r\n\0]/.test(applicant+intro)
        || !["社群","内容平台","个人网站"].includes(channel))
       throw new Failure(400,"请补全称呼、推广渠道和渠道简介。");
     await otp(env,email,"free:"+await hash(email),input,send);
     if(input.send===true)return {ok:true};
-    const {member,salt}=await enrollStandard(db,email,applicant,channel,intro);
+    const {member,salt}=await enrollStandard(db,email,applicant,channel,intro,input.source==="christmas");
     onBonus?.();
     return login(member,salt);
   }

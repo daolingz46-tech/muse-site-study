@@ -338,6 +338,8 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     const status = await statusRes.json();
     assert.equal(status.configured, true);
     assert.equal(status.enabled, true);
+    assert.equal(status.products["partner-basic"], undefined);
+    assert.equal(status.products["partner-basic-gift"], undefined);
     assert.equal(status.products.museWarranty.enabled, true);
     assert.equal(status.products.museWarranty.priceCents, 800);
     assert.equal(status.products.museWarranty.outProductId, "DIRECT_87696cda28513a8cbf696ba5a6e983d3");
@@ -714,10 +716,11 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     });
     const agents = new Map();
     const sample = partnerOrder("partner-pro",1990);
-    const freeSignup = async email=>{
-      const data={...partnerOrder("partner-basic",0),email,action:"free-partner"};
+    const freeSignup = async (email, source) => {
+      const data={applicant:"示例",channel:"社群",intro:"示例渠道",email,planId:"partner-basic",action:"free-partner",source};
       const access=body=>postJson(mf,"/api/agent/access",{...data,...body});
       const before=await db.prepare("SELECT COUNT(*) AS n FROM orders").first();
+      const consulted = seenConsults.length;
       assert.equal((await access({planId:"partner-max",send:true})).status,400);
       assert.equal((await access({send:true})).status,200);
       const code=freeCodes.get(email);
@@ -728,6 +731,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       assert.equal(activation.status,200);
       assert.equal((await access({code})).status,400);
       assert.deepEqual(await db.prepare("SELECT COUNT(*) AS n FROM orders").first(),before);
+      assert.equal(seenConsults.length,consulted);
       const headers={Cookie:activation.headers.get("Set-Cookie").split(";")[0]};
       const me=await (await mf.dispatchFetch("https://musetoken.store/api/agent/me",{headers})).json();
       assert.deepEqual(me.membership,{tier:"partner-basic",rateBps:2000});
@@ -736,7 +740,15 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     for (const price of [0,490,1990]) {
       assert.equal((await postJson(mf,"/api/orders",{...partnerOrder("partner-basic",price),partnerGift:price===490})).status,400);
     }
-    agents.set("partner-basic",await freeSignup("partner-basic@example.com"));
+    agents.set("partner-basic",await freeSignup("partner-basic@example.com","christmas"));
+    const firstFree = agents.get("partner-basic");
+    const audit = id => db.prepare("SELECT productKey,amountCents,rateBps FROM agent_audit WHERE agentId=? AND action='membership_free'").bind(id).first();
+    assert.deepEqual(await audit(firstFree.id), {productKey:"partner-basic-gift",amountCents:0,rateBps:2000});
+    const duplicate = {applicant:"另一个称呼",channel:"社群",intro:"示例",email:"PARTNER-BASIC@example.com",
+      planId:"partner-basic", action:"free-partner"};
+    assert.equal((await postJson(mf,"/api/agent/access",{...duplicate,send:true})).status,200);
+    assert.equal((await postJson(mf,"/api/agent/access",{...duplicate,code:freeCodes.get("partner-basic@example.com")})).status,409);
+    assert.deepEqual(await db.prepare("SELECT COUNT(*) AS n FROM paid_partners WHERE orderId IS NULL").first(),{n:1});
     assert.equal((await postJson(mf,"/api/orders",{...sample,expectedUnitPriceCents:990})).status,400);
     const basicProduct = status.products["partner-pro"].outProductId;
     chargePrices.set(basicProduct,"9.90");
@@ -906,8 +918,12 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal((await saleRate()).rateBps,4000);
     assert.deepEqual((await profile(basic)).upgradePlans,[]);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_upgrade'").first()).n,2);
-    const {headers}=await freeSignup("upgrade-direct@example.com");
+    // Reaching ten gifts does not block ordinary free signup or start a paid order.
+    await db.batch(Array.from({length:9},()=>db.prepare(
+      "INSERT INTO agent_audit(action,productKey,amountCents,createdAt) VALUES('membership_free','partner-basic-gift',0,?)").bind(Date.now())));
+    const {headers}=await freeSignup("upgrade-direct@example.com","christmas");
     const direct=await profile({headers});
+    assert.deepEqual(await audit(direct.id),{productKey:"partner-basic",amountCents:0,rateBps:2000});
     await payUpgrade({id:direct.id,headers},upgrades[1],"partner-max",6500);
     stream.webSocket.close(1000);
     assert.equal(notifications.filter(n=>n.kind==="upgraded").length,3);

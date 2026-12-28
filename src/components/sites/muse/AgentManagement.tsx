@@ -9,7 +9,7 @@ import { storeApiUrl } from "./store-api";
 
 import { partnerMemberships } from "@/lib/products";
 
-type Agent = { membership?:{tier:string;rateBps:number;source?:"free"|"bonus"|"christmas"|"paid";reversed?:number}; applicationEmail?:string|null; selfEmail?:string|null; phoneBound?:number; hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
+type Agent = { membership?:{tier:string;rateBps:number;source?:"free"|"bonus"|"christmas"|"christmasFree"|"paid";reversed?:number}; applicationEmail?:string|null; selfEmail?:string|null; phoneBound?:number; hasLogin?:number; id: string; name: string; referralCode: string; status: "active" | "disabled"; orderCount: number; completedOrderCount: number; refundedOrderCount:number };
 type Rule = { productKey: string; amountCents: number; updatedAt: number };
 type Product = { provisionalUnitCents?: number; productKey: string; name: string; priceCents: number; category: string };
 type ProductRate = { agentId: string; productKey: string; rateBps: number };
@@ -459,7 +459,8 @@ export function AgentManagement({ api, view }: { api: Api; view: string }) {
             ? "满额赠送的原订单已撤销或退款。重新启用前，请核实资格及已付升级款。"
             : "单笔消费超过 ¥100 赠送"}</p>}
           {agent.membership?.source==="free" && <p>限时免费开通</p>}
-          {agent.membership?.source==="christmas" && <p>圣诞优惠开通 · ¥4.90</p>}
+          {agent.membership?.source==="christmasFree" && <p>圣诞礼物 · ¥0 免费开通</p>}
+          {agent.membership?.source==="christmas" && <p>圣诞优惠开通 · 历史付费订单</p>}
           {agent.membership && agent.applicationEmail && <p>开通邮箱　{agent.applicationEmail}</p>}
           <p>归属订单 {agent.orderCount || 0} 笔 · 已完成 {agent.completedOrderCount || 0} 笔 · 已冲正 {agent.refundedOrderCount || 0} 笔</p>{agent.status==="active" ? <><label>推广链接<input readOnly value={link} onFocus={e => e.currentTarget.select()}/></label><div className="wb-agent-card-actions"><button className="wb-action" type="button" onClick={() => void copy(link)}>复制推广链接</button></div></> : <p>登录与推广已暂停，重新启用后可复制链接。</p>}
           <LoginDetails reload={load} account={agent} api={api}/>

@@ -65,12 +65,12 @@ export const christmasGift = {
   soldOut: "10 份圣诞礼物已领完",
 } as const;
 export const christmasPartnerGift = {
-  planId: "partner-basic",
-  paymentKey: "partner-basic-gift",
-  priceCents: 490,
-  nominalPriceCents: 1990,
+  planId: partnerMemberships[0].id,
+  priceCents: partnerMemberships[0].priceCents,
   limit: 10,
-  soldOut: "10 份标准合伙人圣诞礼物已领完",
+  // Retained only to identify receipts issued before free signup.
+  paymentKey: "partner-basic-gift",
+  legacyPriceCents: 490,
 } as const;
 export const gmailAccount = {
   id: "gmailAccount",

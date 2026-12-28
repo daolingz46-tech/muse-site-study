@@ -1,151 +1,102 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowRight, X } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
+import { Gem } from "lucide-react";
+import { useEffect, useState } from "react";
 import { christmasGift } from "@/lib/products";
+import { standardPartner } from "./free-partner";
 import { formatMoney } from "./catalog";
 import "./christmas.css";
 
 const base = (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/sites/muse/";
 const assets = base + "noel/";
-const flightKey = "muse-noel-flight-2026";
-const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Replay on a full page load, never on a tab switch or when a dialog closes.
+let flightPlayed = false;
 
-function GiftFlight() {
+export type GiftKind = "gpt" | "partner";
+export type GiftStatus = "available" | "checking" | "offline" | "busy" | "soldOut" | "paused" | "lowerPrice";
+const gifts = [
+  { kind: "gpt", label: "GPT", name: "ChatGPT Plus", offer: christmasGift },
+  { kind: "partner", label: "合伙人", name: standardPartner.label, offer: standardPartner },
+] as const;
+const stateLabels = { checking: "查询中", offline: "重试", busy: "核款中", soldOut: "已领完", paused: "暂停", lowerPrice: "店内更优" };
+
+export function ChristmasGift({ status, partnerOpened, onChoose }: {
+  status: GiftStatus; partnerOpened: boolean;
+  onChoose: (kind: GiftKind) => void;
+}) {
   const [flight, setFlight] = useState<"waiting" | "flying" | "landed">("waiting");
   const flying = flight === "flying";
+
   useEffect(() => {
     let stopped = false;
-    async function arrive() {
-      if (reducedMotion()) return false;
-      try { if (sessionStorage.getItem(flightKey)) return false; } catch { /* Private browsing. */ }
-      const sheet = new window.Image();
-      sheet.src = assets + "parcel.webp";
-      await sheet.decode();
-      if (stopped || document.hidden || document.querySelector("dialog[open]")) return false;
-      try { sessionStorage.setItem(flightKey, "1"); } catch { /* The gift still works. */ }
-      return true;
-    }
-    const timeout = window.setTimeout(() => {
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    function land() {
       stopped = true;
       setFlight("landed");
-    }, 2500);
+    }
+    async function arrive() {
+      if (motion.matches || flightPlayed) return false;
+      const sheet = new window.Image();
+      sheet.src = assets + "sleigh.webp";
+      await sheet.decode();
+      if (stopped || document.hidden || document.querySelector("dialog[open]")) return false;
+      flightPlayed = true;
+      return true;
+    }
+    let timeout = window.setTimeout(land, 2500);
     arrive().catch(() => false).then(play => {
       if (stopped) return;
       window.clearTimeout(timeout);
       setFlight(play ? "flying" : "landed");
+      if (play) timeout = window.setTimeout(land, 5000);
     });
-    return () => { stopped = true; window.clearTimeout(timeout); };
+    motion.addEventListener("change", land);
+    return () => {
+      stopped = true;
+      motion.removeEventListener("change", land);
+      window.clearTimeout(timeout);
+    };
   }, []);
 
-  return <>
+  return <div className="noel-gifts" role="group" aria-label="圣诞礼物" data-flight={flight}>
     {flying && <span className="noel-flight" aria-hidden="true">
-      <Image className="noel-flight-gift noel-flight-gift-primary" src={assets+"parcel.webp"} width={300} height={292} alt="" loading="eager" />
-      <Image className="noel-flight-gift noel-flight-gift-extra" src={assets+"parcel.webp"} width={300} height={292} alt="" loading="eager" />
-      <span className="noel-flurry">{Array.from({length:12}, (_,i) =>
-        <i key={i} style={{animationDelay: -i * .073 + "s", top: (i * 37 % 90) + "%"}} />)}</span>
+      <span className="noel-sleigh" style={{ backgroundImage: `url("${assets}sleigh.webp")` }} />
+      <span className="noel-flurry">{Array.from({ length: 12 }, (_, i) =>
+        <i key={i} style={{ animationDelay: -i * .073 + "s", top: (i * 37 % 90) + "%" }} />)}</span>
     </span>}
-    <span className="noel-airdrop" data-flight={flight} onAnimationEnd={event => {
-      if (event.target === event.currentTarget) setFlight("landed");
-    }}>
-      {flying && <span className="noel-canopy">
-        <Image src={assets+"canopy.webp"} width={320} height={176} alt="" loading="eager" />
-        <i/><i/><i/><i/>
-      </span>}
-      <Image src={assets+"parcel.webp"} width={300} height={292} alt="" loading="eager" />
-    </span>
-    <span className="noel-hint">拆礼物</span>
-  </>;
-}
-
-function RevealArt() {
-  return <div className="noel-art" aria-hidden="true">
-    <div className="noel-halo" />
-    <div className="noel-stars">{Array.from({length:12}, (_,i) =>
-      <i key={i} style={{"--angle": i * 30 + "deg", "--distance": 66 + (i % 3) * 17 + "px"} as CSSProperties}>✦</i>)}</div>
-    <Image src={assets+"box.webp"} width={126} height={123} className="noel-box" alt="" loading="eager"/>
-    <Image src={assets+"lid.webp"} width={126} height={123} className="noel-lid" alt="" loading="eager"/>
-    <Image src={assets+"mystery.webp"} width={62} height={72} className="noel-question" alt="" loading="eager"/>
-    <span className="noel-coin">
-      <Image src={base+"openai-mark.svg"} width={48} height={48} alt="" loading="eager"/>
-    </span>
+    {gifts.map(({ kind, label, name, offer }) => {
+      const hint = kind === "partner" && partnerOpened ? "已开通"
+        : kind === "gpt" && status !== "available" ? stateLabels[status]
+        : "¥" + formatMoney(offer.priceCents).replace(/\.00$/, "");
+      return <button key={kind} type="button" className="noel-trigger" data-gift={kind}
+        aria-label={`打开${name}礼物 · ${hint}`} aria-haspopup="dialog"
+        onAnimationEnd={event => {
+          if (kind === "gpt" && event.target === event.currentTarget && event.animationName === "noel-fall") {
+            setFlight("landed");
+          }
+        }}
+        onClick={() => onChoose(kind)}>
+        <span className="noel-airdrop" aria-hidden="true">
+          {flying && <span className="noel-canopy">
+            <Image src={assets + "canopy.webp"} width={320} height={176} alt="" loading="eager" />
+            <i/><i/><i/><i/>
+          </span>}
+          <Image src={assets + "parcel.webp"} width={300} height={292} alt="" loading="eager" />
+        </span>
+        <span className="noel-hint">{label} <strong>{hint}</strong></span>
+      </button>;
+    })}
   </div>;
 }
 
-type Props = {
-  remaining: number;
-  busy: boolean;
-  price: number;
-  refresh: () => Promise<boolean>;
-  onCheckout: (discount: boolean) => void;
-  onPartnerGift: () => void;
-};
-
-export function ChristmasGift({ remaining, busy, price, refresh, onCheckout, onPartnerGift }: Props) {
-  const [opened, setOpened] = useState(false);
-  const [revealed, setRevealed] = useState(false);
-  const [availability, setAvailability] = useState<"checking" | "ready" | "error">("checking");
-  const dialog = useRef<HTMLDialogElement>(null);
-  const discount = remaining > 0 && price > christmasGift.priceCents;
-  const total = discount ? christmasGift.priceCents : price;
-  const ready = availability === "ready";
-  const waiting = discount && busy;
-  const retry = availability === "error";
-
-  function check() {
-    setAvailability("checking");
-    void refresh().then(ok => setAvailability(ok ? "ready" : "error"));
-  }
-
-  useEffect(() => {
-    if (!opened) return;
-    const node = dialog.current!;
-    node.showModal();
-    const timer = window.setTimeout(() => setRevealed(true), reducedMotion() ? 0 : 1420);
-    return () => window.clearTimeout(timer);
-  }, [opened]);
-
-  function close() {
-    dialog.current?.close();
-    setOpened(false);
-    setRevealed(false);
-  }
-
-  return <>
-    <button type="button" className="noel-trigger" aria-label="打开圣诞礼物" aria-haspopup="dialog"
-      onClick={() => { setOpened(true); check(); }}>
-      <GiftFlight/>
-    </button>
-    {opened && createPortal(
-      <dialog ref={dialog} className="noel-dialog" aria-label="圣诞礼物"
-        onCancel={event => { event.preventDefault(); close(); }}
-        onClick={event => { if (event.target === event.currentTarget) close(); }}>
-        <div className="noel-stage">
-          <button aria-label="关闭礼物" className="noel-close" onClick={close}><X size={18}/></button>
-          <RevealArt/>
-          {revealed && <div className="noel-voucher" aria-live="polite">
-            <h2>ChatGPT Plus 成品账号</h2>
-            <p>独享 1 个月 · 全程质保</p>
-            {ready ? <>
-              <div className="noel-price"><span>¥</span>{Number(formatMoney(total))}
-                {discount && <s>¥{Number(formatMoney(price))}</s>}
-              </div>
-              <p className="noel-count">{remaining === 0 ? christmasGift.soldOut :
-                waiting ? "名额正在支付或核款中，请稍后再试" : discount ? `限量 ${christmasGift.limit} 份` : "当前已享店内优惠价"}</p>
-            </> : <p className="noel-loading">{retry ? "暂时无法核对名额，请重试" : "正在核对名额…"}</p>}
-            <button className="noel-claim" disabled={!ready && !retry} onClick={() => {
-              if (retry || waiting) return check();
-              close();
-              onCheckout(discount);
-            }}>
-              {retry || waiting ? "重新查询" : !ready ? "查询中…" : discount ? "领取优惠" : "按当前价下单"} <ArrowRight size={18}/>
-            </button>
-            <button className="noel-partner-claim" type="button" onClick={onPartnerGift}>🎁 标准合伙人限时免费开通</button>
-            {ready && discount && <small>每个邮箱限一份，核实收款后计入</small>}
-          </div>}
-        </div>
-      </dialog>, document.body)}
-  </>;
+// Keep the original opening effect in the checkout header, without a second claim screen.
+export function GiftArt({ kind }: { kind: GiftKind }) {
+  return <span className="noel-art" aria-hidden="true">
+    <Image src={assets + "box.webp"} width={126} height={123} className="noel-box" alt="" loading="eager"/>
+    <Image src={assets + "lid.webp"} width={126} height={123} className="noel-lid" alt="" loading="eager"/>
+    <span className="noel-coin">
+      {kind === "partner" ? <Gem size={19}/> : <Image src={base + "openai-mark.svg"} width={20} height={20} alt="" loading="eager"/>}
+    </span>
+  </span>;
 }
