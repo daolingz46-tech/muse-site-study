@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import { preload } from "react-dom";
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CircleCheck, Clock3, Copy, Download, RefreshCw, ShoppingBag, X } from "lucide-react";
-import { SupportContact, type Contact } from "./SupportContact";
+import { SupportContact, SupportGroup, type Contact } from "./SupportContact";
 import { formatMoney, orderHandlingTime, supportQQ, type OrderDetails } from "./catalog";
 import { lookupStoreOrder, reportStorePayment } from "./store-api";
 
@@ -200,6 +200,7 @@ export function DeliveryNotice({ code, refLabel, title, message, children, summa
     <small>{refLabel ?? `订单码 ${code}`}</small>
     <p>{message}</p>
     {children}
+    <div className="muse-group-row"><strong>售后</strong><SupportGroup /></div>
     <button type="button" className="muse-report-button" onClick={() => ref.current?.close()}>我知道了</button>
   </dialog>;
 }
