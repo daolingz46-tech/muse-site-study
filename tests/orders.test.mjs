@@ -1772,9 +1772,15 @@ test("订单、收款核实和交付的数据库流程", async t => {
     assert.equal((await call("/api/orders/lookup",failed)).data.status,"processing");
     assert.equal((await call("/api/admin/send-delivery",{...payload,id:failed.id},session)).status,409);
     legacyMessages.push({id:"delivery-mail",direction:"sent",subject:`GPT Plus 代充 · 订单 ${failed.code}`,text:"已发货",date:Date.now(),canReply:false});
+    const original=await db.prepare("SELECT text,createdAt FROM delivery_history WHERE orderId=?").bind(failed.id).first();
+    const exact={direction:"sent",subject:failed.title+" · 订单 "+failed.code,text:original.text,date:original.createdAt};
+    legacyMessages.push({...exact,text:"other"},{...exact,direction:"received"},{...exact,date:original.createdAt-300000});
+    assert.equal((await call("/api/admin/reconcile-delivery",{id:failed.id},session)).data.reconciled,false);
+    legacyMessages.push(exact);
     const reconciled=await call("/api/admin/reconcile-delivery",{id:failed.id},session);
     assert.equal(reconciled.status,200);
     assert.equal(reconciled.data.reconciled,true);
+    legacyMessages.length=0;
     assert.equal((await call("/api/orders/lookup",failed)).data.status,"complete");
     assert.equal((await call("/api/admin/supplier-deliver",{id:failed.id},session)).status,409);
     assert.equal((await call("/api/admin/confirm-external-delivery",{id:failed.id,checked:true,note:"人工核查邮件完成"},session)).status,409);
@@ -1782,6 +1788,38 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const conflict=await create();await call("/api/admin/update",{id:conflict.id,action:"confirm"},session);
     await db.prepare("INSERT INTO supplier_fulfillment(orderId,state,updatedAt) VALUES(?,'purchase_unknown',?)").bind(conflict.id,Date.now()).run();
     assert.equal((await call("/api/admin/send-delivery",{...payload,id:conflict.id},session)).status,409);
+  });
+
+  await t.test("同一买家两笔独立付款，纠正错误邮箱后仅重试第二笔，双击不重复发货",async()=>{
+    await db.prepare("DELETE FROM rate_limits").run();
+    const email="delivery@example.com", typo="delivery@.example.com";
+    const create=email=>call("/api/orders",{product:"gpt",planId:"philippinesTopup",email,method:"alipay",acceptedTerms:true,requestId:randomUUID()});
+    for(const invalid of [typo,"buyer@example..com","buyer@-example.com"]) assert.equal((await create(invalid)).status,400);
+    const first=(await create(email)).data, second=(await create(email)).data;
+    for(const order of [first,second]) assert.equal((await call("/api/admin/update",{id:order.id,action:"confirm"},session)).status,200);
+    const send=(id,fields={})=>call("/api/admin/send-delivery",{id,freeText:true,card:"fixture-"+id,...fields},session);
+    assert.equal((await send(first.id)).status,200);
+    await db.prepare("UPDATE orders SET target=? WHERE id=?").bind(typo,second.id).run();
+    const attempt=randomUUID();
+    await db.prepare("INSERT INTO delivery_history(id,orderId,state,text,createdAt) VALUES(?,?,'unknown','fixture',?)").bind(attempt,second.id,Date.now()).run();
+    await db.prepare("INSERT INTO delivery_emails(orderId,status,createdAt) VALUES(?,'unknown',?)").bind(second.id,Date.now()).run();
+    const path="/api/admin/prepare-mail-retry", input={id:second.id,attempt,recipient:email,confirmNotSent:true};
+    const count=()=>sentMessages.filter(m=>m.to===email && m.purpose==="buyer_delivery").length;
+    const before=count();
+    assert.equal((await call(path,input)).status,401);
+    assert.equal((await call(path,{...input,confirmNotSent:false},session)).status,400);
+    assert.equal((await call(path,{...input,id:first.id},session)).status,409);
+    assert.equal((await call(path,input,session)).status,200);
+    assert.equal((await call(path,input,session)).status,409);
+    assert.equal((await send(second.id)).status,409);
+    assert.equal(count(),before);
+    const retry=()=>send(second.id,{retryAttempt:attempt,recipient:email});
+    assert.deepEqual((await Promise.all([retry(),retry()])).map(r=>r.status).sort(),[200,409]);
+    assert.equal(count(),before+1);
+    for (const order of [first,second]) {
+      const row=await db.prepare("SELECT o.status,o.target,d.sendCount FROM orders o JOIN delivery_emails d ON d.orderId=o.id WHERE o.id=?").bind(order.id).first();
+      assert.deepEqual([row.status,row.target,row.sendCount],["complete",email,1]);
+    }
   });
 
   await t.test("300 亿 Token 联系客户保留正文，旧邮件限定本单，核款后可确认且不重复发货",async()=>{

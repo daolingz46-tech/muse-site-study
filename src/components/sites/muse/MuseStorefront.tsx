@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X, Headset, ArrowUp } from "lucide-react";
 import { customerOrderStatus, DeliveryContents, DeliveryNotice, orderDeliveryText, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
+import { validDeliveryAddress } from "@/lib/delivery-address";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, storeName, supportQQ, tokenPlans, tokenTerms, token30Terms } from "./catalog";
 import { createStoreOrder, fetchVibePayProductStatus, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary, type VibePayProductStatus } from "./store-api";
@@ -1015,8 +1016,8 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
       document.getElementById("muse-invite-code")?.focus();
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError("请输入有效的收件邮箱");
+    if (!validDeliveryAddress(email.trim())) {
+      setError("收件邮箱格式有误，请检查 @ 后的域名和小数点");
       return;
     }
     if (!accepted) {
