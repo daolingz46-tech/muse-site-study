@@ -3097,6 +3097,13 @@ async function reconcileUnknownDelivery(env: Env, order: Row): Promise<boolean> 
   return result[2].meta.changes > 0;
 }
 
+async function reconcileRecentUnknownDeliveries(env: Env) {
+  const rows = await env.DB.prepare(`SELECT o.* FROM orders o JOIN delivery_emails e ON e.orderId=o.id
+    WHERE o.status='processing' AND e.status='unknown' AND o.updatedAt>? ORDER BY o.updatedAt DESC LIMIT 20`)
+    .bind(Date.now() - 7 * 86400000).all<Row>();
+  await Promise.all(rows.results.map(order => reconcileUnknownDelivery(env, order).catch(() => false)));
+}
+
 // Missing rules can only be closed as a verified refund. There is no ledger entry to reverse.
 const unconfiguredRefund = `a.ruleVersion=0 AND a.commissionCents=0 AND o.paidAt IS NOT NULL
   AND o.status IN ('processing','complete')
@@ -4700,6 +4707,7 @@ const worker = {
     await Promise.all([
       sendSecurityPushes(env).catch(() => console.error("security_queue_failed")),
       (async () => {
+        await reconcileRecentUnknownDeliveries(env).catch(() => console.error("delivery_reconcile_failed"));
         await syncPendingVibePayOrders(env,ctx).catch(() => console.error("vibe_pay_scheduled_sync_failed"));
         await retryVibePayInventoryDeliveries(env,ctx).catch(() => console.error("vibepay_inventory_retry_failed"));
         await Promise.all([
