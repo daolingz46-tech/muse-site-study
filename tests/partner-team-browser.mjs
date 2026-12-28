@@ -44,7 +44,7 @@ try {
         return send({members,rules,products:[product,...Array.from({length:12},(_,i)=>({...product,productKey:"demo"+i,name:"演示商品"+i}))]});
       }
       if(path==="estimates")return send({items:[{productKey:"test",priceCents:9000,cents:role==="member"?569:1138,source:"quote",rule:{mode:"percent",value:role==="member"?5000:6000}}]});
-      if(path==="prices")return send({items:[{...product,category:"测试",...(role==="member"?{splitBps:5000}:{rateBps:6000}),commissionCents:null}]});
+      if(path==="prices")return send({items:[{...product,category:"测试",...(role==="member"?{splitBps:5000,takeHomeCents:569}:{rateBps:6000,takeHomeCents:1138}),commissionCents:null}]});
       if(path==="orders")return send({orders:[{title:"测试商品",status:"complete",code:"test",createdAt:Date.now(),commissionState:"matured",ruleVersion:1,splitMode:"percent",splitValue:5000,
         ...role==="member"?{commissionCents:569}:{commissionCents:1138,memberId:"member",memberName:"代理乙",memberCents:569}}]});
       if(path==="balance")return send({hasHold:false,availableCents:0,pendingCents:0,reservedCents:0,paidCents:0,debtCents:0,reserveShortfallCents:0});
@@ -66,7 +66,7 @@ try {
     if(role==="member"){
       await page.getByRole("link",{name:"商品佣金"}).click();
       await expect(page.locator("#agent-catalog")).toContainText("一级佣金的 50%");
-      await expect(page.locator(".agent-estimate")).toHaveCount(0);
+      await expect(page.locator(".agent-estimate strong")).toHaveText("¥5.69");
       await expect(page.locator("#agent-catalog")).toContainText("QQ 3557785836");
       await expect(page.locator("#agent-catalog")).not.toContainText("11.38");
       await expect(page.locator("#agent-team,#agent-settlement")).toHaveCount(0);
@@ -117,8 +117,8 @@ try {
       await page.getByRole("link",{name:"商品佣金"}).click();
       const catalog=page.locator("#agent-catalog");
       await expect(catalog).toContainText("毛利的 60%");
-      await expect(catalog.locator(".agent-estimate,.catalog-price")).toHaveCount(0);
-      await expect(catalog).not.toContainText(/我能赚|预估|¥/);
+      await expect(catalog.locator(".agent-estimate strong")).toHaveText("¥11.38");
+      await expect(catalog.locator(".catalog-price")).toContainText("¥90.00");
       await catalog.getByRole("button",{name:"复制QQ 3557785836"}).click();
       await expect(catalog).toContainText("已复制");
       await page.getByRole("link",{name:"二级代理"}).click();
@@ -134,8 +134,11 @@ try {
       await page.getByText("我已保存，隐藏密码").click();
       await expect(page.locator(".team-issued")).toHaveCount(0);
     }
+    await page.getByRole("link",{name:"商品佣金"}).click();
     for(const width of [390,1440]){
       await page.setViewportSize({width,height:844});
+      await expect(page.locator(width===390?".catalog-mobile-label":".catalog-list thead th:last-child")).toHaveText("预计到手");
+      await expect(page.locator(".agent-estimate strong")).toBeVisible();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }
     expect(requests).not.toContain("estimates");
