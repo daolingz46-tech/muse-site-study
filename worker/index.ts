@@ -12,7 +12,7 @@ import { isSiteSkin, type SkinSetting } from "../src/lib/site-skin";
 import { hongyun, HongyunError } from "./hongyun";
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit, token30, token30Key, token30Title } from "../src/lib/products";
-import type { EarningsEstimate, StockStatus } from "../src/lib/agent-earnings";
+import { memberShare, type ShareMode, type EarningsEstimate, type StockStatus } from "../src/lib/agent-earnings";
 import { secureResponse } from "./security-headers";
 import {linkCheckoutTraffic, orderTraffic, recordTraffic, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
@@ -21,7 +21,8 @@ import { displaySection } from "../src/lib/catalog-order";
 import { orderedTabs, storeTabs } from "../src/lib/store-tabs";
 import { queueStandardBonus, reverseBonusStatements } from "./partner-bonus";
 import { activateMembership, apiMembershipAvailable, membershipAvailable } from "./paid-partners";
-import { partnerMemberships, partnerUpgradePlans, christmasGift, christmasPartnerGift, codexPhone, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
+import { validDeliveryAddress } from "../src/lib/delivery-address";
+import { partnerMemberships, partnerUpgradePlans, christmasGift, christmasPartnerGift, codexPhone, geminiPaymentKey, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { cleanInstructions, deliveryEmail } from "./delivery-email";
@@ -628,16 +629,29 @@ async function checkoutPrice(db: Env["DB"], key: string) {
     LIMIT 1`).bind(key,Date.now(),key).first<{priceCents:number;promo:number|null}>();
 }
 
+// Keep the old payment identifiers only on historical receipts. Neither standard
+// signup nor the free holiday gift should trigger a price lookup or a cashier.
+function paidProducts(env: Env) {
+  const products = vibePayProductsMap(env);
+  delete products[christmasPartnerGift.paymentKey];
+  if (christmasPartnerGift.priceCents === 0) delete products[christmasPartnerGift.planId];
+  return products;
+}
+
 async function effectiveVibePayUnitPriceCents(env: Env, productKey: string): Promise<number | null> {
   const override = await checkoutPrice(env.DB,productKey);
   if (override) return override.priceCents;
   if (productKey === "museWarranty") return accountPriceCents;
   const membership = [...partnerMemberships, ...partnerUpgradePlans].find(plan => plan.id === productKey);
   if (membership) return membership.priceCents;
-  if (productKey === christmasPartnerGift.paymentKey) return christmasPartnerGift.priceCents;
   if (productKey === museOld.id) return museOld.priceCents;
   if (productKey === muse310.id) return muse310.priceCents;
+  const tokenPrice = tokenPlans.find(plan => `token:${plan.label}` === productKey)?.amountCents;
+  if (tokenPrice !== undefined) return tokenPrice;
   if (productKey === codexPhone.id) return codexPhone.priceCents;
+  if (productKey === geminiPro.id) return (await getGeminiOffer(env.DB, Date.now())).earlyRemaining > 0 ? geminiPro.earlyPriceCents : geminiPro.regularPriceCents;
+  if (productKey === "geminiPro3mEarly") return geminiPro.earlyPriceCents;
+  if (productKey === "geminiPro3mRegular") return geminiPro.regularPriceCents;
   if (Object.hasOwn(GPT_SUPPLIER_PRODUCTS, productKey)) {
     return GPT_SUPPLIER_PRODUCTS[productKey as keyof typeof GPT_SUPPLIER_PRODUCTS].priceCents;
   }
@@ -916,15 +930,6 @@ async function giftAvailability(db: Env["DB"]) {
     giftBusy: counts.active >= christmasGift.limit && counts.paid < christmasGift.limit,
   };
 }
-async function partnerGiftAvailability(db: Env["DB"]) {
-  const counts = await db.prepare(`SELECT COUNT(paidAt) AS paid, COUNT(*) AS active FROM orders WHERE ${activePartnerGift}`)
-    .bind(Date.now()).first<{paid: number; active: number}>();
-  if (!counts) throw new HttpError(503, "暂时无法查询圣诞礼物名额");
-  return {
-    giftRemaining: Math.max(0, christmasPartnerGift.limit - counts.paid),
-    giftBusy: counts.active >= christmasPartnerGift.limit && counts.paid < christmasPartnerGift.limit,
-  };
-}
 
 async function createOrder(env: Env, request: Request, input: Record<string, unknown>, ctx: ExecutionContextLike,
   upgrade?: {agentId:string; plan:typeof partnerUpgradePlans[number]}) {
@@ -937,14 +942,13 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     throw new HttpError(400, `购买数量须为 1 至 ${maxOrderQuantity} 份`);
   }
   const gift = input.christmasGift === true;
-  const partnerGift = input.partnerGift === true;
   if (gift && (input.product !== "gpt" || input.planId !== christmasGift.planId || quantity !== 1 ||
     input.expectedUnitPriceCents !== christmasGift.priceCents)) {
     throw new HttpError(400, "圣诞优惠仅限一份 ChatGPT Plus 成品账号，请重新打开礼物。");
   }
-  if (partnerGift && (input.product !== "partner" || input.planId !== christmasPartnerGift.planId || quantity !== 1 ||
-    input.expectedUnitPriceCents !== christmasPartnerGift.priceCents)) {
-    throw new HttpError(400, "圣诞合伙人礼物仅限标准版，请重新打开礼物。");
+  // A cached page may still send the retired paid offer. Never start a cashier for it.
+  if (input.partnerGift === true || (input.product === "partner" && input.planId === christmasPartnerGift.planId && christmasPartnerGift.priceCents === 0)) {
+    throw new HttpError(400, "标准合伙人现已免费，请刷新后验证邮箱开通，无需付款。");
   }
   const gemini = input.product === "gpt" && input.planId === geminiPro.id;
   let title: string, amount: number, target: string;
@@ -993,7 +997,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   }
   else if (input.product === "partner") {
     const plan = partnerMemberships.find(item => item.id === input.planId);
-    if (!plan || quantity !== 1 || input.method !== "alipay" || input.expectedUnitPriceCents !== (partnerGift ? christmasPartnerGift.priceCents : plan.priceCents))
+    if (!plan || !plan.priceCents || quantity !== 1 || input.method !== "alipay" || input.expectedUnitPriceCents !== plan.priceCents)
       throw new HttpError(400, "请重新确认合伙人等级和金额，每个邮箱限购一份，仅支持支付宝。");
     const applicant = str(input.applicant,60), channel = str(input.channel,12), intro = str(input.intro,120);
     if (plan.id.startsWith("api-")) apiPlan = plan;
@@ -1002,8 +1006,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       throw new HttpError(400,apiPlan ? "请补全称呼、店铺类型和店铺名称或网址。" : "请补全称呼、推广渠道和渠道名称或简介。");
     profile = {applicant,channel,intro};
     target = address(input.email);
-    title = plan.label + (partnerGift ? " · 圣诞礼物" : " · 永久有效");
-    amount = partnerGift ? christmasPartnerGift.priceCents : plan.priceCents;
+    title = plan.label + " · 永久有效";
+    amount = plan.priceCents;
   }
   else throw new HttpError(400, "商品不存在");
   const supplierPlan = input.product === "gpt" || input.product === "partner" ? String(input.planId) : input.product === "muse" ? (input.planId === museOld.id || input.planId === muse310.id ? input.planId : "museWarranty") : null;
@@ -1011,16 +1015,17 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const priceOverride = await checkoutPrice(env.DB,key);
   if (input.product === "partner" && priceOverride) throw new HttpError(409,"合伙人定价异常，请联系店主");
   const catalogAmount = priceOverride?.priceCents ?? amount;
-  const unitAmount = gift ? christmasGift.priceCents : partnerGift ? christmasPartnerGift.priceCents : catalogAmount;
+  const unitAmount = gift ? christmasGift.priceCents : catalogAmount;
   amount = unitAmount * quantity;
   const contactEmail = input.product === "muse-token" && input.email ? str(input.email, 254) : "";
-  if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) throw new HttpError(400, "请填写有效邮箱");
+  const deliveryAddress = input.product === "muse-token" ? contactEmail : target;
+  if (deliveryAddress && !validDeliveryAddress(deliveryAddress)) throw new HttpError(400, "收件邮箱格式有误，请检查 @ 后的域名和小数点。");
   const requestHash = await hash(requestId), token = await hash(`order-lookup:${requestId}`);
   const inputHash = upgrade ? await hash(JSON.stringify([upgrade.agentId,upgrade.plan.id,amount,target])) : profile ? await hash(JSON.stringify([input.product,title,amount,target,input.method,profile]))
     : await hash(JSON.stringify(contactEmail ? [input.product, title, amount, target, input.method, contactEmail] : [input.product, title, amount, target, input.method]));
   const legacyInputHash = input.product === "muse" ? await hash(JSON.stringify([input.product, "Muse AI · 成品账号", amount, target, input.method])) : "";
   const matchesInput = async (row: Row) => {
-    if (row.quantity !== quantity || Boolean(row.christmasGift) !== gift || Boolean(row.partnerGift) !== partnerGift) return false;
+    if (row.quantity !== quantity || Boolean(row.christmasGift) !== gift || row.partnerGift) return false;
     const originalAmount = row.amountCents - (row.paymentTailCents ?? 0);
     if ((row.supplierPlan === museOld.id) !== (input.product === "muse" && input.planId === museOld.id)) return false;
     if (profile || upgrade) return row.inputHash === inputHash;
@@ -1052,7 +1057,6 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const supply=await env.DB.prepare("SELECT unitCents,upstream,fixedCost FROM product_supply WHERE productKey=?").bind(key).first<Supply>();
   const supplierProvider = ((supplierPlan!=="museWarranty" || upstreamOn(key,supply)) && leadxusProduct(supplierPlan)) || (input.product === "muse-token" && input.planId === "300") ? "leadxus" : null;
   await limit(env, request, "create", 20, 3600);
-  if (partnerGift) await limit(env,request,"partner-gift",3,900);
   await expire(env);
   const now = Date.now(), id = `M${crypto.randomUUID().replaceAll("-", "")}`;
   let vibePaySession: {
@@ -1063,18 +1067,18 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     purchaseQrCode: string | null;
   } | null = null;
   // The ordinary Plus payment link is priced independently. Gifts use the unique four-digit payment remark.
-  const paymentProductKey = partnerGift ? christmasPartnerGift.paymentKey : supplierPlan;
+  const paymentProductKey = key === geminiPro.id ? geminiPaymentKey(unitAmount) : key;
   const mappedOutProductId = paymentProductKey && !gift ? vibePayOutProductIdForKey(env, paymentProductKey) : null;
   // Recheck the current tier and competing orders inside the serialized order insert.
   const availability = upgrade ? `EXISTS (
     SELECT 1 FROM paid_partners p JOIN active_agent_links a ON a.id=p.agentId
     JOIN agent_email e ON e.agentId=a.id JOIN agent_credentials c ON c.agentId=a.id AND c.salt=e.salt
-    WHERE a.id=? AND a.isPartner=1 AND a.partnerId IS NULL AND p.tier=? AND e.email=? AND e.verified=1
+    WHERE a.id=? AND a.isPartner=1 AND a.partnerId IS NULL AND p.tier=? AND p.rateBps<? AND e.email=? AND e.verified=1
   ) AND NOT EXISTS (
     SELECT 1 FROM partner_upgrades u JOIN orders o ON o.id=u.orderId
     WHERE u.agentId=? AND (o.status IN ('reported','processing') OR (o.status='pending' AND o.expiresAt>?))
   )` : apiPlan ? apiMembershipAvailable : membershipAvailable;
-  const partnerArgs = upgrade ? [upgrade.agentId,upgrade.plan.fromTier,target,upgrade.agentId,now] : apiPlan ? [target,now] : [target, target, target, now];
+  const partnerArgs = upgrade ? [upgrade.agentId,upgrade.plan.fromTier,upgrade.plan.shareBps,target,upgrade.agentId,now] : apiPlan ? [target,now] : [target, target, target, now];
   const partnerBusy = upgradePlan ? "档位已变更或已有升级订单，请刷新工作台查看。" : apiPlan ? "该邮箱已有 API 合伙人资格或待支付订单，请先查单或联系店主。" : "该邮箱已开通或有待付款订单。每个邮箱仅限首次开通一次，请在代理工作台升级或先查单。";
   if (input.product === "partner") {
     if (!await env.DB.prepare("SELECT 1 WHERE " + availability).bind(...partnerArgs).first())
@@ -1086,7 +1090,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   if (
     vibePayConfigured(env) &&
     input.method === "alipay" &&
-    (input.product === "gpt" || input.product === "muse" || input.product === "partner") &&
+    (input.product === "gpt" || input.product === "muse" || input.product === "muse-token" || input.product === "partner") &&
     mappedOutProductId &&
     quantity === 1
   ) {
@@ -1156,7 +1160,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     const productKey = input.product === "muse" ? (supplierPlan === museOld.id || supplierPlan === muse310.id ? supplierPlan : "museAccount") : `${input.product}:${input.planId}`;
     const insert = "INSERT OR IGNORE INTO orders(id,requestHash,inputHash,tokenHash,code,product,title,amountCents,target,method,createdAt,expiresAt,updatedAt,supplierPlan,contactEmail,customGoodsNo,customInstructions,supplierProvider,quantity,paymentTailCents,christmasGift,partnerGift)";
     const placeholders = "?,?,?,?,?,?,?,?+tail,?,?,?,?,?,?,?,?,?,?,?," + (exactPayment ? "tail" : "NULL") + ",?,?";
-    const values = [id, requestHash, inputHash, await hash(token), code, input.product, title, amount, target, input.method, now, now + 15 * 60000, now, supplierPlan, contactEmail || null, custom?.goodsNo || null, custom?.instructions || null, supplierProvider, quantity, gift ? 1 : null, partnerGift ? 1 : null];
+    const values = [id, requestHash, inputHash, await hash(token), code, input.product, title, amount, target, input.method, now, now + 15 * 60000, now, supplierPlan, contactEmail || null, custom?.goodsNo || null, custom?.instructions || null, supplierProvider, quantity, gift ? 1 : null, null];
     // Check inside the insert so an already-open checkout cannot bypass a new hold.
     let saleOpen = `NOT EXISTS (SELECT 1 FROM product_sale_holds WHERE productKey=?)
       AND (SELECT priceCents FROM product_promotions WHERE productKey=? AND endsAt>?) IS ?`;
@@ -1174,10 +1178,6 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       saleOpen += ` AND ${giftSlot}
         AND COALESCE(?, (SELECT priceCents FROM product_price_overrides WHERE productKey=?), ?) > ?`;
       saleArgs.push(...slotArgs(Date.now(), id, target), priceOverride?.promo ?? null, key, GPT_SUPPLIER_PRODUCTS.vietnamPlus30.priceCents, unitAmount);
-    }
-    if (partnerGift) {
-      saleOpen += ` AND ${partnerGiftSlot}`;
-      saleArgs.push(...partnerGiftSlotArgs(Date.now(), id, target));
     }
     const orderInsert = gemini && !priceOverride
       ? env.DB.prepare(geminiOfferQuery + insert + " SELECT " + placeholders + " FROM gemini_offer CROSS JOIN " + candidates + " WHERE (places>=?)=? AND " + saleOpen + " AND " + available).bind(now, "", ...values, quantity, Number(amount === geminiPro.earlyPriceCents * quantity), ...saleArgs, ...matchArgs)
@@ -1244,14 +1244,6 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
       if (duplicate) throw new HttpError(409, "此邮箱已经下过圣诞特价单，请在订单中查看。");
       if (((await checkoutPrice(env.DB,key))?.priceCents ?? Infinity) <= unitAmount)
         throw new HttpError(409, "商品价格已更新，请重新打开礼物。");
-    }
-    if (partnerGift) {
-      const availability = await partnerGiftAvailability(env.DB);
-      if (availability.giftRemaining === 0) throw new HttpError(409, christmasPartnerGift.soldOut);
-      if (availability.giftBusy) throw new HttpError(409, "名额正在支付或核款中，请稍后重试。");
-      const duplicate = await env.DB.prepare(`SELECT 1 FROM orders WHERE ${activePartnerGift} AND lower(target)=lower(?)`)
-        .bind(Date.now(),target).first();
-      if (duplicate) throw new HttpError(409, "此邮箱已经下过圣诞合伙人特价单，请在代理工作台查看。");
     }
     if (gemini && !priceOverride) {
       const offer = await getGeminiOffer(env.DB, now);
@@ -1424,18 +1416,32 @@ async function agentQuoteCents(env:Env,key:string,policy:Supply|undefined) {
   } catch { return undefined; }
 }
 
+// Same precedence as order attribution: membership, product rate, then fixed commission.
+async function payeeCatalog(db:Env["DB"],payeeId:string) {
+  const [products,membership,rates,rules]=await Promise.all([
+    agentProducts(db),
+    db.prepare("SELECT rateBps FROM paid_partners WHERE agentId=?").bind(payeeId).first<{rateBps:number}>(),
+    db.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?").bind(payeeId).all<{productKey:string;rateBps:number}>(),
+    db.prepare("SELECT productKey,amountCents FROM agent_commission_rules").all<{productKey:string;amountCents:number}>(),
+  ]);
+  return products.map(p=>{
+    const rate=membership ?? rates.results.find(r=>r.productKey===p.productKey);
+    const rule=rules.results.find(r=>r.productKey===p.productKey);
+    return {...p,rateBps:rate?.rateBps,commissionCents:rate ? null : rule?.amountCents ?? null};
+  });
+}
+
 async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null;isPartner:number}, includeStock:boolean) {
-  const products = await agentProducts(env.DB);
-  // Keep stock refresh working for old clients without exposing cost-derived amounts.
+  // Legacy refresh remains stock-only for both team roles.
   if (agent.isPartner || agent.partnerId) {
-    return products.map(({productKey,stockStatus})=>({productKey,stockStatus:includeStock?stockStatus:undefined}));
+    return (await agentProducts(env.DB)).map(({productKey,stockStatus})=>({productKey,stockStatus:includeStock?stockStatus:undefined}));
   }
-  const policies=await supplyMap(env);
-  const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?")
-    .bind(agent.id).all<{productKey:string;rateBps:number}>();
-  const defaults = await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules")
-    .all<{productKey:string;amountCents:number}>();
-  const history = await env.DB.prepare(`WITH recent AS (
+  return estimatePools(env,await payeeCatalog(env.DB,agent.id),includeStock,true);
+}
+
+async function estimatePools(env:Env,products:Awaited<ReturnType<typeof payeeCatalog>>,includeStock:boolean,allowQuotes:boolean) {
+  const policies=supplyMap(env);
+  const history = env.DB.prepare(`WITH recent AS (
     SELECT CASE WHEN o.product='muse-token' THEN o.title ELSE o.supplierPlan END AS plan,
       ROUND(c.costCents*1.0/o.quantity) AS cents,
       ROW_NUMBER() OVER (PARTITION BY o.product,CASE WHEN o.product='muse-token' THEN o.title ELSE o.supplierPlan END
@@ -1446,43 +1452,42 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null;
       AND (o.supplierPlan IS NOT 'muse310' OR c.source='manual')
       AND NOT EXISTS (SELECT 1 FROM commission_controls cc WHERE cc.orderId=o.id AND cc.state IN ('hold','refunded'))
   ) SELECT plan,cents FROM recent WHERE rn=1`).all<{plan:string;cents:number}>();
-  const stock = await env.DB.prepare(`SELECT product,COUNT(*) AS n,COUNT(costCents) AS priced,MIN(costCents) AS low,MAX(costCents) AS high FROM current_inventory
+  const stock = env.DB.prepare(`SELECT product,COUNT(*) AS n,COUNT(costCents) AS priced,MIN(costCents) AS low,MAX(costCents) AS high FROM current_inventory
     WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product`).all<{product:string;n:number;priced:number;low:number|null;high:number|null}>();
 
+  const [supply,recent,inventory]=await Promise.all([policies,history,stock]);
   return Promise.all(products.map(async (product):Promise<EarningsEstimate>=>{
-    const {productKey,priceCents,name}=product;
-    const rate=rates.results.find(r=>r.productKey===productKey);
-    let pool=defaults.results.find(r=>r.productKey===productKey)?.amountCents;
-    const rule:EarningsEstimate["rule"]=rate ? {mode:"percent",value:rate.rateBps} : pool!=null ? {mode:"fixed",value:pool} : undefined;
+    const {productKey,priceCents,name,rateBps}=product;
+    let pool=product.commissionCents;
+    const rule:EarningsEstimate["rule"]=rateBps!=null ? {mode:"percent",value:rateBps} : pool!=null ? {mode:"fixed",value:pool} : undefined;
     const key=agentSupplyKey(productKey,name);
-    const policy=policies.get(key);
+    const policy=supply.get(key);
     const keys=catalogStockKeys(key);
-    const batches=stock.results.filter(s=>keys.includes(s.product));
+    const batches=inventory.results.filter(s=>keys.includes(s.product));
     const count=batches.reduce((n,b)=>n+b.n,0);
     const provisional=policy?.unitCents;
     const base={productKey,priceCents,rule,stockStatus:includeStock?product.stockStatus:undefined};
     const missing=(reason:EarningsEstimate["reason"]):EarningsEstimate=>({...base,cents:null,source:"missing",reason});
     if (!rule) return missing("unset");
-    if (!rate && pool==null) return missing("upstream");
     let source:EarningsEstimate["source"]="fixed";
-    if (rate?.rateBps===0) pool=0;
-    else if (rate) {
+    if (rateBps===0) pool=0;
+    else if (rateBps!=null) {
       const plan=productKey===museOld.id?museOld.id:productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
       const missingCount=batches.reduce((n,b)=>n+b.n-b.priced,0);
       const unit=batches[0]?.low;
       const uniform=!missingCount && unit!=null && batches.every(b=>b.low===unit && b.high===unit);
       let cost=provisional ?? (uniform ? unit : undefined);
       source=provisional==null ? "stock" : policy?.fixedCost ? "manual" : "provisional";
-      if (!count && cost==null) {
+      if (allowQuotes && !count && cost==null) {
         cost=await agentQuoteCents(env,key,policy);
         if (cost!=null) source="quote";
       }
       if (!count && cost==null && plan!=="museWarranty" && upstreamOn(key,policy)) {
-        cost=history.results.find(r=>r.plan===plan)?.cents;
+        cost=recent.results.find(r=>r.plan===plan)?.cents;
         source="history";
       }
       if (cost==null) return missing("cost");
-      pool=Math.floor((Math.max(0,priceCents-cost)*rate.rateBps+5000)/10000);
+      pool=Math.floor((Math.max(0,priceCents-cost)*rateBps+5000)/10000);
     }
     if (pool==null || pool>priceCents) return missing("review");
     return {...base,source,cents:pool};
@@ -1571,8 +1576,8 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   const bindingRequired = env.AGENT_SMS_ENABLED === "true" && !agent.phoneBound && !agent.emailBound;
   if (path === "/api/agent/me" && request.method === "GET") {
     const support = bindingRequired ? null : await env.DB.prepare("SELECT wechat,qq,qrKey FROM agent_support WHERE agentId=?").bind(agent.id).first();
-    const paid = agent.isPartner ? await env.DB.prepare("SELECT tier,rateBps FROM paid_partners WHERE agentId=?").bind(agent.id).first() : null;
-    const upgradePlans = paid && !agent.partnerId ? partnerUpgradePlans.filter(plan=>plan.fromTier===paid.tier)
+    const paid = agent.isPartner ? await env.DB.prepare("SELECT tier,rateBps FROM paid_partners WHERE agentId=?").bind(agent.id).first<{tier:string;rateBps:number}>() : null;
+    const upgradePlans = paid && !agent.partnerId ? partnerUpgradePlans.filter(plan=>plan.fromTier===paid.tier && plan.shareBps>paid.rateBps)
       .map(plan=>({id:plan.id,configured:vibePayConfigured(env) && !!vibePayOutProductIdForKey(env,plan.id)})) : [];
     const pendingUpgrade = upgradePlans.length && !bindingRequired ? await env.DB.prepare(`
       SELECT o.id FROM partner_upgrades u JOIN orders o ON o.id=u.orderId WHERE u.agentId=?
@@ -1770,24 +1775,23 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   }
 
   if (path === "/api/agent/prices" && request.method === "GET") {
-    if (agent.partnerId) {
-      const rules=await env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")
-        .bind(agent.id).all<{productKey:string;mode:string;value:number}>();
-      const items=(await agentProducts(env.DB)).map(p=>{
-        const rule=rules.results.find(r=>r.productKey===p.productKey);
-        return {...p,commissionCents:rule?.mode==="fixed"?rule.value:null,splitBps:rule?.mode==="percent"?rule.value:null};
-      });
-      return json({agentId:agent.id,items},200,{"Cache-Control":"no-store"});
-    }
-    const membership = await env.DB.prepare("SELECT rateBps FROM paid_partners WHERE agentId=?").bind(agent.id).first<{rateBps:number}>();
-    const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?").bind(agent.id).all<{productKey:string;rateBps:number}>();
-    const rules = await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules").all<{productKey:string;amountCents:number}>();
-    const items = (await agentProducts(env.DB)).map(p => {
-      const rate = membership ?? rates.results.find(r => r.productKey === p.productKey);
-      const rule = rules.results.find(r => r.productKey === p.productKey);
-      return {...p, rateBps:rate?.rateBps, commissionCents:rate ? null : rule?.amountCents ?? null};
+    const [catalog,splits]=await Promise.all([
+      payeeCatalog(env.DB,agent.partnerId ?? agent.id),
+      agent.partnerId ? env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")
+        .bind(agent.id).all<{productKey:string;mode:ShareMode;value:number}>() : null,
+    ]);
+    // The ten-second refresh never calls suppliers. Only send the viewer's own amount.
+    const pools=agent.isPartner || agent.partnerId ? await estimatePools(env,catalog,false,false) : null;
+    const items=catalog.map(({rateBps,commissionCents,...product},i)=>{
+      const pool=pools?.[i];
+      if (!splits) return {...product,rateBps,commissionCents,takeHomeCents:pool?.cents,pendingReason:pool?.reason};
+      const split=splits.results.find(r=>r.productKey===product.productKey);
+      const pendingReason=!split ? "unset" : pool?.reason==="unset" ? "upstream" : pool?.reason;
+      const takeHomeCents=split && pool?.cents!=null ? memberShare(pool.cents,split.mode,split.value) : null;
+      return {...product,commissionCents:split?.mode==="fixed"?split.value:null,
+        splitBps:split?.mode==="percent"?split.value:null,pendingReason,takeHomeCents};
     });
-    return json({agentId:agent.id,items},200,{"Cache-Control":"no-store"});
+    return json({agentId:agent.id,items},200,{"Cache-Control":"private,no-store"});
   }
   if (path === "/api/agent/orders" && request.method === "GET") {
     const fields=agent.partnerId
@@ -2074,7 +2078,7 @@ async function saveManualTemplate(env: Env, input: Record<string,unknown>) {
   return json({template:{title,blocks,updatedAt,enabled:input.enabled}});
 }
 
-async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?: ExecutionContextLike) {
+async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?: ExecutionContextLike, owner = false) {
   const id = str(input.id, 64), card = str(input.card, 4000);
   const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first<Row>();
   if (!order) throw new HttpError(404, "未找到可邮件交付的订单");
@@ -2082,7 +2086,9 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?
   if (isToken30(order)) throw new HttpError(409, "30 亿兑换码请从专用库存发货");
   if (!order.paidAt || !["processing", "complete"].includes(order.status)) throw new HttpError(409, "请先核实收款");
   const recipient = order.product === "muse-token" ? order.contactEmail : order.target;
-  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) throw new HttpError(409, "订单没有可用的收件邮箱");
+  if (!recipient || !validDeliveryAddress(recipient)) throw new HttpError(409, "收件邮箱格式有误，请先修正邮箱。");
+  if (input.retryAttempt && (!owner || input.recipient !== recipient || order.status !== "processing"))
+    throw new HttpError(409, "请店主刷新订单，重新核对收件人。");
   const freeText = input.freeText === true && !input.goodsNo;
   const resend = order.status === "complete";
   if (resend && input.confirmResend !== true) throw new HttpError(409,"请确认这是给已交付订单补发邮件");
@@ -2144,7 +2150,16 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?
   if (plus && stockIds !== (input.stockIds ?? "")) throw new HttpError(409,"预留编号已变化，请重新打开订单核对");
   if (reserved.length && (reserved.length!==order.quantity || !Number.isSafeInteger(input.extraCost) || extra<0 || total>100000000))
     throw new HttpError(400,"请核对预留份数并填写本单代充总成本");
-  const claimed = resend && previous
+  const claimed = input.retryAttempt
+    ? await env.DB.prepare(`UPDATE delivery_emails SET status='sending',createdAt=? WHERE orderId=? AND status='retry'
+        AND ?=(SELECT id FROM delivery_history WHERE orderId=? AND state='not_sent' ORDER BY rowid DESC LIMIT 1)
+        AND EXISTS (SELECT 1 FROM orders WHERE id=? AND status='processing' AND paidAt IS NOT NULL
+          AND CASE WHEN product='muse-token' THEN contactEmail ELSE target END=?)
+        AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=?)
+        AND (?=0 OR COALESCE((SELECT group_concat(id,',') FROM
+          (SELECT id FROM plus_stock WHERE orderId=? AND usedAt IS NULL ORDER BY id)),'')=?)`)
+        .bind(Date.now(),id,str(input.retryAttempt,64),id,id,recipient,id,+plus,id,stockIds).run()
+    : resend && previous
     ? await env.DB.prepare("UPDATE delivery_emails SET status='sending' WHERE orderId=? AND status IN ('sent','external','unknown')").bind(order.id).run()
     : resend
       ? await env.DB.prepare("INSERT OR IGNORE INTO delivery_emails(orderId,status,createdAt) VALUES(?,'sending',?)").bind(order.id, Date.now()).run()
@@ -2159,9 +2174,13 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?
   await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sending',?)").bind(historyId, order.id, text, Date.now()).run();
   try { await sendEmail(env, `delivery:${order.id}:${crypto.randomUUID()}`, `${order.title} · 订单 ${order.code}`, html, text, recipient, files, "buyer_delivery"); }
   catch {
-    await env.DB.prepare("UPDATE delivery_history SET state='unknown' WHERE id=?").bind(historyId).run();
-    await env.DB.prepare("UPDATE delivery_emails SET status='unknown' WHERE orderId=? AND status='sending'").bind(order.id).run();
-    throw new HttpError(502, "发送结果未确认，已暂停重复发货。请先核查发件箱和客户收件情况");
+    await env.DB.batch([
+      env.DB.prepare("UPDATE delivery_history SET state='unknown' WHERE id=?").bind(historyId),
+      env.DB.prepare("UPDATE delivery_emails SET status='unknown' WHERE orderId=? AND status='sending'").bind(order.id),
+      env.DB.prepare("UPDATE orders SET updatedAt=? WHERE id=?").bind(Date.now(),id),
+    ]);
+    if (!resend && ctx) ctx.waitUntil(reconcileUnknownDelivery(env, order).catch(() => false));
+    throw new HttpError(502, "发信结果待核查，请先查看已发送邮件，再决定是否重试。");
   }
   const now = Date.now();
   await env.DB.batch([
@@ -3069,6 +3088,57 @@ async function customerThreads(env:Env,email:string) {
   return {messages:result.messages,mailError:undefined};
 }
 
+// Only one actor can move a particular delivery attempt out of review.
+// The attempt ID also rejects a stale window after a later attempt fails.
+async function resolveManualAttempt(env: Env, order: Row, attempt: string, result:
+  { sentAt: number } | { recipient: string }) {
+  const now = Date.now();
+  const sent = "sentAt" in result;
+  const original = order.product === "muse-token" ? order.contactEmail : order.target;
+  if (!original || !attempt || order.product === "partner") return false;
+  const [claimed] = await env.DB.batch([
+    env.DB.prepare(`UPDATE delivery_history SET state=? WHERE id=? AND orderId=? AND state='unknown'
+      AND EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=? AND status='unknown' AND sentAt IS NULL AND sendCount=0)
+      AND EXISTS (SELECT 1 FROM orders WHERE id=? AND paidAt IS NOT NULL AND status='processing'
+        AND completedAt IS NULL AND CASE WHEN product='muse-token' THEN contactEmail ELSE target END=?)
+      AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=?)
+      AND NOT EXISTS (SELECT 1 FROM delivery_history WHERE orderId=? AND id<>? AND state IN ('unknown','sending','sent','confirmed'))`)
+      .bind(sent ? "sent" : "not_sent",attempt,order.id,order.id,order.id,original,order.id,order.id,attempt),
+    env.DB.prepare("UPDATE delivery_emails SET status=?,sentAt=?,sendCount=sendCount+? WHERE orderId=? AND changes()=1")
+      .bind(sent ? "sent" : "retry",sent ? result.sentAt : null,Number(sent),order.id),
+    sent ? env.DB.prepare("UPDATE orders SET status='complete',stockIssue=0,completedAt=?,delivery=?,updatedAt=? WHERE id=? AND changes()=1")
+      .bind(result.sentAt,JSON.stringify({method:"email",sentAt:result.sentAt}),now,order.id)
+      : env.DB.prepare(`UPDATE orders SET ${order.product==="muse-token" ? "contactEmail" : "target"}=?,updatedAt=? WHERE id=? AND changes()=1`)
+        .bind(result.recipient,now,order.id),
+    env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,?,? WHERE changes()=1")
+      .bind(order.id,sent ? "email_reconciled" : original===result.recipient ? "email_retry_authorized" : "email_corrected_retry",now),
+  ]);
+  return claimed.meta.changes === 1;
+}
+
+async function reconcileUnknownDelivery(env: Env, order: Row): Promise<boolean> {
+  const recipient = order.product === "muse-token" ? order.contactEmail : order.target;
+  if (order.status !== "processing" || !recipient || !validDeliveryAddress(recipient)) return false;
+  const pending = await env.DB.prepare(`SELECT id,createdAt,text FROM delivery_history WHERE orderId=? AND state='unknown'
+    AND NOT EXISTS (SELECT 1 FROM plus_stock WHERE orderId=? AND usedAt IS NULL)
+    ORDER BY createdAt DESC LIMIT 1`).bind(order.id,order.id).first<{id:string;createdAt:number;text:string}>();
+  if (!pending || !pending.text || pending.text.length >= 8000) return false;
+  const mailbox = await customerThreads(env, recipient);
+  const plain = (s:string) => s.replace(/\r\n/g,"\n").trim();
+  const matches = mailbox.messages.filter(m => m.direction === "sent" && m.subject === `${order.title} · 订单 ${order.code}`
+    && typeof m.date === "number" && m.date >= pending.createdAt-1000 && m.date <= Math.min(Date.now()+1000,pending.createdAt+600000)
+    && typeof m.text === "string" && plain(m.text) === plain(pending.text));
+  if (matches.length !== 1) return false;
+  return resolveManualAttempt(env,order,pending.id,{sentAt:Number(matches[0].date)});
+}
+
+async function reconcileRecentUnknownDeliveries(env: Env) {
+  const rows = await env.DB.prepare(`SELECT o.* FROM orders o JOIN delivery_emails e ON e.orderId=o.id
+    WHERE o.status='processing' AND e.status='unknown' AND o.updatedAt>? ORDER BY o.updatedAt DESC LIMIT 20`)
+    .bind(Date.now() - 7 * 86400000).all<Row>();
+  await Promise.all(rows.results.map(order => reconcileUnknownDelivery(env, order).catch(() => false)));
+}
+
 // Missing rules can only be closed as a verified refund. There is no ledger entry to reverse.
 const unconfiguredRefund = `a.ruleVersion=0 AND a.commissionCents=0 AND o.paidAt IS NOT NULL
   AND o.status IN ('processing','complete')
@@ -3270,9 +3340,12 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
       ...p, provisionalUnitCents: policies.get(agentSupplyKey(p.productKey,p.name))?.unitCents,
     }));
     const paid = await env.DB.prepare(`SELECT p.agentId,p.tier,p.rateBps,
-      CASE WHEN o.product!='partner' THEN 'bonus' WHEN o.partnerGift=1 THEN 'christmas' ELSE 'paid' END AS source,
+      CASE WHEN p.orderId IS NULL AND p.agentId IN (
+        SELECT agentId FROM agent_audit WHERE action='membership_free' AND productKey='partner-basic-gift'
+      ) THEN 'christmasFree' WHEN p.orderId IS NULL THEN 'free' WHEN o.product!='partner' THEN 'bonus'
+        WHEN o.partnerGift=1 THEN 'christmas' ELSE 'paid' END AS source,
       EXISTS(SELECT 1 FROM agent_audit a WHERE a.agentId=p.agentId AND a.action='membership_bonus_reversed') AS reversed
-      FROM paid_partners p JOIN orders o ON o.id=p.orderId WHERE p.agentId NOT IN (SELECT agentId FROM agent_removals)`)
+      FROM paid_partners p LEFT JOIN orders o ON o.id=p.orderId WHERE p.agentId NOT IN (SELECT agentId FROM agent_removals)`)
       .all<{agentId:string;tier:string;rateBps:number;source:string;reversed:number}>();
     const memberships = new Map(paid.results.map(({agentId,...details})=>[agentId,details]));
     for (const member of paid.results) {
@@ -3706,6 +3779,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     const [rows, counts, summaries, business, supply, notes, revision, profit] = await env.DB.batch<Record<string, string | number | null>>([
       env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,partnerGift,
         CASE WHEN status='processing' AND ${owner ? 1 : 0} THEN (${canCancelConfirmation}) ELSE 0 END AS canCancelConfirmation,
+        (SELECT status FROM delivery_emails WHERE orderId=orders.id) AS manualMailStatus,
+        CASE WHEN status='processing' AND ${owner ? 1 : 0} THEN (SELECT id FROM delivery_history
+          WHERE orderId=orders.id AND state IN ('unknown','not_sent') ORDER BY rowid DESC LIMIT 1) END AS manualAttempt,
         (SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT reason FROM agent_self_orders WHERE orderId=orders.id) AS selfReason,(SELECT g.name FROM agent_self_orders so JOIN agents g ON g.id=so.promoterId WHERE so.orderId=orders.id) AS selfPromoter,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
       env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values),
       env.DB.prepare("SELECT COUNT(*) AS total, COUNT(CASE WHEN christmasGift=1 THEN paidAt END) AS gifts, COUNT(CASE WHEN partnerGift=1 THEN paidAt END) AS partnerGifts, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
@@ -4232,7 +4308,28 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     return sendSupplierTask(env, order, recipient, task,ctx);
   }
   if (path === "/api/admin/send-delivery" && request.method === "POST") {
-    return sendManualDelivery(env, await body(request),ctx);
+    return sendManualDelivery(env, await body(request),ctx,owner);
+  }
+  if (path === "/api/admin/prepare-mail-retry" && request.method === "POST") {
+    if (!owner) throw new HttpError(403,"仅店主可恢复手动发货");
+    const input=await body(request);
+    const order=await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(str(input.id,64)).first<Row>();
+    if (!order || !order.paidAt || order.status!=="processing" || isToken30(order)) throw new HttpError(409,"订单状态已变化，请刷新");
+    const original=order.product==="muse-token" ? order.contactEmail : order.target;
+    const recipient=str(input.recipient,254);
+    if (!original || input.confirmNotSent!==true || !validDeliveryAddress(recipient)
+      || (validDeliveryAddress(original) && original!==recipient)) throw new HttpError(400,"请确认未发出并核对收件邮箱");
+    if (!await resolveManualAttempt(env,order,str(input.attempt,64),{recipient}))
+      throw new HttpError(409,"发货状态已变化，请刷新核对");
+    return json({ok:true});
+  }
+  if (path === "/api/admin/reconcile-delivery" && request.method === "POST") {
+    if (!owner) throw new HttpError(403, "仅店主可核查发货记录");
+    const id = str((await body(request)).id, 64);
+    const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first<Row>();
+    if (!order) throw new HttpError(404, "未找到订单");
+    if (await reconcileUnknownDelivery(env, order)) return json({ ok: true, reconciled: true });
+    return json({ ok: true, reconciled: false, message: "发件箱中暂未找到匹配邮件，请稍后再核查" });
   }
   if (path === "/api/admin/confirm-external-delivery" && request.method === "POST") {
     const input = await body(request), id = str(input.id, 64), note = str(input.note, 500);
@@ -4253,7 +4350,7 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
   }
   if (path === "/api/admin/vibe-pay/check" && request.method === "POST") {
     const input = await body(request);
-    const productsMap = vibePayProductsMap(env);
+    const productsMap = paidProducts(env);
     if (!vibePayConfigured(env)) {
       return json({
         ok: true,
@@ -4421,7 +4518,7 @@ const worker = {
       }
       if (path === "/api/vibe-pay/product" && request.method === "GET") {
         await limit(env, request, "vibe-pay-product", 60, 60);
-        const productsMap = vibePayProductsMap(env);
+        const productsMap = paidProducts(env);
         const plans = url.searchParams.get("memberships");
         const entries = await Promise.all(
           Object.entries(productsMap).filter(([key])=>url.searchParams.get("scope")==="store" ?
@@ -4664,6 +4761,7 @@ const worker = {
     await Promise.all([
       sendSecurityPushes(env).catch(() => console.error("security_queue_failed")),
       (async () => {
+        await reconcileRecentUnknownDeliveries(env).catch(() => console.error("delivery_reconcile_failed"));
         await syncPendingVibePayOrders(env,ctx).catch(() => console.error("vibe_pay_scheduled_sync_failed"));
         await retryVibePayInventoryDeliveries(env,ctx).catch(() => console.error("vibepay_inventory_retry_failed"));
         await Promise.all([

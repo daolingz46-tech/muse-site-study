@@ -26,3 +26,32 @@ test("reconcile an already-applied inventory migration without modifying existin
     assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='commission_controls'").get());
   } finally { db.close(); }
 });
+
+test("partner pricing preserves all previous rates and supports orderless signups", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("PRAGMA foreign_keys=ON");
+    for(const file of readdirSync("migrations").filter(f=>f.endsWith(".sql") && f<"0079").sort())
+      db.exec(readFileSync("migrations/"+file,"utf8"));
+    const add = tier=>{
+      db.prepare("INSERT INTO agents(id,name,referralCode,status,createdAt) VALUES(?,?,?,'active',1)").run(tier,tier,tier);
+      db.prepare("INSERT INTO agent_partners VALUES(?,1)").run(tier);
+    };
+    for(const [tier,rate] of [["partner-basic",4000],["partner-pro",6000],["partner-max",8000]]){
+      add(tier);
+      db.prepare("INSERT INTO orders(id,requestHash,inputHash,tokenHash,code,activeCode,product,title,amountCents,target,method,createdAt,expiresAt,updatedAt) VALUES(?,?,'test','test',?,0,'partner',?,1,'test','alipay',1,2,1)").run(tier,tier,String(rate),tier);
+      db.prepare("INSERT INTO paid_partners VALUES(?,?,?,?,1)").run(tier,tier,tier,rate);
+    }
+    const accounts=()=>db.prepare("SELECT * FROM paid_partners ORDER BY agentId").all();
+    const previous=accounts();
+    db.exec(readFileSync("migrations/0079_partner_rates.sql","utf8"));
+    assert.deepEqual(accounts(),previous);
+    for(const id of ["free1","free2"]){
+      add(id);
+      db.prepare("INSERT INTO paid_partners VALUES(?,NULL,'partner-basic',2000,1)").run(id);
+    }
+    assert.equal(accounts().length,5);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+    assert.deepEqual(db.prepare("SELECT * FROM eligible_partner_bonuses").all(),[]);
+  } finally { db.close(); }
+});

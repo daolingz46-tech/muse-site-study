@@ -1276,6 +1276,10 @@ test("订单、收款核实和交付的数据库流程", async t => {
         const items=(await call("/api/agent/prices",undefined,auth)).data.items;
         const fresh=items.find(i=>i.productKey==="museAccount");
         const old=items.find(i=>i.productKey==="museOld");
+        if(auth===child.cookie) {
+          assert.equal(fresh.takeHomeCents,null);
+          assert.equal(fresh.pendingReason,"unset");
+        }
         assert.equal(fresh.priceCents,800);
         assert.match(fresh.name,/新号/);
         assert.equal(old.priceCents,1200);
@@ -1408,19 +1412,36 @@ test("订单、收款核实和交付的数据库流程", async t => {
       const ownerRate=(id,rateBps)=>call("/api/admin/agent-rate",{id,productKeys,rateBps},session);
       assert.equal((await ownerRate(member.id,4000)).status,403);
       assert.equal((await ownerRate(parent,null)).status,400);
-      await teamContext.test("店主可查暂定和手动成本，两级合伙人不能获取对应收益预估",async()=>{
+      await teamContext.test("两级代理按本人规则预估单件到手，不返回成本或上级佣金",async()=>{
         const productKey="gpt:philippinesTopup";
         const products=(await call("/api/admin/agents",undefined,session)).data.products;
         assert.equal(products.find(p=>p.productKey===productKey).provisionalUnitCents,10500);
         assert.equal((await manage({...rule,productKey,mode:"percent",value:2500})).status,200);
+        const takeHome=async auth=>{
+          const {data}=await call("/api/agent/prices",undefined,auth);
+          const item=data.items.find(p=>p.productKey===productKey);
+          assert.doesNotMatch(JSON.stringify(item),/costCents|unitCents|profitCents|pool|source/i);
+          if(auth===child.cookie) assert.equal(item.rateBps,undefined);
+          return item.takeHomeCents;
+        };
         for (const rateBps of [4000,8000]) {
           assert.equal((await call("/api/admin/agent-rate",{id:parent,productKey,rateBps},session)).status,200);
+          assert.equal(await takeHome(login.cookie),rateBps===4000 ? 920 : 1840);
+          assert.equal(await takeHome(child.cookie),rateBps===4000 ? 230 : 460);
           await privatePreview(login.cookie,productKey);
           await privatePreview(child.cookie,productKey);
         }
         const setCost=unitCents=>call("/api/admin/product-supply",{key:"philippinesTopup",action:"cost",unitCents},session);
         try {
           assert.equal((await setCost(0)).status,200);
+          assert.equal(await takeHome(child.cookie),2560);
+          assert.equal((await setCost(12798)).status,200);
+          assert.equal(await takeHome(login.cookie),2);
+          assert.equal(await takeHome(child.cookie),1);
+          assert.equal((await manage({...rule,productKey,mode:"fixed",value:500})).status,200);
+          assert.equal(await takeHome(child.cookie),2);
+          assert.equal((await setCost(13000)).status,200);
+          assert.equal(await takeHome(child.cookie),0);
           await privatePreview(login.cookie,productKey);
           await privatePreview(child.cookie,productKey);
         } finally {
@@ -1439,13 +1460,15 @@ test("订单、收款核实和交付的数据库流程", async t => {
       assert.equal(splits.filter(r=>r.memberId===member.id && r.mode==="percent" && r.value===2500).length,productKeys.length);
       assert.equal((await manage(rule)).status,200);
       assert.deepEqual((await call("/api/agent/orders",undefined,child.cookie)).data.orders.map(o=>o.commissionCents).sort((a,b)=>a-b),[80,160,240]);
-      await teamContext.test("二级无法查询上游成本状态及历史收益估算，退款记录仍可见",async()=>{
+      await teamContext.test("二级只看到本人金额，不返回上游成本明细，退款记录仍可见",async()=>{
         const check=()=>privatePreview(child.cookie,"muse310");
+        const preview=async()=>(await call("/api/agent/prices",undefined,child.cookie)).data.items.find(p=>p.productKey==="muse310");
         await db.prepare("DELETE FROM agent_team_rules WHERE memberId=?").bind(member.id).run();
         await check();
         await db.prepare("DELETE FROM agent_product_rates WHERE productKey='muse310' AND agentId=?").bind(parent).run();
         assert.equal((await manage({...rule,productKey:"muse310",mode:"percent",value:2500})).status,200);
         await check();
+        assert.equal((await preview()).pendingReason,"upstream");
         const order=(await call("/api/orders",{...checkout,planId:"muse310",referralCode:member.referralCode,requestId:randomUUID()})).data;
         await db.prepare("UPDATE orders SET status='complete',paidAt=?,completedAt=? WHERE id=?").bind(Date.now(),Date.now(),order.id).run();
         await db.prepare("INSERT INTO order_procurement_cost(orderId,goodsNo,costCents,source,updatedAt) VALUES(?,'test',450,'supplier',?)").bind(order.id,Date.now()).run();
@@ -1771,12 +1794,55 @@ test("订单、收款核实和交付的数据库流程", async t => {
     deliveryFailure=false;
     assert.equal((await call("/api/orders/lookup",failed)).data.status,"processing");
     assert.equal((await call("/api/admin/send-delivery",{...payload,id:failed.id},session)).status,409);
+    legacyMessages.push({id:"delivery-mail",direction:"sent",subject:`GPT Plus 代充 · 订单 ${failed.code}`,text:"已发货",date:Date.now(),canReply:false});
+    const original=await db.prepare("SELECT text,createdAt FROM delivery_history WHERE orderId=?").bind(failed.id).first();
+    const exact={direction:"sent",subject:failed.title+" · 订单 "+failed.code,text:original.text,date:original.createdAt};
+    legacyMessages.push({...exact,text:"other"},{...exact,direction:"received"},{...exact,date:original.createdAt-300000});
+    assert.equal((await call("/api/admin/reconcile-delivery",{id:failed.id},session)).data.reconciled,false);
+    legacyMessages.push(exact);
+    const reconciled=await call("/api/admin/reconcile-delivery",{id:failed.id},session);
+    assert.equal(reconciled.status,200);
+    assert.equal(reconciled.data.reconciled,true);
+    legacyMessages.length=0;
+    assert.equal((await call("/api/orders/lookup",failed)).data.status,"complete");
     assert.equal((await call("/api/admin/supplier-deliver",{id:failed.id},session)).status,409);
     assert.equal((await call("/api/admin/confirm-external-delivery",{id:failed.id,checked:true,note:"人工核查邮件完成"},session)).status,409);
     assert.equal(supplierPurchases,before);
     const conflict=await create();await call("/api/admin/update",{id:conflict.id,action:"confirm"},session);
     await db.prepare("INSERT INTO supplier_fulfillment(orderId,state,updatedAt) VALUES(?,'purchase_unknown',?)").bind(conflict.id,Date.now()).run();
     assert.equal((await call("/api/admin/send-delivery",{...payload,id:conflict.id},session)).status,409);
+  });
+
+  await t.test("同一买家两笔独立付款，纠正错误邮箱后仅重试第二笔，双击不重复发货",async()=>{
+    await db.prepare("DELETE FROM rate_limits").run();
+    const email="delivery@example.com", typo="delivery@.example.com";
+    const create=email=>call("/api/orders",{product:"gpt",planId:"philippinesTopup",email,method:"alipay",acceptedTerms:true,requestId:randomUUID()});
+    for(const invalid of [typo,"buyer@example..com","buyer@-example.com"]) assert.equal((await create(invalid)).status,400);
+    const first=(await create(email)).data, second=(await create(email)).data;
+    for(const order of [first,second]) assert.equal((await call("/api/admin/update",{id:order.id,action:"confirm"},session)).status,200);
+    const send=(id,fields={})=>call("/api/admin/send-delivery",{id,freeText:true,card:"fixture-"+id,...fields},session);
+    assert.equal((await send(first.id)).status,200);
+    await db.prepare("UPDATE orders SET target=? WHERE id=?").bind(typo,second.id).run();
+    const attempt=randomUUID();
+    await db.prepare("INSERT INTO delivery_history(id,orderId,state,text,createdAt) VALUES(?,?,'unknown','fixture',?)").bind(attempt,second.id,Date.now()).run();
+    await db.prepare("INSERT INTO delivery_emails(orderId,status,createdAt) VALUES(?,'unknown',?)").bind(second.id,Date.now()).run();
+    const path="/api/admin/prepare-mail-retry", input={id:second.id,attempt,recipient:email,confirmNotSent:true};
+    const count=()=>sentMessages.filter(m=>m.to===email && m.purpose==="buyer_delivery").length;
+    const before=count();
+    assert.equal((await call(path,input)).status,401);
+    assert.equal((await call(path,{...input,confirmNotSent:false},session)).status,400);
+    assert.equal((await call(path,{...input,id:first.id},session)).status,409);
+    assert.equal((await call(path,input,session)).status,200);
+    assert.equal((await call(path,input,session)).status,409);
+    assert.equal((await send(second.id)).status,409);
+    assert.equal(count(),before);
+    const retry=()=>send(second.id,{retryAttempt:attempt,recipient:email});
+    assert.deepEqual((await Promise.all([retry(),retry()])).map(r=>r.status).sort(),[200,409]);
+    assert.equal(count(),before+1);
+    for (const order of [first,second]) {
+      const row=await db.prepare("SELECT o.status,o.target,d.sendCount FROM orders o JOIN delivery_emails d ON d.orderId=o.id WHERE o.id=?").bind(order.id).first();
+      assert.deepEqual([row.status,row.target,row.sendCount],["complete",email,1]);
+    }
   });
 
   await t.test("300 亿 Token 联系客户保留正文，旧邮件限定本单，核款后可确认且不重复发货",async()=>{
@@ -3085,7 +3151,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const account=await findAccount(first.email);
     assert.equal(account.verified,1);
     const membership=await database.prepare("SELECT tier,rateBps,orderId FROM paid_partners WHERE agentId=?").bind(account.agentId).first();
-    assert.deepEqual(membership,{tier:"partner-basic",rateBps:4000,orderId:first.id});
+    assert.deepEqual(membership,{tier:"partner-basic",rateBps:2000,orderId:first.id});
     assert.equal((await first.cancel()).status,200);
     assert.equal(await database.prepare("SELECT 1 FROM active_agent_links WHERE id=?").bind(account.agentId).first(),null);
     assert.equal(await database.prepare("SELECT 1 FROM agent_sessions WHERE agentId=?").bind(account.agentId).first(),null);

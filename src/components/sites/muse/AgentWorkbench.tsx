@@ -559,7 +559,7 @@ function catalogRule(item: AgentPrice, member: boolean) {
 
 function AgentCatalog({agent}:{agent:Agent}) {
   const member=agent.role==="member";
-  const ratesOnly=member || agent.role==="partner";
+  const teamAgent=member || agent.role==="partner";
   const [prices, setPrices] = useState<AgentPrice[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -568,7 +568,7 @@ function AgentCatalog({agent}:{agent:Agent}) {
   const [availability,setAvailability]=useState("");
   const [retry,setRetry]=useState(0);
   const revision=JSON.stringify(prices?.map(p=>[p.productKey,p.priceCents,p.rateBps,p.splitBps,p.commissionCents]));
-  const estimates=useEstimates(agent.id,!ratesOnly && !!prices,revision+":"+retry);
+  const estimates=useEstimates(agent.id,!teamAgent && !!prices,revision+":"+retry);
   useEffect(() => {
     let active = true, running=false;
     const load = async () => {
@@ -607,18 +607,18 @@ function AgentCatalog({agent}:{agent:Agent}) {
     (!currentCategory || item.category===currentCategory) &&
     [item.category,item.name,...(item.details ?? [])].join(" ").toLowerCase().includes(query.trim().toLowerCase())
   ).map(item=>{
-    const estimate=ratesOnly ? undefined : catalogEarnings(item,member,estimates.items);
-    return {item,estimate,net:estimate?.cents};
+    const estimate=teamAgent ? undefined : catalogEarnings(item,member,estimates.items);
+    return {item,estimate,net:teamAgent ? item.takeHomeCents : estimate?.cents};
   });
   if (byIncome) rows.sort((a,b)=>(b.net ?? -1)-(a.net ?? -1));
 
   return <section className="agent-card" id="agent-catalog">
     <div className="agent-card-heading">
-      <h2><Tags/>商品佣金 {!ratesOnly && <small>按一单 1 件计算</small>}</h2>
+      <h2><Tags/>商品佣金 <small>按本人推广 1 件估算</small></h2>
     </div>
     <div className="desk-catalog-note">
-      <span>销售状态与店主设置同步，售罄或暂停时请暂停推广。</span>
-      {ratesOnly ? <CostContact/> : <details><summary>收益怎么算？</summary>
+      <span>实际佣金以订单结算为准。已售罄或暂停销售的商品请暂停推广。</span>
+      {teamAgent ? <CostContact/> : <details><summary>收益怎么算？</summary>
         <p>按毛利分佣时，亏损不计佣金。此处为单件预估，实际按下单时的规则结算。</p>
       </details>}
     </div>
@@ -632,23 +632,24 @@ function AgentCatalog({agent}:{agent:Agent}) {
         <option value="">全部销售状态</option><option value="available">正常销售</option>
         <option value="soldOut">售罄或暂停</option><option value="confirm">状态待确认</option>
       </select>
-      {!ratesOnly && <button type="button" className="agent-secondary" aria-pressed={byIncome} onClick={()=>setByIncome(v=>!v)}>收益从高到低</button>}
+      <button type="button" className="agent-secondary" aria-pressed={byIncome} onClick={()=>setByIncome(v=>!v)}>收益从高到低</button>
     </div>
     {(query || currentCategory || availability || byIncome) && <div className="desk-filter-result">
       <span>符合条件的商品 {rows.length} 款</span>
       <button className="desk-reset" type="button" onClick={()=>{setQuery("");setCategory("");setAvailability("");setByIncome(false);}}>清空筛选</button>
     </div>}
-    {failed && <p className="agent-error" role="alert">商品同步失败，{prices?"当前为上次读取的价格和规则。":"请稍后重试。"} <button className="desk-reset" type="button" onClick={()=>setRetry(v=>v+1)}>重新加载</button></p>}
+    {failed && <p className="agent-error" role="alert">商品同步失败，{prices?"当前显示上次同步的价格、规则和金额。":"请稍后重试。"} <button className="desk-reset" type="button" onClick={()=>setRetry(v=>v+1)}>重新加载</button></p>}
     {!prices && !failed && <p role="status">正在读取商品…</p>}
     {prices && estimates.status==="估算暂不可用" && <p className="agent-error" role="alert">收益暂时无法估算。<button className="desk-reset" type="button" onClick={()=>setRetry(v=>v+1)}>重新查询</button></p>}
-    {prices && !rows.length && <div className="agent-empty">{!prices.length ? "暂无推广商品" : !ratesOnly && availability && !estimates.items.length ? "销售状态更新中，请稍候" : "没有匹配的商品"}</div>}
-    {!!rows.length && <table className="catalog-list" data-rates={ratesOnly} aria-label={ratesOnly?"商品分佣规则":"商品单件佣金"}>
+    {prices && !rows.length && <div className="agent-empty">{!prices.length ? "暂无推广商品" : !teamAgent && availability && !estimates.items.length ? "销售状态更新中，请稍候" : "没有匹配的商品"}</div>}
+    {!!rows.length && <table className="catalog-list" aria-label="商品单件佣金">
       <thead><tr>
-        <th scope="col">商品</th>{!ratesOnly && <th scope="col">售价</th>}<th scope="col">分佣规则</th>
-        {!ratesOnly && <th scope="col">我能赚</th>}
+        <th scope="col">商品</th><th scope="col">售价</th><th scope="col">分佣规则</th>
+        <th scope="col">预计到手</th>
       </tr></thead>
       <tbody>{rows.map(({item,estimate,net})=>{
-        const missing=estimate?.reason;
+        const missing=teamAgent ? item.pendingReason : estimate?.reason;
+        const fallback=teamAgent ? "暂无法估算" : estimates.status;
         const variable=estimate && estimate.source!=="fixed" && estimate.source!=="missing";
         return <tr key={item.productKey}>
           <th scope="row">
@@ -659,13 +660,13 @@ function AgentCatalog({agent}:{agent:Agent}) {
               {!!item.details?.length && <details><summary>商品说明</summary>{item.details.map(d=><p key={d}>{d}</p>)}</details>}
             </div>
           </th>
-          {!ratesOnly && <td className="catalog-price"><small>售价 </small>{money(item.priceCents)}</td>}
+          <td className="catalog-price"><small>售价 </small>{money(item.priceCents)}</td>
           <td className="catalog-rule">{catalogRule(item,member)}</td>
-          {!ratesOnly && <td className="agent-estimate" data-type={net==null?"missing":net===0?"zero":"amount"}>
-            <small className="catalog-mobile-label">我能赚</small>
-            <strong>{net!=null ? money(net) : missing ? missingLabels[missing] : estimates.status}</strong>
-            {net!=null && <small>{variable?"按"+estimateLabels[estimate.source]+"预估":net===0?"本单无收益":"按固定金额"}</small>}
-          </td>}
+          <td className="agent-estimate" data-type={net==null?"missing":net===0?"zero":"amount"}>
+            <small className="catalog-mobile-label">预计到手</small>
+            <strong>{net!=null ? money(net) : missing ? missingLabels[missing] : fallback}</strong>
+            {estimate && net!=null && <small>{variable?"按"+estimateLabels[estimate.source]+"预估":net===0?"本单无收益":"按固定金额"}</small>}
+          </td>
         </tr>;
       })}</tbody>
     </table>}
@@ -895,7 +896,7 @@ function PartnerUpgrade({agent,onDone}:{agent:Agent;onDone:()=>Promise<void>}) {
   const retry = useRef(new Map<string,string>());
   const verify = useRef<()=>void>(()=>{});
   const [verifying,setVerifying]=useState(false);
-  const plans = partnerUpgradePlans.filter(plan=>plan.fromTier===agent.membership?.tier);
+  const plans = partnerUpgradePlans.filter(plan=>plan.fromTier===agent.membership?.tier && plan.shareBps>agent.membership.rateBps);
   const expired = order && ["expired","cancelled"].includes(order.status);
   const pending = order?.status==="pending";
   const expiresAt = pending ? order.expiresAt : undefined;
@@ -1201,7 +1202,7 @@ export function AgentWorkbench() {
     setAgent(previous=>previous?.id===current.id ? current : previous);
     setNotice("已开通"+partnerMemberships.find(p=>p.id===current.membership?.tier)?.label+"，新订单按新比例分成。");
   },[]);
-  const canUpgrade=agent?.role==="partner" && partnerUpgradePlans.some(plan=>plan.fromTier===agent.membership?.tier);
+  const canUpgrade=agent?.role==="partner" && partnerUpgradePlans.some(plan=>plan.fromTier===agent.membership?.tier && plan.shareBps>agent.membership.rateBps);
   const pages = ["agent-orders", "agent-share", "agent-catalog"];
   if (agent?.role !== "member") pages.push("agent-settlement");
   if (agent?.role === "partner") pages.push("agent-team");

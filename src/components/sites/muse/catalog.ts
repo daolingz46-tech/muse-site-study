@@ -31,6 +31,12 @@ export function formatMoney(cents: number) {
 export const supportQQ = "3557785836";
 export const storeName = process.env.NEXT_PUBLIC_STORE_NAME || "卡密大王";
 
+export const plusTerms = [
+  { title: "商品内容", body: "个人独享成品号，已开通 1 个月 GPT Plus，无需绑定付款卡，可换绑邮箱。" },
+  { title: "1 个月全程质保", body: "店铺提供 1 个月全程质保。出现问题请凭订单号联系售后。" },
+  { title: "首次使用", body: "核实收款后发送账号、密码和 2FA 资料。请妥善保管，登录时如需验证请按邮件操作。" },
+];
+
 export const geminiTerms = [
   {
     title: "商品内容与反重力",
