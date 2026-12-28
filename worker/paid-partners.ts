@@ -7,11 +7,7 @@ export const apiMembershipAvailable = `NOT EXISTS (SELECT 1 FROM orders WHERE pr
     AND supplierPlan IN ('api-basic','api-pro','api-max')
     AND (status IN ('reported','processing','complete') OR (status='pending' AND expiresAt>?)))`;
 
-export const membershipAvailable = `NOT EXISTS (SELECT 1 FROM agent_email WHERE email=?)
-  AND NOT EXISTS (SELECT 1 FROM partner_applications WHERE email=? AND status='approved')
-  AND NOT EXISTS (SELECT 1 FROM orders WHERE product='partner' AND target=?
-    AND supplierPlan IN ('partner-basic','partner-pro','partner-max')
-    AND (status IN ('reported','processing','complete') OR (status='pending' AND expiresAt>?)))`;
+export { membershipAvailable } from "./free-partner";
 
 // Claim only a verified payment. Foreign keys and the unique order/email constraints
 // roll back the entire batch if a parallel activation wins the race.
@@ -20,7 +16,12 @@ export async function activateMembership(db: D1Database, id: string, send: Param
     WHERE id=? AND product='partner' AND status='processing' AND paidAt IS NOT NULL AND quantity=1`)
     .bind(id).first<{target:string;supplierPlan:string;amountCents:number;applicant:string|null;channel:string|null;intro:string|null}>();
   if (!order) return;
-  const upgrade = partnerUpgradePlans.find(item => item.id === order.supplierPlan);
+  // Previously created payment links retain their original terms.
+  const currentUpgrade = partnerUpgradePlans.find(item => item.id === order.supplierPlan);
+  const oldUpgrades = { "upgrade-basic-pro": 4000, "upgrade-basic-max": 7900, "upgrade-pro-max": 3900 };
+  const upgrade = currentUpgrade && oldUpgrades[currentUpgrade.id] === order.amountCents
+    ? {...currentUpgrade,priceCents:order.amountCents,shareBps:currentUpgrade.toTier==="partner-pro"?6000:8000}
+    : currentUpgrade;
   if (upgrade) {
     if (upgrade.priceCents !== order.amountCents) throw Error("membership_upgrade_price");
     const now = Date.now();
@@ -48,11 +49,12 @@ export async function activateMembership(db: D1Database, id: string, send: Param
       throw Error("membership_upgrade_conflict");
     return;
   }
-  const plan = partnerMemberships.find(item => item.id === order.supplierPlan);
-  // Existing checkouts retain their original price. Creation accepts only the current catalog price.
-  const legacyBasic = plan?.id === "partner-basic" && order.amountCents === 990;
-  const christmasBasic = plan?.id === "partner-basic" && order.amountCents === 490;
-  if (!plan || (!legacyBasic && !christmasBasic && plan.priceCents !== order.amountCents)) throw Error("membership_price");
+  const current = partnerMemberships.find(item => item.id === order.supplierPlan);
+  const legacyRate = current?.id === "partner-basic" && [490,990,1990].includes(order.amountCents) ? 4000
+    : current?.id === "partner-pro" && order.amountCents === 5990 ? 6000
+    : current?.id === "partner-max" && order.amountCents === 9900 ? 8000 : null;
+  if (!current || (!legacyRate && (current.priceCents === 0 || current.priceCents !== order.amountCents))) throw Error("membership_price");
+  const plan = {...current, shareBps:legacyRate ?? current.shareBps};
   const member = crypto.randomUUID(), application = crypto.randomUUID(), now = Date.now();
   if (plan.id.startsWith("api-")) {
     // A paid API membership needs owner onboarding, not a referral account.

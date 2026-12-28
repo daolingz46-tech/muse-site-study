@@ -895,7 +895,7 @@ function PartnerUpgrade({agent,onDone}:{agent:Agent;onDone:()=>Promise<void>}) {
   const retry = useRef(new Map<string,string>());
   const verify = useRef<()=>void>(()=>{});
   const [verifying,setVerifying]=useState(false);
-  const plans = partnerUpgradePlans.filter(plan=>plan.fromTier===agent.membership?.tier);
+  const plans = partnerUpgradePlans.filter(plan=>plan.fromTier===agent.membership?.tier && plan.shareBps>agent.membership.rateBps);
   const expired = order && ["expired","cancelled"].includes(order.status);
   const pending = order?.status==="pending";
   const expiresAt = pending ? order.expiresAt : undefined;
@@ -1201,7 +1201,7 @@ export function AgentWorkbench() {
     setAgent(previous=>previous?.id===current.id ? current : previous);
     setNotice("已开通"+partnerMemberships.find(p=>p.id===current.membership?.tier)?.label+"，新订单按新比例分成。");
   },[]);
-  const canUpgrade=agent?.role==="partner" && partnerUpgradePlans.some(plan=>plan.fromTier===agent.membership?.tier);
+  const canUpgrade=agent?.role==="partner" && partnerUpgradePlans.some(plan=>plan.fromTier===agent.membership?.tier && plan.shareBps>agent.membership.rateBps);
   const pages = ["agent-orders", "agent-share", "agent-catalog"];
   if (agent?.role !== "member") pages.push("agent-settlement");
   if (agent?.role === "partner") pages.push("agent-team");

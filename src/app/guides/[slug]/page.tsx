@@ -18,7 +18,7 @@ const guides = {
   "partners":{title:"推广合伙人与 API 合伙人有什么区别？",questions:[
     ["分享链接还是使用 API？","推广合伙人分享专属链接，顾客在卡密大王下单，平台收款并交付。API 合伙人面向已有独立网站或应用、需要与店主对接的商家。"],
     ["什么时候可以使用 API？","页面显示「预约」时可以免费登记意向，不收款，也不会自动开通接口。正式开放付款后，仍需联系店主完成对接。"],
-    ["推广合伙人怎么开通或升级？","同一邮箱只能首次开通一次。已有合伙人登录代理工作台，选择「升级合伙人」，核对目标档位和补差金额。升级成功后，新订单适用新比例。"],
+    ["推广合伙人怎么开通或升级？","标准合伙人限时 0 元，验证邮箱即可开通。每个邮箱限开通一次。已有合伙人登录代理工作台，选择「升级合伙人」，核对目标档位和补差金额。升级成功后，新订单适用新比例。"],
     ["分成比例怎么理解？","按符合条件的推广订单正毛利计算。自购、退款和开通合伙人的订单不计推广佣金。实际结算以工作台记录为准，分成比例不代表收益承诺。"],
     ["消费满额后如何领取标准版？","符合条件的非合伙人商品单笔金额超过 100 元时，系统向收件邮箱发送领取邀请。付款识别尾数不计入门槛。验证邮箱后即可免费领取标准版。原订单撤销或登记退款后，赠送资格会暂停。"],
   ]},
@@ -81,13 +81,13 @@ export default async function Guide({ params }: { params: Promise<{ slug: string
 function PartnerTable() {
   const amount=(cents:number)=>"¥"+Number((cents/100).toFixed(2));
   return <>
-    <p>三档合伙人均为一次开通、永久有效。下表列出常规开通费及毛利分成比例，实际开放状态和活动优惠以合伙人计划页为准。</p>
+    <p>三档合伙人均为一次开通、永久有效。下表列出当前开通费及利润分成比例，实际开放状态和活动优惠以合伙人计划页为准。</p>
     <table aria-label="推广与 API 合伙人档位比较">
       <thead><tr><th scope="col">档位</th><th scope="col">推广</th><th scope="col">API</th></tr></thead>
       <tbody>{partnerMemberships.filter(plan=>plan.id.startsWith("partner-")).map(plan=>{
         const api=partnerMemberships.find(item=>item.id===plan.id.replace("partner-","api-"));
         return <tr key={plan.id}><th scope="row">{plan.label.replace("合伙人","")}</th>
-          <td>{amount(plan.priceCents)} · {plan.shareBps/100}%</td>
+          <td>{plan.priceCents ? amount(plan.priceCents) : "限时 ¥0"} · {plan.shareBps/100}%</td>
           <td>{api?amount(api.priceCents)+" · "+api.shareBps/100+"%":"—"}</td>
         </tr>;
       })}</tbody>
