@@ -21,6 +21,7 @@ import { displaySection } from "../src/lib/catalog-order";
 import { orderedTabs, storeTabs } from "../src/lib/store-tabs";
 import { queueStandardBonus, reverseBonusStatements } from "./partner-bonus";
 import { activateMembership, apiMembershipAvailable, membershipAvailable } from "./paid-partners";
+import { validDeliveryAddress } from "../src/lib/delivery-address";
 import { partnerMemberships, partnerUpgradePlans, christmasGift, christmasPartnerGift, codexPhone, geminiPaymentKey, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
@@ -1019,7 +1020,8 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const unitAmount = gift ? christmasGift.priceCents : partnerGift ? christmasPartnerGift.priceCents : catalogAmount;
   amount = unitAmount * quantity;
   const contactEmail = input.product === "muse-token" && input.email ? str(input.email, 254) : "";
-  if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) throw new HttpError(400, "请填写有效邮箱");
+  const deliveryAddress = input.product === "muse-token" ? contactEmail : target;
+  if (deliveryAddress && !validDeliveryAddress(deliveryAddress)) throw new HttpError(400, "收件邮箱格式有误，请检查 @ 后的域名和小数点。");
   const requestHash = await hash(requestId), token = await hash(`order-lookup:${requestId}`);
   const inputHash = upgrade ? await hash(JSON.stringify([upgrade.agentId,upgrade.plan.id,amount,target])) : profile ? await hash(JSON.stringify([input.product,title,amount,target,input.method,profile]))
     : await hash(JSON.stringify(contactEmail ? [input.product, title, amount, target, input.method, contactEmail] : [input.product, title, amount, target, input.method]));
@@ -2080,7 +2082,7 @@ async function saveManualTemplate(env: Env, input: Record<string,unknown>) {
   return json({template:{title,blocks,updatedAt,enabled:input.enabled}});
 }
 
-async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?: ExecutionContextLike) {
+async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?: ExecutionContextLike, owner = false) {
   const id = str(input.id, 64), card = str(input.card, 4000);
   const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first<Row>();
   if (!order) throw new HttpError(404, "未找到可邮件交付的订单");
@@ -2088,7 +2090,9 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?
   if (isToken30(order)) throw new HttpError(409, "30 亿兑换码请从专用库存发货");
   if (!order.paidAt || !["processing", "complete"].includes(order.status)) throw new HttpError(409, "请先核实收款");
   const recipient = order.product === "muse-token" ? order.contactEmail : order.target;
-  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) throw new HttpError(409, "订单没有可用的收件邮箱");
+  if (!recipient || !validDeliveryAddress(recipient)) throw new HttpError(409, "收件邮箱格式有误，请先修正邮箱。");
+  if (input.retryAttempt && (!owner || input.recipient !== recipient || order.status !== "processing"))
+    throw new HttpError(409, "请店主刷新订单，重新核对收件人。");
   const freeText = input.freeText === true && !input.goodsNo;
   const resend = order.status === "complete";
   if (resend && input.confirmResend !== true) throw new HttpError(409,"请确认这是给已交付订单补发邮件");
@@ -2150,7 +2154,16 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?
   if (plus && stockIds !== (input.stockIds ?? "")) throw new HttpError(409,"预留编号已变化，请重新打开订单核对");
   if (reserved.length && (reserved.length!==order.quantity || !Number.isSafeInteger(input.extraCost) || extra<0 || total>100000000))
     throw new HttpError(400,"请核对预留份数并填写本单代充总成本");
-  const claimed = resend && previous
+  const claimed = input.retryAttempt
+    ? await env.DB.prepare(`UPDATE delivery_emails SET status='sending',createdAt=? WHERE orderId=? AND status='retry'
+        AND ?=(SELECT id FROM delivery_history WHERE orderId=? AND state='not_sent' ORDER BY rowid DESC LIMIT 1)
+        AND EXISTS (SELECT 1 FROM orders WHERE id=? AND status='processing' AND paidAt IS NOT NULL
+          AND CASE WHEN product='muse-token' THEN contactEmail ELSE target END=?)
+        AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=?)
+        AND (?=0 OR COALESCE((SELECT group_concat(id,',') FROM
+          (SELECT id FROM plus_stock WHERE orderId=? AND usedAt IS NULL ORDER BY id)),'')=?)`)
+        .bind(Date.now(),id,str(input.retryAttempt,64),id,id,recipient,id,+plus,id,stockIds).run()
+    : resend && previous
     ? await env.DB.prepare("UPDATE delivery_emails SET status='sending' WHERE orderId=? AND status IN ('sent','external','unknown')").bind(order.id).run()
     : resend
       ? await env.DB.prepare("INSERT OR IGNORE INTO delivery_emails(orderId,status,createdAt) VALUES(?,'sending',?)").bind(order.id, Date.now()).run()
@@ -2165,11 +2178,13 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?
   await env.DB.prepare("INSERT INTO delivery_history(id,orderId,text,state,createdAt) VALUES(?,?,?,'sending',?)").bind(historyId, order.id, text, Date.now()).run();
   try { await sendEmail(env, `delivery:${order.id}:${crypto.randomUUID()}`, `${order.title} · 订单 ${order.code}`, html, text, recipient, files, "buyer_delivery"); }
   catch {
-    await env.DB.prepare("UPDATE delivery_history SET state='unknown' WHERE id=?").bind(historyId).run();
-    await env.DB.prepare("UPDATE delivery_emails SET status='unknown' WHERE orderId=? AND status='sending'").bind(order.id).run();
-    if (await reconcileUnknownDelivery(env, order).catch(() => false))
-      return json({ ok: true, reconciled: true, to: recipient });
-    throw new HttpError(502, "发送结果未确认，已暂停重复发货。请先核查发件箱和客户收件情况");
+    await env.DB.batch([
+      env.DB.prepare("UPDATE delivery_history SET state='unknown' WHERE id=?").bind(historyId),
+      env.DB.prepare("UPDATE delivery_emails SET status='unknown' WHERE orderId=? AND status='sending'").bind(order.id),
+      env.DB.prepare("UPDATE orders SET updatedAt=? WHERE id=?").bind(Date.now(),id),
+    ]);
+    if (!resend && ctx) ctx.waitUntil(reconcileUnknownDelivery(env, order).catch(() => false));
+    throw new HttpError(502, "发信结果待核查，请先查看已发送邮件，再决定是否重试。");
   }
   const now = Date.now();
   await env.DB.batch([
@@ -3077,24 +3092,48 @@ async function customerThreads(env:Env,email:string) {
   return {messages:result.messages,mailError:undefined};
 }
 
+// Only one actor can move a particular delivery attempt out of review.
+// The attempt ID also rejects a stale window after a later attempt fails.
+async function resolveManualAttempt(env: Env, order: Row, attempt: string, result:
+  { sentAt: number } | { recipient: string }) {
+  const now = Date.now();
+  const sent = "sentAt" in result;
+  const original = order.product === "muse-token" ? order.contactEmail : order.target;
+  if (!original || !attempt || order.product === "partner") return false;
+  const [claimed] = await env.DB.batch([
+    env.DB.prepare(`UPDATE delivery_history SET state=? WHERE id=? AND orderId=? AND state='unknown'
+      AND EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=? AND status='unknown' AND sentAt IS NULL AND sendCount=0)
+      AND EXISTS (SELECT 1 FROM orders WHERE id=? AND paidAt IS NOT NULL AND status='processing'
+        AND completedAt IS NULL AND CASE WHEN product='muse-token' THEN contactEmail ELSE target END=?)
+      AND NOT EXISTS (SELECT 1 FROM supplier_fulfillment WHERE orderId=?)
+      AND NOT EXISTS (SELECT 1 FROM delivery_history WHERE orderId=? AND id<>? AND state IN ('unknown','sending','sent','confirmed'))`)
+      .bind(sent ? "sent" : "not_sent",attempt,order.id,order.id,order.id,original,order.id,order.id,attempt),
+    env.DB.prepare("UPDATE delivery_emails SET status=?,sentAt=?,sendCount=sendCount+? WHERE orderId=? AND changes()=1")
+      .bind(sent ? "sent" : "retry",sent ? result.sentAt : null,Number(sent),order.id),
+    sent ? env.DB.prepare("UPDATE orders SET status='complete',stockIssue=0,completedAt=?,delivery=?,updatedAt=? WHERE id=? AND changes()=1")
+      .bind(result.sentAt,JSON.stringify({method:"email",sentAt:result.sentAt}),now,order.id)
+      : env.DB.prepare(`UPDATE orders SET ${order.product==="muse-token" ? "contactEmail" : "target"}=?,updatedAt=? WHERE id=? AND changes()=1`)
+        .bind(result.recipient,now,order.id),
+    env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,?,? WHERE changes()=1")
+      .bind(order.id,sent ? "email_reconciled" : original===result.recipient ? "email_retry_authorized" : "email_corrected_retry",now),
+  ]);
+  return claimed.meta.changes === 1;
+}
+
 async function reconcileUnknownDelivery(env: Env, order: Row): Promise<boolean> {
   const recipient = order.product === "muse-token" ? order.contactEmail : order.target;
-  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) return false;
-  const pending = await env.DB.prepare("SELECT id,createdAt FROM delivery_history WHERE orderId=? AND state='unknown' ORDER BY createdAt DESC LIMIT 1").bind(order.id).first<{id:string;createdAt:number}>();
-  if (!pending) return false;
+  if (order.status !== "processing" || !recipient || !validDeliveryAddress(recipient)) return false;
+  const pending = await env.DB.prepare(`SELECT id,createdAt,text FROM delivery_history WHERE orderId=? AND state='unknown'
+    AND NOT EXISTS (SELECT 1 FROM plus_stock WHERE orderId=? AND usedAt IS NULL)
+    ORDER BY createdAt DESC LIMIT 1`).bind(order.id,order.id).first<{id:string;createdAt:number;text:string}>();
+  if (!pending || !pending.text || pending.text.length >= 8000) return false;
   const mailbox = await customerThreads(env, recipient);
-  const sent = mailbox.messages.find(message => message.direction === "sent"
-    && typeof message.subject === "string" && message.subject.includes(order.code)
-    && (typeof message.date !== "number" || message.date >= pending.createdAt - 120000));
-  if (!sent) return false;
-  const now = typeof sent.date === "number" && Number.isFinite(sent.date) ? sent.date : Date.now();
-  const result = await env.DB.batch([
-    env.DB.prepare("UPDATE delivery_history SET state='sent' WHERE id=? AND state='unknown'").bind(pending.id),
-    env.DB.prepare("UPDATE delivery_emails SET status='sent',sentAt=?,sendCount=sendCount+1 WHERE orderId=? AND status='unknown'").bind(now, order.id),
-    env.DB.prepare("UPDATE orders SET status='complete',stockIssue=0,completedAt=COALESCE(completedAt,?),delivery=?,updatedAt=? WHERE id=? AND status='processing'").bind(now, JSON.stringify({ method: "email", sentAt: now }), now, order.id),
-    env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,'email_reconciled',? WHERE changes()=1").bind(order.id, now),
-  ]);
-  return result[2].meta.changes > 0;
+  const plain = (s:string) => s.replace(/\r\n/g,"\n").trim();
+  const matches = mailbox.messages.filter(m => m.direction === "sent" && m.subject === `${order.title} · 订单 ${order.code}`
+    && typeof m.date === "number" && m.date >= pending.createdAt-1000 && m.date <= Math.min(Date.now()+1000,pending.createdAt+600000)
+    && typeof m.text === "string" && plain(m.text) === plain(pending.text));
+  if (matches.length !== 1) return false;
+  return resolveManualAttempt(env,order,pending.id,{sentAt:Number(matches[0].date)});
 }
 
 async function reconcileRecentUnknownDeliveries(env: Env) {
@@ -3741,6 +3780,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     const [rows, counts, summaries, business, supply, notes, revision, profit] = await env.DB.batch<Record<string, string | number | null>>([
       env.DB.prepare(`SELECT id,code,product,title,amountCents,target,contactEmail,supplierPlan,supplierProvider,quantity,method,status,createdAt,expiresAt,reportedAt,paidAt,completedAt,reference,updatedAt,christmasGift,partnerGift,
         CASE WHEN status='processing' AND ${owner ? 1 : 0} THEN (${canCancelConfirmation}) ELSE 0 END AS canCancelConfirmation,
+        (SELECT status FROM delivery_emails WHERE orderId=orders.id) AS manualMailStatus,
+        CASE WHEN status='processing' AND ${owner ? 1 : 0} THEN (SELECT id FROM delivery_history
+          WHERE orderId=orders.id AND state IN ('unknown','not_sent') ORDER BY rowid DESC LIMIT 1) END AS manualAttempt,
         (SELECT MAX(ts) FROM (SELECT contactedAt AS ts FROM telegram_order_messages WHERE orderId=orders.id UNION ALL SELECT createdAt FROM audit WHERE orderId=orders.id AND action='contact_buyer')) AS contactedAt,(SELECT sentAt FROM delivery_emails WHERE orderId=orders.id) AS emailSentAt,(SELECT sendCount FROM delivery_emails WHERE orderId=orders.id) AS emailSendCount,(SELECT state FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierState,(SELECT tradeNo FROM supplier_fulfillment WHERE orderId=orders.id) AS supplierTradeNo,(SELECT goodsNo FROM order_procurement_cost WHERE orderId=orders.id) AS costGoodsNo,(SELECT supplierName FROM order_procurement_cost WHERE orderId=orders.id) AS costSupplierName,(SELECT costCents FROM order_procurement_cost WHERE orderId=orders.id) AS costCents,(SELECT source FROM order_procurement_cost WHERE orderId=orders.id) AS costSource,(SELECT reason FROM agent_self_orders WHERE orderId=orders.id) AS selfReason,(SELECT g.name FROM agent_self_orders so JOIN agents g ON g.id=so.promoterId WHERE so.orderId=orders.id) AS selfPromoter,(SELECT agentId FROM agent_order_attribution WHERE orderId=orders.id) AS agentId,(SELECT g.name FROM agent_order_attribution a JOIN agents g ON g.id=a.agentId WHERE a.orderId=orders.id) AS agentName,(SELECT commissionCents FROM agent_order_commissions WHERE orderId=orders.id) AS commissionCents,(SELECT ruleVersion FROM agent_order_attribution WHERE orderId=orders.id) AS commissionRuleVersion,(SELECT state FROM commission_controls WHERE orderId=orders.id) AS commissionControlState FROM orders ${filters} ORDER BY createdAt DESC LIMIT 50 OFFSET ?`).bind(...values, page * 50),
       env.DB.prepare(`SELECT COUNT(*) AS total FROM orders ${filters}`).bind(...values),
       env.DB.prepare("SELECT COUNT(*) AS total, COUNT(CASE WHEN christmasGift=1 THEN paidAt END) AS gifts, COUNT(CASE WHEN partnerGift=1 THEN paidAt END) AS partnerGifts, COALESCE(SUM(status='reported'),0) AS awaiting, COALESCE(SUM(status='processing'),0) AS processing, COALESCE(SUM(status='complete'),0) AS completed, COALESCE(SUM(CASE WHEN paidAt IS NOT NULL THEN amountCents ELSE 0 END),0) AS revenueCents, COALESCE(SUM(CASE WHEN paidAt>=? THEN amountCents ELSE 0 END),0) AS todayCents FROM orders").bind(Math.floor((Date.now() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000),
@@ -4267,7 +4309,20 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
     return sendSupplierTask(env, order, recipient, task,ctx);
   }
   if (path === "/api/admin/send-delivery" && request.method === "POST") {
-    return sendManualDelivery(env, await body(request),ctx);
+    return sendManualDelivery(env, await body(request),ctx,owner);
+  }
+  if (path === "/api/admin/prepare-mail-retry" && request.method === "POST") {
+    if (!owner) throw new HttpError(403,"仅店主可恢复手动发货");
+    const input=await body(request);
+    const order=await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(str(input.id,64)).first<Row>();
+    if (!order || !order.paidAt || order.status!=="processing" || isToken30(order)) throw new HttpError(409,"订单状态已变化，请刷新");
+    const original=order.product==="muse-token" ? order.contactEmail : order.target;
+    const recipient=str(input.recipient,254);
+    if (!original || input.confirmNotSent!==true || !validDeliveryAddress(recipient)
+      || (validDeliveryAddress(original) && original!==recipient)) throw new HttpError(400,"请确认未发出并核对收件邮箱");
+    if (!await resolveManualAttempt(env,order,str(input.attempt,64),{recipient}))
+      throw new HttpError(409,"发货状态已变化，请刷新核对");
+    return json({ok:true});
   }
   if (path === "/api/admin/reconcile-delivery" && request.method === "POST") {
     if (!owner) throw new HttpError(403, "仅店主可核查发货记录");

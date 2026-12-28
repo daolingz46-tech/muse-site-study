@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import "./goods-panel.css";
 import { sendCustomerReply } from "./customer-reply";
 import { ApiError, adminRequest } from "./admin-request";
+import { validDeliveryAddress } from "@/lib/delivery-address";
 import { byDisplayOrder, byTierOrder, displaySection, hasTierProducts, tierLabel, type DisplayOrder } from "@/lib/catalog-order";
 import type { EditableProduct } from "./ProductManager";
 import { ProductStockDialog } from "./ProductStockDialog";
@@ -49,6 +50,7 @@ type AdminOrder = {
   amountCents: number; quantity?: number; target: string; method: "wechat" | "alipay";
   status: string; createdAt: number; reportedAt: number | null;
   paidAt: number | null; canCancelConfirmation?: number;
+  manualMailStatus?: string | null; manualAttempt?: string | null;
   reference: string | null; emailSentAt?: number | null; emailSendCount?: number;
   selfReason?: "session" | "email" | null; selfPromoter?:string|null;
   agentId?: string | null; agentName?: string | null; commissionCents?: number | null; commissionRuleVersion?: number | null; commissionControlState?: string | null;
@@ -737,6 +739,22 @@ export function Workbench() {
     setMailSources([]); setMailGoodsNo(""); setMailInstructions("");
     setLoadingMailFiles(true);
   }
+  const [reviewingMail,setReviewingMail] = useState("");
+  async function reviewDelivery(order: AdminOrder, recipient?: string) {
+    if (reviewingMail || !order.manualAttempt) return;
+    if (recipient && !window.confirm(`订单 ${order.code} · ${order.title}\n收件邮箱 ${recipient}\n\n已核实这笔订单未发出，确认恢复手动发货？此操作不会发送邮件或采购。`)) return;
+    setReviewingMail(order.id);
+    try {
+      if (recipient) {
+        await api("prepare-mail-retry",{id:order.id,attempt:order.manualAttempt,recipient,confirmNotSent:true});
+        openMail({...order,manualMailStatus:"retry",...(order.product==="muse-token" ? {contactEmail:recipient} : {target:recipient})});
+      } else {
+        const result=await api("reconcile-delivery",{id:order.id});
+        setAlert(result.reconciled ? `订单 ${order.code} 已核实发货。` : `订单 ${order.code} 尚未匹配到发货邮件，请核对发件箱。`);
+      }
+    } catch (cause) { setAlert(cause instanceof Error ? cause.message : "操作失败，请刷新订单"); }
+    finally { setReviewingMail(""); void load(); }
+  }
   async function confirmExternal(event: FormEvent) {
     event.preventDefault(); if (!externalOrder || externalBusy || !externalChecked) return;
     setExternalBusy(true); setExternalError("");
@@ -831,12 +849,17 @@ export function Workbench() {
     if(stockIds && extraCents===null){setMailError("请填写代充总成本，最多两位小数");return;}
     setMailBusy(true); setMailError("");
     try {
-      const response = await api("send-delivery", { id: mailOrder.id, card, ...(stockIds?{stockIds,extraCost:extraCents}:{}), templateVersion: useGuide && !mailGoodsNo ? quickGuide?.updatedAt : undefined, includeTutorial, fileIds: selectedFileIds, freeText: !mailGoodsNo && mailOrder.status !== "complete" && mailOrder.product !== "muse", goodsNo: mailGoodsNo, instructions: mailInstructions, confirmResend:mailOrder.status === "complete" && confirmFollowup });
+      const response = await api("send-delivery", { id: mailOrder.id, card, ...(mailOrder.manualMailStatus==="retry" ? {retryAttempt:mailOrder.manualAttempt,recipient:mailRecipient} : {}), ...(stockIds?{stockIds,extraCost:extraCents}:{}), templateVersion: useGuide && !mailGoodsNo ? quickGuide?.updatedAt : undefined, includeTutorial, fileIds: selectedFileIds, freeText: !mailGoodsNo && mailOrder.status !== "complete" && mailOrder.product !== "muse", goodsNo: mailGoodsNo, instructions: mailInstructions, confirmResend:mailOrder.status === "complete" && confirmFollowup });
       if (!response?.ok) throw new Error("邮件发送失败");
       setMailSuccess({ code: mailOrder.code, to: mailRecipient });
       setAlert(`订单 ${mailOrder.code} 的邮件已发送到 ${mailRecipient}${mailOrder.status === "complete" ? "，可继续售后" : "，订单已交付"}`);
       const finished=mailOrder, goods=mailGoodsNo; setCard(""); setMailOrder(null); mailDialog.current?.close(); await load(); if(finished.status !== "complete" && !stockIds) openCost(finished,goods);
-    } catch (cause) { setMailError(cause instanceof Error ? cause.message : "邮件发送失败，请稍后重试"); }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "邮件发送失败，请核查发件箱";
+      if (cause instanceof ApiError && cause.status===502 && mailOrder.status==="processing") {
+        setMailOrder(null); mailDialog.current?.close(); setAlert(message); void load();
+      } else setMailError(message);
+    }
     finally { setMailBusy(false); }
   }
   const [cancelling, setCancelling] = useState<string | null>(null);
@@ -1013,9 +1036,13 @@ export function Workbench() {
                 <th scope="col">下单时间</th><th scope="col">操作</th>
               </tr></thead>
               <tbody>{result.orders.map(order => {
+                const manualReview = order.status==="processing" && order.manualMailStatus==="unknown" && !order.supplierState;
+                const retryReady = order.status==="processing" && order.manualMailStatus==="retry" && !!order.manualAttempt && !order.supplierState;
+                const recipient = order.product==="muse-token" ? order.contactEmail || "" : order.target;
+                const invalidAddress = !validDeliveryAddress(recipient);
                 const outcomeUnknown = order.status === "processing" &&
-                  (order.supplierState === "purchase_unknown" || order.supplierState === "mail_unknown");
-                const canStartDelivery = order.product !== "partner" && order.status === "processing" && !order.supplierState && !order.emailSentAt;
+                  (manualReview || order.supplierState === "purchase_unknown" || order.supplierState === "mail_unknown");
+                const canStartDelivery = order.product !== "partner" && order.status === "processing" && !order.supplierState && !order.emailSentAt && !order.manualMailStatus;
                 const canResumeDelivery = order.status === "processing" && !order.emailSentAt &&
                   (order.supplierState === "awaiting" || order.supplierState === "ready");
                 const customItem = order.supplierPlan?.startsWith("custom:");
@@ -1077,14 +1104,21 @@ export function Workbench() {
           </div>}
           {!!order.emailSentAt && <div className="wb-mail-sent"><strong>✓ 邮件已发送{(order.emailSendCount || 0) > 1 ? ` · ${order.emailSendCount} 次` : ""}</strong><small>最近发送：{date(order.emailSentAt)}</small></div>}
                     {outcomeUnknown && <div className="owner-review-note">
-                      {order.supplierState === "purchase_unknown" ? "请核查采购记录，勿重复采购。" : "请核查邮件记录，勿重复发货。"}
-                      {order.supplierState !== "purchase_unknown" && <button type="button" className="wb-action" disabled={supplierBusy === order.id} onClick={async () => {
-                        setSupplierBusy(order.id);
-                        try { const result = await api("reconcile-delivery", { id: order.id }); setAlert(result.reconciled ? `订单 ${order.code} 已从发件箱核实完成。` : `订单 ${order.code} 暂未找到匹配邮件，请稍后再核查。`); await load(); }
-                        catch (cause) { setAlert(cause instanceof Error ? cause.message : "发件箱核查失败，请稍后重试"); }
-                        finally { setSupplierBusy(""); }
-                      }}>核查发件箱</button>}
+                      {manualReview && invalidAddress ? "邮箱格式错误，请核对收件人。" : order.supplierState === "purchase_unknown" ? "请核查采购记录，勿重复采购。" : "发货邮件待核查，请先查看已发送邮件。"}
+                      {manualReview && order.manualAttempt && <form key={order.manualAttempt} className="wb-order-actions" onSubmit={event=>{
+                        event.preventDefault();
+                        const address=invalidAddress ? String(new FormData(event.currentTarget).get("recipient") || "").trim() : recipient;
+                        if (!validDeliveryAddress(address)) { setAlert("请检查邮箱格式"); return; }
+                        void reviewDelivery(order,address);
+                      }}>
+                        {invalidAddress ? <input aria-label="核对收件邮箱" type="email" required maxLength={254} name="recipient" defaultValue={recipient.replace(/@\.+/,"@")}/>
+                          : <button type="button" className="wb-action" disabled={!!reviewingMail} onClick={()=>void reviewDelivery(order)}>核查发件箱</button>}
+                        <button className="wb-action wb-send" type="submit" disabled={!!reviewingMail}>
+                          {reviewingMail===order.id ? "处理中…" : invalidAddress ? "修正邮箱并恢复手动发货" : "确认未发出，恢复手动发货"}
+                        </button>
+                      </form>}
                     </div>}
+                    {order.manualMailStatus==="sending" && <small role="status">发货邮件发送中…</small>}
                     {fromLeadxus && <small>采购渠道：Leadxus{supplierToken ? " · 30 次 CDK" : ""}</small>}
                     <div className="wb-order-actions">
                       {order.product === "partner" && <small>{order.status==="complete" ? "合伙人已永久开通" : order.status==="processing" ? "已核款，待开通，请核查邮箱" : "由支付宝自动核款"}</small>}
@@ -1099,9 +1133,9 @@ export function Workbench() {
                       </button>}
                       {canStartDelivery && canBuyDirect && <button type="button" className="wb-action wb-send"
                         disabled={!!supplierBusy} onClick={() => void supplierDeliver(order, true)}>{supplierToken ? "采购 30 次 CDK 并发货" : "一键采购并发货"}</button>}
-                      {!autoCard && canStartDelivery && (order.product !== "muse-token" || order.contactEmail) &&
+                      {!autoCard && (canStartDelivery || retryReady) && (order.product !== "muse-token" || order.contactEmail) &&
                         <button type="button" className="wb-action wb-send" disabled={!!supplierBusy} onClick={() => openMail(order)}>
-                          <Mail size={14}/>手动发货
+                          <Mail size={14}/>{retryReady ? "重新手动发货" : "手动发货"}
                         </button>}
                       {canStartDelivery && (order.product!=="muse-token" || (supplierToken && order.contactEmail)) &&
                         <button type="button" className="wb-action" disabled={!!supplierBusy} onClick={() => {
@@ -2231,6 +2265,7 @@ function InventoryManager({ onChange }: { onChange: () => void }) {
 }
 function historyLabel(state:string) {
   switch(state) {
+    case "not_sent": return "店主确认未发出 · 已允许重试";
     case "contact_sent": return "联系客户 · 已发送";
     case "contact_archive": return "联系客户 · 发件箱记录";
     case "contact_pending": return "联系客户 · 发送结果待核查";
