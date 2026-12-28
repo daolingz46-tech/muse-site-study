@@ -1078,6 +1078,12 @@ export function Workbench() {
           {!!order.emailSentAt && <div className="wb-mail-sent"><strong>✓ 邮件已发送{(order.emailSendCount || 0) > 1 ? ` · ${order.emailSendCount} 次` : ""}</strong><small>最近发送：{date(order.emailSentAt)}</small></div>}
                     {outcomeUnknown && <div className="owner-review-note">
                       {order.supplierState === "purchase_unknown" ? "请核查采购记录，勿重复采购。" : "请核查邮件记录，勿重复发货。"}
+                      {order.supplierState !== "purchase_unknown" && <button type="button" className="wb-action" disabled={supplierBusy === order.id} onClick={async () => {
+                        setSupplierBusy(order.id);
+                        try { const result = await api("reconcile-delivery", { id: order.id }); setAlert(result.reconciled ? `订单 ${order.code} 已从发件箱核实完成。` : `订单 ${order.code} 暂未找到匹配邮件，请稍后再核查。`); await load(); }
+                        catch (cause) { setAlert(cause instanceof Error ? cause.message : "发件箱核查失败，请稍后重试"); }
+                        finally { setSupplierBusy(""); }
+                      }}>核查发件箱</button>}
                     </div>}
                     {fromLeadxus && <small>采购渠道：Leadxus{supplierToken ? " · 30 次 CDK" : ""}</small>}
                     <div className="wb-order-actions">

@@ -2167,6 +2167,8 @@ async function sendManualDelivery(env: Env, input: Record<string, unknown>, ctx?
   catch {
     await env.DB.prepare("UPDATE delivery_history SET state='unknown' WHERE id=?").bind(historyId).run();
     await env.DB.prepare("UPDATE delivery_emails SET status='unknown' WHERE orderId=? AND status='sending'").bind(order.id).run();
+    if (await reconcileUnknownDelivery(env, order).catch(() => false))
+      return json({ ok: true, reconciled: true, to: recipient });
     throw new HttpError(502, "发送结果未确认，已暂停重复发货。请先核查发件箱和客户收件情况");
   }
   const now = Date.now();
@@ -3073,6 +3075,26 @@ async function customerThreads(env:Env,email:string) {
     return {messages:[],mailError:reasons[result.message || ""] || "邮件桥接返回异常，请检查部署和授权"};
   }
   return {messages:result.messages,mailError:undefined};
+}
+
+async function reconcileUnknownDelivery(env: Env, order: Row): Promise<boolean> {
+  const recipient = order.product === "muse-token" ? order.contactEmail : order.target;
+  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) return false;
+  const pending = await env.DB.prepare("SELECT id,createdAt FROM delivery_history WHERE orderId=? AND state='unknown' ORDER BY createdAt DESC LIMIT 1").bind(order.id).first<{id:string;createdAt:number}>();
+  if (!pending) return false;
+  const mailbox = await customerThreads(env, recipient);
+  const sent = mailbox.messages.find(message => message.direction === "sent"
+    && typeof message.subject === "string" && message.subject.includes(order.code)
+    && (typeof message.date !== "number" || message.date >= pending.createdAt - 120000));
+  if (!sent) return false;
+  const now = typeof sent.date === "number" && Number.isFinite(sent.date) ? sent.date : Date.now();
+  const result = await env.DB.batch([
+    env.DB.prepare("UPDATE delivery_history SET state='sent' WHERE id=? AND state='unknown'").bind(pending.id),
+    env.DB.prepare("UPDATE delivery_emails SET status='sent',sentAt=?,sendCount=sendCount+1 WHERE orderId=? AND status='unknown'").bind(now, order.id),
+    env.DB.prepare("UPDATE orders SET status='complete',stockIssue=0,completedAt=COALESCE(completedAt,?),delivery=?,updatedAt=? WHERE id=? AND status='processing'").bind(now, JSON.stringify({ method: "email", sentAt: now }), now, order.id),
+    env.DB.prepare("INSERT INTO audit(orderId,action,createdAt) SELECT ?,'email_reconciled',? WHERE changes()=1").bind(order.id, now),
+  ]);
+  return result[2].meta.changes > 0;
 }
 
 // Missing rules can only be closed as a verified refund. There is no ledger entry to reverse.
@@ -4239,6 +4261,14 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
   }
   if (path === "/api/admin/send-delivery" && request.method === "POST") {
     return sendManualDelivery(env, await body(request),ctx);
+  }
+  if (path === "/api/admin/reconcile-delivery" && request.method === "POST") {
+    if (!owner) throw new HttpError(403, "仅店主可核查发货记录");
+    const id = str((await body(request)).id, 64);
+    const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first<Row>();
+    if (!order) throw new HttpError(404, "未找到订单");
+    if (await reconcileUnknownDelivery(env, order)) return json({ ok: true, reconciled: true });
+    return json({ ok: true, reconciled: false, message: "发件箱中暂未找到匹配邮件，请稍后再核查" });
   }
   if (path === "/api/admin/confirm-external-delivery" && request.method === "POST") {
     const input = await body(request), id = str(input.id, 64), note = str(input.note, 500);

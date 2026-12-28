@@ -1771,6 +1771,11 @@ test("订单、收款核实和交付的数据库流程", async t => {
     deliveryFailure=false;
     assert.equal((await call("/api/orders/lookup",failed)).data.status,"processing");
     assert.equal((await call("/api/admin/send-delivery",{...payload,id:failed.id},session)).status,409);
+    legacyMessages.push({id:"delivery-mail",direction:"sent",subject:`GPT Plus 代充 · 订单 ${failed.code}`,text:"已发货",date:Date.now(),canReply:false});
+    const reconciled=await call("/api/admin/reconcile-delivery",{id:failed.id},session);
+    assert.equal(reconciled.status,200);
+    assert.equal(reconciled.data.reconciled,true);
+    assert.equal((await call("/api/orders/lookup",failed)).data.status,"complete");
     assert.equal((await call("/api/admin/supplier-deliver",{id:failed.id},session)).status,409);
     assert.equal((await call("/api/admin/confirm-external-delivery",{id:failed.id,checked:true,note:"人工核查邮件完成"},session)).status,409);
     assert.equal(supplierPurchases,before);
