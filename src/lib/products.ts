@@ -8,6 +8,12 @@ export const geminiPro = {
   earlyLimit: 100,
 } as const;
 
+export function geminiPaymentKey(unitPriceCents: number) {
+  if (unitPriceCents === geminiPro.earlyPriceCents) return "geminiPro3mEarly";
+  if (unitPriceCents === geminiPro.regularPriceCents) return "geminiPro3mRegular";
+  return null;
+}
+
 export type GeminiOffer = {
   unitPriceCents: number;
   available: number;

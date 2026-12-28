@@ -134,7 +134,22 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
   const apiTiers = [["api-basic",2600,4500],["api-pro",7800,6500],["api-max",12900,8500]];
   const apiIds = Object.fromEntries(apiTiers.map(([key])=>[key,"DIRECT_"+randomUUID().replaceAll("-","")]));
   const upgrades = [["upgrade-basic-pro",4000],["upgrade-basic-max",7900],["upgrade-pro-max",3900]];
+  // Store checkout fixtures in creation order, including both Gemini tiers.
+  const storeItems = [
+    ["museOld", "muse", "museOld", 1200, "204459"],
+    ["muse310", "muse", "muse310", 5500, "b6346a"],
+    ["token:300亿 Token", "muse-token", "300", 3990, "888428"],
+    ["token:30亿 Token", "muse-token", "30", 450, "3c5555"],
+    ["token:10亿 Token", "muse-token", "10", 150, "63ee98"],
+    ["gmailAccount", "gpt", "gmailAccount", 1580, "9d9f50"],
+    ["mailCom", "gpt", "mailCom", 500, "253758"],
+    ["philippinesTopup", "gpt", "philippinesTopup", 12800, "4fd2f5"],
+    ["codexPhone", "gpt", "codexPhone", 590, "24f2ba"],
+    ["geminiPro3mEarly", "gpt", "geminiPro3m", 4900, "6a9139"],
+    ["geminiPro3mRegular", "gpt", "geminiPro3m", 12000, "a41925"],
+  ];
   const chargePrices = new Map([
+    ...storeItems.map(([key,,,cents]) => [VIBE_PAY_DEFAULT_PRODUCTS[key], (cents / 100).toFixed(2)]),
     ...upgrades.map(([key,cents])=>[VIBE_PAY_DEFAULT_PRODUCTS[key],(cents/100).toFixed(2)]),
     ...apiTiers.map(([key,cents])=>[apiIds[key],(cents/100).toFixed(2)]),
     ["DIRECT_87696cda28513a8cbf696ba5a6e983d3", "8.00"],
@@ -333,6 +348,57 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     }
     assert.equal(status.products.vietnamPlus30.enabled, true);
     assert.equal(status.products.vietnamPlus30.priceCents, 9000);
+
+    await t.test("单件订单使用对应商品 ID，Gemini 两档隔离，其他价格回退", async () => {
+      await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt,costCents) VALUES(?,?,?,?,?,?,?)")
+        .bind("test-token30", "owner:token:30亿 Token", "test-token30", "test-token30", "test-token30", Date.now(), 100).run();
+      const buy = (product, planId, expectedUnitPriceCents) => postJson(mf, "/api/orders", {
+        product, planId, expectedUnitPriceCents, email: planId + "@example.com", inviteCode: "TEST-INVITE",
+        method: "alipay", acceptedTerms: true, requestId: randomUUID(), paymentMode: "exact-cents",
+      });
+      for (const [key, product, planId, cents, suffix] of storeItems) {
+        const entry = status.products[key];
+        assert.match(entry.outProductId, new RegExp("^DIRECT_[0-9a-f]{26}" + suffix + "$"));
+        assert.equal(entry.enabled, true, key);
+        assert.equal(entry.priceCents, cents, key);
+        if (key === "geminiPro3mRegular") {
+          await db.prepare("INSERT INTO product_price_overrides(productKey,priceCents,updatedAt) VALUES('geminiPro3m',12000,?)").bind(Date.now()).run();
+        }
+        const res = await buy(product, planId, cents);
+        assert.equal(res.status, 201, key);
+        const order = await res.json();
+        assert.equal(order.amountCents, cents, key);
+        assert.equal(order.vibePay?.outProductId, entry.outProductId, key);
+        assert.equal(seenConsults.at(-1).out_product_id, entry.outProductId, key);
+      }
+      await db.prepare("UPDATE product_price_overrides SET priceCents=9900 WHERE productKey='geminiPro3m'").run();
+      const before = seenConsults.length;
+      const fallback = await buy("gpt", "geminiPro3m", 9900);
+      assert.equal(fallback.status, 201);
+      assert.equal((await fallback.json()).vibePay, undefined);
+      assert.equal(seenConsults.length, before);
+      await db.prepare("DELETE FROM product_price_overrides WHERE productKey='geminiPro3m'").run();
+      for (const [key, product, storeCents, gatewayPrice] of [
+        ["museOld", "muse", 1800, "12.00"],
+        ["mailCom", "gpt", 500, "1.90"],
+        ["codexPhone", "gpt", 590, "7.90"],
+      ]) {
+        const id = VIBE_PAY_DEFAULT_PRODUCTS[key];
+        const original = chargePrices.get(id);
+        chargePrices.set(id, gatewayPrice);
+        await db.prepare("INSERT INTO product_price_overrides(productKey,priceCents,updatedAt) VALUES(?,?,?)")
+          .bind(key, storeCents, Date.now()).run();
+        const mismatch = await buy(product, key, storeCents);
+        assert.equal(mismatch.status, 201, key);
+        const order = await mismatch.json();
+        assert.equal(order.vibePay, undefined, key);
+        assert.equal(order.amountCents, storeCents, key);
+        assert.equal(order.qrImageUrl, "/api/payment-qr/alipay", key);
+        chargePrices.set(id, original);
+        await db.prepare("DELETE FROM product_price_overrides WHERE productKey=?").bind(key).run();
+      }
+      await db.prepare("DELETE FROM rate_limits").run();
+    });
 
     // 8 元 Muse 新号（museWarranty）支持 Vibe Pay 自动免尾数核款
     const museRes = await postJson(mf, "/api/orders", {

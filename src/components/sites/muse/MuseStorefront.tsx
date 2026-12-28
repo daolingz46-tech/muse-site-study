@@ -17,7 +17,7 @@ import { orderedTabs, storeTabs } from "@/lib/store-tabs";
 import "./muse.css";
 import { FestivalWindow, RamGreeting, Snowfall, SpringScene, WinterMark } from "./SpringFestival";
 import { BrandPosition, ServicePreview, servicePreview } from "./ServicePreview";
-import { codexPhone, geminiPro, gmailAccount, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
+import { codexPhone, geminiPaymentKey, geminiPro, gmailAccount, gptPlusPriceCents, maxOrderQuantity, type GeminiCatalogOffer } from "@/lib/products";
 import { publicPages, productPaths, siteUrl } from "@/lib/seo";
 import { PublicSchema } from "./PublicSchema";
 import { SearchContent } from "./SearchContent";
@@ -780,6 +780,8 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("alipay");
   const [vibePayProduct, setVibePayProduct] = useState<VibePayProductStatus | null>(null);
   const selectedVibeKey = isPhone ? codexPhone.id
+    : isToken ? "token:" + selectedTokenPlan.label
+    : isGemini && !monthly ? geminiPaymentKey(amountCents)
     : usesPlan ? gptPlanId
     : product === "muse" ? (accountPlan === "warranty" ? "museWarranty" : accountPlan)
     : product === "gmail" ? "gmailAccount"

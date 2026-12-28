@@ -21,7 +21,7 @@ import { displaySection } from "../src/lib/catalog-order";
 import { orderedTabs, storeTabs } from "../src/lib/store-tabs";
 import { queueStandardBonus, reverseBonusStatements } from "./partner-bonus";
 import { activateMembership, apiMembershipAvailable, membershipAvailable } from "./paid-partners";
-import { partnerMemberships, partnerUpgradePlans, christmasGift, christmasPartnerGift, codexPhone, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
+import { partnerMemberships, partnerUpgradePlans, christmasGift, christmasPartnerGift, codexPhone, geminiPaymentKey, geminiPro, gmailAccount, tokenPlans, retiredTokenPlans, maxOrderQuantity, accountPriceCents, accountTitle } from "../src/lib/products";
 import { defaultAnnouncement, isAnnouncementTheme, isSafeAnnouncementHref, normalizeAnnouncement, type SiteAnnouncement } from "../src/lib/announcement";
 import { GPT_SUPPLIER_PRODUCTS, MUSE_ACCOUNT_SUPPLIER, MUSE_BASIC_SUPPLIER, SUPPLIER_BACKUPS, supplierRequest } from "./supplier16688";
 import { cleanInstructions, deliveryEmail } from "./delivery-email";
@@ -1068,8 +1068,9 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
     purchaseQrCode: string | null;
   } | null = null;
   // The ordinary Plus payment link is priced independently. Gifts use the unique four-digit payment remark.
-  const paymentProductKey = partnerGift ? christmasPartnerGift.paymentKey : input.product === "muse-token" ? `token:${tokenPlans.find(plan => plan.id === input.planId)?.label || ""}` : supplierPlan;
-  const mappedOutProductId = paymentProductKey && !gift ? vibePayOutProductIdForKey(env, paymentProductKey, amount) : null;
+  const paymentProductKey = partnerGift ? christmasPartnerGift.paymentKey
+    : key === geminiPro.id ? geminiPaymentKey(unitAmount) : key;
+  const mappedOutProductId = paymentProductKey && !gift ? vibePayOutProductIdForKey(env, paymentProductKey) : null;
   // Recheck the current tier and competing orders inside the serialized order insert.
   const availability = upgrade ? `EXISTS (
     SELECT 1 FROM paid_partners p JOIN active_agent_links a ON a.id=p.agentId
@@ -1091,7 +1092,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   if (
     vibePayConfigured(env) &&
     input.method === "alipay" &&
-    (input.product === "gpt" || input.product === "muse" || input.product === "partner") &&
+    (input.product === "gpt" || input.product === "muse" || input.product === "muse-token" || input.product === "partner") &&
     mappedOutProductId &&
     quantity === 1
   ) {

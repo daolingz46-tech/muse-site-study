@@ -12,11 +12,11 @@ export const VIBE_PAY_DEFAULT_PRODUCTS: Readonly<Record<string, string>> = {
   museOld: "DIRECT_fdb0364827883efcb2bd880e5d204459",
   muse310: "DIRECT_51fb5feaf4bb3110a8e8152962b6346a",
   "token:300亿 Token": "DIRECT_e28bceccb44834c3beb4889b4b888428",
-  "token:30亿 Token": "DIRECT_8823795a48cf353ba9e6334e13c5555",
+  "token:30亿 Token": "DIRECT_8823795a48cf353ba9ae6334e13c5555",
   "token:10亿 Token": "DIRECT_0c5c60eaa63d31aa86c448802063ee98",
   gmailAccount: "DIRECT_4b7b955797cf37d9ad142185649d9f50",
   mailCom: "DIRECT_e7c940fa3ee03d7c8c1c154ad0253758",
-  philippinesTopup: "DIRECT_093673cdbc59322b2db04bfea4fd2f5",
+  philippinesTopup: "DIRECT_093673cdbc593522b2db04bfea4fd2f5",
   codexPhone: "DIRECT_179761f9756a3c05b736c4f3ea24f2ba",
   vietnamPlus30: VIBE_PAY_GPT_PLUS_OUT_PRODUCT_ID,
   geminiPro3mEarly: VIBE_PAY_GEMINI_EARLY_OUT_PRODUCT_ID,
@@ -113,12 +113,8 @@ export function vibePayProductsMap(env: VibePayEnv): Record<string, string> {
   return map;
 }
 
-export function vibePayOutProductIdForKey(env: VibePayEnv, productKey: string, amountCents?: number): string | null {
+export function vibePayOutProductIdForKey(env: VibePayEnv, productKey: string): string | null {
   const map = vibePayProductsMap(env);
-  if (productKey === "geminiPro3m" && amountCents !== undefined) {
-    const priceKey = amountCents === 4900 ? "geminiPro3mEarly" : amountCents === 12000 ? "geminiPro3mRegular" : "";
-    return priceKey && Object.hasOwn(map, priceKey) ? map[priceKey] : null;
-  }
   return Object.hasOwn(map, productKey) ? map[productKey] : null;
 }
 
