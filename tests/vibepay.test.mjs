@@ -852,6 +852,8 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       assert.ok(previews.length && previews.every(item=>Object.keys(item).sort().join(",")==="productKey,stockStatus"));
       const prices=(await get("prices")).items;
       assert.ok(prices.length && prices.every(item=>item.rateBps && item.commissionCents===null));
+      const topup=prices.find(p=>p.productKey==="gpt:philippinesTopup");
+      assert.equal(topup.takeHomeCents,Math.round(2300*topup.rateBps/10000));
       assert.doesNotMatch(JSON.stringify(prices),/unitCents|costCents|shares|profitCents|quoteCents/i);
     }
     const upgrade = (agent,body)=>postJson(mf,"/api/agent/upgrade",{expectedAgentId:agent.id,...body},agent.headers);

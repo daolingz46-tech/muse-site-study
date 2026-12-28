@@ -35,6 +35,8 @@ export type AgentPrice = {
   commissionCents: number | null;
   rateBps?: number;
   splitBps?: number | null;
+  takeHomeCents?: number | null;
+  pendingReason?: EarningsEstimate["reason"];
 };
 
 // The price list and quotes refresh independently. Never show an amount for a previous rule.

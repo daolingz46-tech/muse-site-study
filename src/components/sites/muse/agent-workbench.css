@@ -144,7 +144,6 @@
 .catalog-meta p { margin-top:4px; }
 .catalog-list .catalog-price { font-weight:600; color:#354968; }
 .catalog-list td > small { display:none; }
-.catalog-list[data-rates=true] .catalog-rule { text-align:right; color:#006447; font-weight:600; align-self:center; }
 .catalog-rule { color:#344b6b; line-height:1.5; }
 .catalog-list b + span { display:block; font-size:12px; color:#586982; margin-top:2px; }
 .catalog-list th:last-child,.catalog-list .agent-estimate { text-align:right; }
@@ -164,7 +163,6 @@
     padding:16px 0; border-bottom:0;
   }
   .catalog-list tbody tr:last-child { border-top:1px solid var(--line); padding-bottom:0; }
-  .catalog-list[data-rates=true] tbody tr { grid-template-areas:"name rule"; }
   .catalog-list tbody th { width:auto; grid-area:name; }
   .catalog-list td,.catalog-list th { min-width:0; padding:0; font-size:13px; }
   .catalog-list strong { font-size:14px; }

@@ -12,7 +12,7 @@ import { isSiteSkin, type SkinSetting } from "../src/lib/site-skin";
 import { hongyun, HongyunError } from "./hongyun";
 import { isMuseAccount, parseStockCards } from "../src/lib/stock-cards";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit, token30, token30Key, token30Title } from "../src/lib/products";
-import type { EarningsEstimate, StockStatus } from "../src/lib/agent-earnings";
+import { memberShare, type ShareMode, type EarningsEstimate, type StockStatus } from "../src/lib/agent-earnings";
 import { secureResponse } from "./security-headers";
 import {linkCheckoutTraffic, orderTraffic, recordTraffic, trafficReport} from "./traffic";
 import { buildPushPayload, type PushSubscription } from "@block65/webcrypto-web-push";
@@ -1432,18 +1432,32 @@ async function agentQuoteCents(env:Env,key:string,policy:Supply|undefined) {
   } catch { return undefined; }
 }
 
+// Same precedence as order attribution: membership, product rate, then fixed commission.
+async function payeeCatalog(db:Env["DB"],payeeId:string) {
+  const [products,membership,rates,rules]=await Promise.all([
+    agentProducts(db),
+    db.prepare("SELECT rateBps FROM paid_partners WHERE agentId=?").bind(payeeId).first<{rateBps:number}>(),
+    db.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?").bind(payeeId).all<{productKey:string;rateBps:number}>(),
+    db.prepare("SELECT productKey,amountCents FROM agent_commission_rules").all<{productKey:string;amountCents:number}>(),
+  ]);
+  return products.map(p=>{
+    const rate=membership ?? rates.results.find(r=>r.productKey===p.productKey);
+    const rule=rules.results.find(r=>r.productKey===p.productKey);
+    return {...p,rateBps:rate?.rateBps,commissionCents:rate ? null : rule?.amountCents ?? null};
+  });
+}
+
 async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null;isPartner:number}, includeStock:boolean) {
-  const products = await agentProducts(env.DB);
-  // Keep stock refresh working for old clients without exposing cost-derived amounts.
+  // Legacy refresh remains stock-only for both team roles.
   if (agent.isPartner || agent.partnerId) {
-    return products.map(({productKey,stockStatus})=>({productKey,stockStatus:includeStock?stockStatus:undefined}));
+    return (await agentProducts(env.DB)).map(({productKey,stockStatus})=>({productKey,stockStatus:includeStock?stockStatus:undefined}));
   }
-  const policies=await supplyMap(env);
-  const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?")
-    .bind(agent.id).all<{productKey:string;rateBps:number}>();
-  const defaults = await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules")
-    .all<{productKey:string;amountCents:number}>();
-  const history = await env.DB.prepare(`WITH recent AS (
+  return estimatePools(env,await payeeCatalog(env.DB,agent.id),includeStock,true);
+}
+
+async function estimatePools(env:Env,products:Awaited<ReturnType<typeof payeeCatalog>>,includeStock:boolean,allowQuotes:boolean) {
+  const policies=supplyMap(env);
+  const history = env.DB.prepare(`WITH recent AS (
     SELECT CASE WHEN o.product='muse-token' THEN o.title ELSE o.supplierPlan END AS plan,
       ROUND(c.costCents*1.0/o.quantity) AS cents,
       ROW_NUMBER() OVER (PARTITION BY o.product,CASE WHEN o.product='muse-token' THEN o.title ELSE o.supplierPlan END
@@ -1454,43 +1468,42 @@ async function agentEstimates(env: Env, agent: {id:string;partnerId:string|null;
       AND (o.supplierPlan IS NOT 'muse310' OR c.source='manual')
       AND NOT EXISTS (SELECT 1 FROM commission_controls cc WHERE cc.orderId=o.id AND cc.state IN ('hold','refunded'))
   ) SELECT plan,cents FROM recent WHERE rn=1`).all<{plan:string;cents:number}>();
-  const stock = await env.DB.prepare(`SELECT product,COUNT(*) AS n,COUNT(costCents) AS priced,MIN(costCents) AS low,MAX(costCents) AS high FROM current_inventory
+  const stock = env.DB.prepare(`SELECT product,COUNT(*) AS n,COUNT(costCents) AS priced,MIN(costCents) AS low,MAX(costCents) AS high FROM current_inventory
     WHERE orderId IS NULL AND batchOrderId IS NULL GROUP BY product`).all<{product:string;n:number;priced:number;low:number|null;high:number|null}>();
 
+  const [supply,recent,inventory]=await Promise.all([policies,history,stock]);
   return Promise.all(products.map(async (product):Promise<EarningsEstimate>=>{
-    const {productKey,priceCents,name}=product;
-    const rate=rates.results.find(r=>r.productKey===productKey);
-    let pool=defaults.results.find(r=>r.productKey===productKey)?.amountCents;
-    const rule:EarningsEstimate["rule"]=rate ? {mode:"percent",value:rate.rateBps} : pool!=null ? {mode:"fixed",value:pool} : undefined;
+    const {productKey,priceCents,name,rateBps}=product;
+    let pool=product.commissionCents;
+    const rule:EarningsEstimate["rule"]=rateBps!=null ? {mode:"percent",value:rateBps} : pool!=null ? {mode:"fixed",value:pool} : undefined;
     const key=agentSupplyKey(productKey,name);
-    const policy=policies.get(key);
+    const policy=supply.get(key);
     const keys=catalogStockKeys(key);
-    const batches=stock.results.filter(s=>keys.includes(s.product));
+    const batches=inventory.results.filter(s=>keys.includes(s.product));
     const count=batches.reduce((n,b)=>n+b.n,0);
     const provisional=policy?.unitCents;
     const base={productKey,priceCents,rule,stockStatus:includeStock?product.stockStatus:undefined};
     const missing=(reason:EarningsEstimate["reason"]):EarningsEstimate=>({...base,cents:null,source:"missing",reason});
     if (!rule) return missing("unset");
-    if (!rate && pool==null) return missing("upstream");
     let source:EarningsEstimate["source"]="fixed";
-    if (rate?.rateBps===0) pool=0;
-    else if (rate) {
+    if (rateBps===0) pool=0;
+    else if (rateBps!=null) {
       const plan=productKey===museOld.id?museOld.id:productKey===muse310.id?muse310.id:productKey==="museAccount"?"museWarranty":productKey.startsWith("muse-token:")?name:productKey.slice(4);
       const missingCount=batches.reduce((n,b)=>n+b.n-b.priced,0);
       const unit=batches[0]?.low;
       const uniform=!missingCount && unit!=null && batches.every(b=>b.low===unit && b.high===unit);
       let cost=provisional ?? (uniform ? unit : undefined);
       source=provisional==null ? "stock" : policy?.fixedCost ? "manual" : "provisional";
-      if (!count && cost==null) {
+      if (allowQuotes && !count && cost==null) {
         cost=await agentQuoteCents(env,key,policy);
         if (cost!=null) source="quote";
       }
       if (!count && cost==null && plan!=="museWarranty" && upstreamOn(key,policy)) {
-        cost=history.results.find(r=>r.plan===plan)?.cents;
+        cost=recent.results.find(r=>r.plan===plan)?.cents;
         source="history";
       }
       if (cost==null) return missing("cost");
-      pool=Math.floor((Math.max(0,priceCents-cost)*rate.rateBps+5000)/10000);
+      pool=Math.floor((Math.max(0,priceCents-cost)*rateBps+5000)/10000);
     }
     if (pool==null || pool>priceCents) return missing("review");
     return {...base,source,cents:pool};
@@ -1778,24 +1791,23 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   }
 
   if (path === "/api/agent/prices" && request.method === "GET") {
-    if (agent.partnerId) {
-      const rules=await env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")
-        .bind(agent.id).all<{productKey:string;mode:string;value:number}>();
-      const items=(await agentProducts(env.DB)).map(p=>{
-        const rule=rules.results.find(r=>r.productKey===p.productKey);
-        return {...p,commissionCents:rule?.mode==="fixed"?rule.value:null,splitBps:rule?.mode==="percent"?rule.value:null};
-      });
-      return json({agentId:agent.id,items},200,{"Cache-Control":"no-store"});
-    }
-    const membership = await env.DB.prepare("SELECT rateBps FROM paid_partners WHERE agentId=?").bind(agent.id).first<{rateBps:number}>();
-    const rates = await env.DB.prepare("SELECT productKey,rateBps FROM agent_product_rates WHERE agentId=?").bind(agent.id).all<{productKey:string;rateBps:number}>();
-    const rules = await env.DB.prepare("SELECT productKey,amountCents FROM agent_commission_rules").all<{productKey:string;amountCents:number}>();
-    const items = (await agentProducts(env.DB)).map(p => {
-      const rate = membership ?? rates.results.find(r => r.productKey === p.productKey);
-      const rule = rules.results.find(r => r.productKey === p.productKey);
-      return {...p, rateBps:rate?.rateBps, commissionCents:rate ? null : rule?.amountCents ?? null};
+    const [catalog,splits]=await Promise.all([
+      payeeCatalog(env.DB,agent.partnerId ?? agent.id),
+      agent.partnerId ? env.DB.prepare("SELECT productKey,mode,value FROM agent_team_rules WHERE memberId=?")
+        .bind(agent.id).all<{productKey:string;mode:ShareMode;value:number}>() : null,
+    ]);
+    // The ten-second refresh never calls suppliers. Only send the viewer's own amount.
+    const pools=agent.isPartner || agent.partnerId ? await estimatePools(env,catalog,false,false) : null;
+    const items=catalog.map(({rateBps,commissionCents,...product},i)=>{
+      const pool=pools?.[i];
+      if (!splits) return {...product,rateBps,commissionCents,takeHomeCents:pool?.cents,pendingReason:pool?.reason};
+      const split=splits.results.find(r=>r.productKey===product.productKey);
+      const pendingReason=!split ? "unset" : pool?.reason==="unset" ? "upstream" : pool?.reason;
+      const takeHomeCents=split && pool?.cents!=null ? memberShare(pool.cents,split.mode,split.value) : null;
+      return {...product,commissionCents:split?.mode==="fixed"?split.value:null,
+        splitBps:split?.mode==="percent"?split.value:null,pendingReason,takeHomeCents};
     });
-    return json({agentId:agent.id,items},200,{"Cache-Control":"no-store"});
+    return json({agentId:agent.id,items},200,{"Cache-Control":"private,no-store"});
   }
   if (path === "/api/agent/orders" && request.method === "GET") {
     const fields=agent.partnerId
