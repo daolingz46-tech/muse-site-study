@@ -9,7 +9,7 @@ const live = Boolean(process.env.CHECK_LIVE);
 const browser = await chromium.launch({channel: "msedge", headless: true});
 mkdirSync("temp", {recursive:true});
 
-async function shop(width, height, path, {motion = true, catalog = {}, skin = "goat"} = {}) {
+async function shop(width, height, path, {motion = true, catalog = {}, skin = "goat", artwork = "normal"} = {}) {
   const phone = width <= 650;
   const page = await browser.newPage({
     viewport: {width, height}, serviceWorkers: "block", reducedMotion: motion ? "no-preference" : "reduce",
@@ -17,7 +17,10 @@ async function shop(width, height, path, {motion = true, catalog = {}, skin = "g
   });
   page.setDefaultTimeout(live ? 18000 : 7500);
   const errors = [], creates = [], access = [], orders = new Map(), reports = [], paymentImages = [];
-  const state = {delay:0, fail:false, invalid:false, lookupError:false, accessFailure:false, badResponse:false, qrError:false};
+  const state = {delay:0, fail:false, invalid:false, lookupError:false, accessFailure:false, badResponse:false, qrError:false, sheets:0};
+  if (artwork === "metered") await page.addInitScript(() => {
+    Object.defineProperty(navigator,"connection",{value:{saveData:true}});
+  });
   const data = {items:[], prices:{}, holds:{}, promotions:{}, giftRemaining:10, partnerGiftRemaining:10, ...catalog};
   const url = base + path;
   const dialog = page.locator(".muse-buy[open]");
@@ -39,6 +42,14 @@ async function shop(width, height, path, {motion = true, catalog = {}, skin = "g
     }
     if (!path.startsWith("/api/")) {
       if (request.method() !== "GET") return route.abort();
+      if (path.endsWith("/noel/sleigh.webp")) {
+        state.sheets++;
+        if (artwork === "slow") {
+          await new Promise(done => setTimeout(done,3200));
+          return route.fulfill({path:"out/sites/muse/noel/sleigh.webp"});
+        }
+      }
+      if (artwork === "missing" && path.includes("/noel/")) return route.abort();
       if (live) return route.continue();
       const file = resolve("out", "." + path + (path.endsWith("/") ? "index.html" : ""));
       return file.startsWith(resolve("out") + sep) && existsSync(file) ? route.fulfill({path:file}) : route.abort();
@@ -113,11 +124,29 @@ async function landed({page, card}) {
 
 async function showFlight(ctx) {
   const {page,shot} = ctx;
-  await expect(page.locator(".noel-sleigh")).toBeVisible();
+  await expect(page.locator(".noel-sleigh")).toBeVisible({timeout:live ? 18000 : 5000});
   await page.locator(".noel-gifts").evaluate(el => {
     for (const animation of el.getAnimations({subtree:true})) { animation.pause(); animation.currentTime=2860; }
   });
   await expect(page.locator(".noel-canopy")).toHaveCount(2);
+  if (await page.locator(".noel-sheet").count()) {
+    const frames = await page.locator(".noel-sleigh").evaluate(sleigh => {
+      const view = sleigh.getBoundingClientRect();
+      const strip = sleigh.querySelector(".noel-strip");
+      const sheet = sleigh.querySelector(".noel-sheet");
+      const positions = new Set();
+      for (let frame=0;frame<16;frame++) {
+        for (const a of sleigh.getAnimations({subtree:true})) a.currentTime=(frame+.5)*760/16;
+        const x = new DOMMatrix(getComputedStyle(strip).transform).m41;
+        const y = new DOMMatrix(getComputedStyle(sheet).transform).m42;
+        positions.add(Math.round(-x/sleigh.offsetWidth)+","+Math.round(-y/sleigh.offsetHeight));
+      }
+      for (const a of sleigh.getAnimations({subtree:true})) a.currentTime=2860;
+      return {positions:[...positions],width:view.width};
+    });
+    expect(frames.width).toBeGreaterThan(170);
+    expect(frames.positions).toEqual(Array.from({length:16},(_,i)=>i%4+","+Math.floor(i/4)));
+  }
   await shot("dropping");
   const boxes = await page.locator(".noel-trigger").evaluateAll(buttons => buttons.map(el => {
     const box = el.getBoundingClientRect();
@@ -221,6 +250,7 @@ async function otpErrors() {
   const {page, card, dialog, state, creates, access, paymentImages, finish} = ctx;
   await landed(ctx);
   await expect(page.locator(".noel-sleigh")).toHaveCount(0);
+  expect(state.sheets).toBe(0);
   await card("partner").click();
   const send = dialog.getByRole("button",{name:"获取邮箱验证码"});
   await send.click();
@@ -276,6 +306,40 @@ async function otpErrors() {
   expect(paymentImages.every(path=>path==="/api/payment-qr/alipay")).toBe(true);
   await finish();
   console.log("OTP validation, change email, stale response, malformed success, no paid checkout OK. Button feedback "+feedback+" ms");
+}
+
+async function slowArtwork() {
+  for (const artwork of ["slow","missing","metered"]) {
+    const ctx=await shop(390,844,"/",{artwork});
+    const {page,card,shot,state,dialog,finish}=ctx;
+    await expect(page.locator(".noel-sleigh .noel-light")).toBeVisible({timeout:live ? 18000 : 3500});
+    await page.locator(".noel-gifts").evaluate(el=>{
+      for (const animation of el.getAnimations({subtree:true})) { animation.pause(); animation.currentTime=2860; }
+    });
+    await expect(page.locator(".noel-deer")).toBeInViewport({ratio:.95});
+    await expect(page.locator(".noel-wave")).toBeInViewport({ratio:.95});
+    await expect(page.locator(".noel-canopy")).toHaveCount(2);
+    if (artwork==="missing") {
+      await expect(page.locator('.noel-parcel[data-ready="false"]')).toHaveCount(2);
+      await expect(page.locator('.noel-silk[data-ready="false"]')).toHaveCount(2);
+      await shot("dropping-light");
+    }
+    expect(state.sheets).toBe(artwork==="metered"?0:1);
+    if (artwork==="slow") {
+      await page.locator(".noel-gifts").evaluate(el=>el.getAnimations({subtree:true}).forEach(a=>a.play()));
+    } else {
+      await page.emulateMedia({reducedMotion:"reduce"});
+    }
+    await landed(ctx);
+    if (artwork==="missing") await shot("light-landed");
+    await card("partner").click();
+    await expect(dialog.locator(".noel-price")).toHaveText("¥0免费开通");
+    await page.keyboard.press("Escape");
+    await landed(ctx);
+    expect(ctx.creates).toHaveLength(0);
+    await finish();
+  }
+  console.log("Slow sheet, missing artwork and metered connections retain Santa and both gift buttons");
 }
 
 async function retryAndResume() {
@@ -427,6 +491,7 @@ try {
   await fullFlow(1440,900,"/?utm_source=sample");
   await fullFlow(390,844,"/token/?utm_source=sample");
   await fullFlow(320,630,"/gpt/");
+  await slowArtwork();
   await otpErrors();
   await retryAndResume();
   await unavailableAndValidation();
