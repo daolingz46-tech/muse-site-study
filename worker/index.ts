@@ -781,8 +781,10 @@ async function syncVibePayOrder(
         // deliberately skips the GPT Plus half-price qualification inventory.
         if (targetRow.product !== "partner") {
           const autoDelivery = autoDeliverVibePayInventory(env, targetRow, ctx);
-          if (ctx) ctx.waitUntil(autoDelivery); else await autoDelivery;
-          targetRow = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>() ?? targetRow;
+          if (ctx) ctx.waitUntil(autoDelivery);
+          else if (await autoDelivery) {
+            targetRow = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(row.id).first<Row>() ?? targetRow;
+          }
         }
         if (row.product==="partner") {
           const upgraded=partnerUpgradePlans.some(p=>p.id===row.supplierPlan);
@@ -2740,18 +2742,20 @@ async function previewOwnerStock(env: Env, order: Row) {
   return json({inventory:true,goodsNo:product,supplierName:"本店手动入库",quantity:order.quantity});
 }
 
-async function reserveInventoryBatch(env: Env, order: Row, manual?: string): Promise<SupplierTask> {
+async function reserveInventoryBatch(env: Env, order: Row, manual?: string, automatic = false): Promise<SupplierTask> {
   const gemini = order.supplierPlan === geminiPro.id;
   const product = manual ?? (gemini ? geminiInventory : "gpt:G24433963");
-  const instructions = manual===newInventory ? await stockTemplate(env,"museWarranty") : manual ? "" : gemini
+  const instructions = product === oldInventory ? museOld.guide
+    : product === newInventory ? await stockTemplate(env,"museWarranty") : gemini
     ? "请使用卡密下方的兑换地址，按页面提示在自己的 Google 账号中兑换。请勿向他人提供 Google 账号密码、验证码或备用代码。"
-    : "请使用邮件中的各组邮箱和密码在 https://www.mail.com/ 登录。";
+    : product === "gpt:G24433963" ? await stockTemplate(env,"mailCom") : "";
   const now = Date.now();
   const { id, quantity } = order;
   const [claim] = await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO supplier_fulfillment(orderId,state,updatedAt)
       SELECT id,'ready',? FROM orders WHERE id=? AND paidAt IS NOT NULL AND status='processing'
       AND NOT EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=orders.id)
+      ${automatic ? `AND ${verifiedInventoryOrder}` : ""}
       AND (SELECT COUNT(*) FROM current_inventory WHERE product IN (?,?) AND orderId IS NULL AND batchOrderId IS NULL)>=?`).bind(now,id,product,stockAlias(product),quantity),
     env.DB.prepare(`UPDATE inventory_cards SET batchOrderId=? WHERE changes()=1 AND id IN
       (SELECT id FROM current_inventory WHERE product IN (?,?) AND orderId IS NULL AND batchOrderId IS NULL
@@ -2777,13 +2781,20 @@ async function reserveInventoryBatch(env: Env, order: Row, manual?: string): Pro
   return task;
 }
 
-async function sendSupplierTask(env: Env, order: Row, recipient: string, task: SupplierTask | null, ctx?: ExecutionContextLike) {
+async function sendSupplierTask(env: Env, order: Row, recipient: string, task: SupplierTask | null, ctx?: ExecutionContextLike, automatic = false) {
   const id = order.id;
   if (task?.state !== "ready" || !task.card) throw new HttpError(409, "该订单正在处理或结果待核查，请查看货源及邮件记录，勿重复采购");
   const assigned = (await env.DB.prepare(`SELECT product,guideText,guideExpired FROM guided_inventory
     WHERE orderId=? OR batchOrderId=? ORDER BY createdAt,id`).bind(id,id)
     .all<{product:string;guideText:string|null;guideExpired:number}>()).results;
   if (assigned.some(c=>c.guideExpired)) throw new HttpError(409,"教程已过期，已暂停发货。请更新对应批次教程后重试。");
+  if (automatic) {
+    // A ready supplier purchase or a different plan's stock still needs the owner.
+    const products = vibePayInventoryCandidates(order);
+    if (assigned.length !== order.quantity || !assigned.every(c => products.some(p => c.product === p || c.product === stockAlias(p)))) {
+      throw new HttpError(409,"请核对订单对应的本店库存。");
+    }
+  }
   const manual = assigned.some(c=>c.product.startsWith("owner:"));
   const hasGuide = assigned.some(c=>c.guideText);
   if (hasGuide) {
@@ -2796,7 +2807,9 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
   if (needsSupplierSupport && !task.tradeNo?.trim()) throw new HttpError(409, "缺少源头订单编号，请核查采购记录后再发货");
   const support=await emailSupport(env,id);
   const claim = await env.DB.prepare(`UPDATE supplier_fulfillment SET state='sending',updatedAt=?
-    WHERE orderId=? AND state='ready' AND NOT EXISTS (
+    WHERE orderId=? AND state='ready'
+    ${automatic ? `AND EXISTS (SELECT 1 FROM orders WHERE orders.id=supplier_fulfillment.orderId AND ${verifiedInventoryOrder})` : ""}
+    AND NOT EXISTS (
       SELECT 1 FROM guided_inventory WHERE (orderId=? OR batchOrderId=?) AND guideExpired=1
     )`).bind(Date.now(), id, id, id).run();
   if (!claim.meta.changes) throw new HttpError(409, "邮件正在发送，请刷新订单");
@@ -2830,27 +2843,42 @@ async function sendSupplierTask(env: Env, order: Row, recipient: string, task: S
 // may be reserved and emailed in the background. Supplier purchasing remains a
 // shop-owner action, and the GPT Plus 90/89 yuan inventory is intentionally
 // excluded because it contains half-price qualification accounts that need a
-// separate top-up card.
-const manualOnlyVibePayInventoryPlans = new Set(["vietnamPlus30", museOld.id, muse310.id]);
+// separate top-up card. Muse 310 is a bundle too. A standalone old account
+// uses its own complete inventory and never borrows either bundle component.
+const manualOnlyVibePayInventoryPlans = new Set(["vietnamPlus30", muse310.id]);
+
+// Check the same proof on scheduled retries, stock reservation and mail claim.
+// Never treat a manual reference or a purchase in progress as an automatic sale.
+const verifiedInventoryOrder = `orders.status='processing' AND orders.paidAt IS NOT NULL
+  AND orders.product!='partner' AND orders.method='alipay' AND orders.delivery IS NULL
+  AND orders.reference=('vibepay:' || orders.id)
+  AND EXISTS (SELECT 1 FROM order_vibe_pay vp WHERE vp.orderId=orders.id
+    AND vp.externalBuyerId=orders.id AND vp.decision='ALLOW' AND vp.confirmedAt=orders.paidAt)
+  AND NOT EXISTS (SELECT 1 FROM delivery_emails WHERE orderId=orders.id)
+  AND NOT EXISTS (SELECT 1 FROM purchase_reservations WHERE orderId=orders.id)
+  AND NOT EXISTS (SELECT 1 FROM commission_controls WHERE orderId=orders.id AND state IN ('hold','refunded'))`;
 
 function vibePayInventoryCandidates(order: Row): string[] {
+  if (manualOnlyVibePayInventoryPlans.has(order.supplierPlan || "")) return [];
+  if (order.product === "muse-token" && !isToken30(order) && !isMuseToken300(order)) return [];
   const owner = ownerStockKey(order);
   if (owner) return [owner];
   if (order.supplierPlan === geminiPro.id) return [geminiInventory];
   return inventoryProducts(order);
 }
 
-async function autoDeliverVibePayInventory(env: Env, order: Row, ctx?: ExecutionContextLike): Promise<boolean> {
-  if (order.product === "partner" || order.status !== "processing" || !order.paidAt) return false;
-  if (manualOnlyVibePayInventoryPlans.has(order.supplierPlan || "")) return false;
-  const recipient = isMuseToken300(order) ? order.contactEmail : order.target;
-  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) return false;
-  if (!hasEmailConfig(env) || !await hasBuyerDelivery(env)) return false;
+async function autoDeliverVibePayInventory(env: Env, order: Row, ctx?: ExecutionContextLike, mailReady = false): Promise<boolean> {
+  if (order.product === "partner" || order.status !== "processing" || !order.paidAt ||
+    order.method !== "alipay" || order.reference !== `vibepay:${order.id}`) return false;
+  const candidates = vibePayInventoryCandidates(order);
+  const recipient = order.product === "muse-token" ? order.contactEmail : order.target;
+  if (!candidates.length || !recipient || !validDeliveryAddress(recipient)) return false;
+  if (!hasEmailConfig(env) || (!mailReady && !await hasBuyerDelivery(env))) return false;
 
   const existing = await readSupplierTask(env, order.id);
   if (existing?.state === "ready") {
     try {
-      await sendSupplierTask(env, order, recipient, existing, ctx);
+      await sendSupplierTask(env, order, recipient, existing, ctx, true);
       return true;
     } catch (error) {
       console.error("vibepay_auto_delivery_failed", error instanceof Error ? error.name : "UnknownError");
@@ -2859,15 +2887,14 @@ async function autoDeliverVibePayInventory(env: Env, order: Row, ctx?: Execution
   }
   if (existing) return false;
 
-  const candidates = vibePayInventoryCandidates(order);
   for (const product of candidates) {
     const alias = stockAlias(product);
     const available = await env.DB.prepare("SELECT COUNT(*) AS count FROM current_inventory WHERE product IN (?,?) AND orderId IS NULL AND batchOrderId IS NULL")
       .bind(product, alias).first<{ count: number }>();
     if ((available?.count ?? 0) < order.quantity) continue;
     try {
-      const task = await reserveInventoryBatch(env, order, product);
-      await sendSupplierTask(env, order, recipient, task, ctx);
+      const task = await reserveInventoryBatch(env, order, product, true);
+      await sendSupplierTask(env, order, recipient, task, ctx, true);
       return true;
     } catch (error) {
       // A failed reservation or mail send is left for the existing owner-side
@@ -2880,14 +2907,21 @@ async function autoDeliverVibePayInventory(env: Env, order: Row, ctx?: Execution
 }
 
 async function retryVibePayInventoryDeliveries(env: Env, ctx?: ExecutionContextLike) {
-  if (!hasEmailConfig(env) || !await hasBuyerDelivery(env)) return;
-  const rows = await env.DB.prepare(`SELECT o.* FROM orders o
-    JOIN order_vibe_pay vp ON vp.orderId=o.id
-    WHERE o.product!='partner' AND o.status='processing' AND o.paidAt IS NOT NULL
-      AND vp.confirmedAt IS NOT NULL AND o.reference LIKE 'vibepay:%'
-    ORDER BY o.updatedAt ASC LIMIT 20`).all<Row>();
+  if (!hasEmailConfig(env)) return;
+  const excluded = [...manualOnlyVibePayInventoryPlans];
+  // Exclude manual work before applying the limit. Rotate between products so
+  // a long queue of out-of-stock orders cannot hide a freshly restocked item.
+  const rows = await env.DB.prepare(`SELECT orders.* FROM orders
+    LEFT JOIN supplier_fulfillment sf ON sf.orderId=orders.id
+    WHERE ${verifiedInventoryOrder}
+      AND COALESCE(orders.supplierPlan,'') NOT IN (${excluded.map(() => "?").join(",")})
+      AND (sf.orderId IS NULL OR (sf.state='ready' AND EXISTS (
+        SELECT 1 FROM current_inventory WHERE batchOrderId=orders.id)))
+    ORDER BY ROW_NUMBER() OVER (PARTITION BY orders.product,COALESCE(orders.supplierPlan,orders.title)
+      ORDER BY orders.updatedAt,orders.id),orders.updatedAt,orders.id LIMIT 20`).bind(...excluded).all<Row>();
+  if (!rows.results.length || !await hasBuyerDelivery(env)) return;
   for (const order of rows.results) {
-    await autoDeliverVibePayInventory(env, order, ctx).catch(() => undefined);
+    await autoDeliverVibePayInventory(env, order, ctx, true).catch(() => undefined);
   }
 }
 
