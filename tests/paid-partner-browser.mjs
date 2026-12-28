@@ -24,6 +24,13 @@ try {
         errors.push("unexpected earnings request");
         return route.abort();
       }
+      if(path==="/api/agent/access"){
+        const data=request.postDataJSON();
+        expect(data.action).toBe("free-partner");
+        expect(data.planId).toBe("partner-basic");
+        if (!data.send) expect(data.code).toBe("12345678");
+        return route.fulfill({json:{ok:true}});
+      }
       if(path==="/api/partner-reservations"){
         reservation=request.postDataJSON();
         return route.fulfill({json:{ok:true}});
@@ -31,8 +38,8 @@ try {
       if(path==="/api/vibe-pay/product"){
         return route.fulfill({json:{products:{
           "partner-basic":{enabled:false,priceCents:990},
-          "partner-pro":{enabled:true,priceCents:5990},
-          "partner-max":{enabled:true,priceCents:9900},
+          "partner-pro":{enabled:true,priceCents:1990},
+          "partner-max":{enabled:true,priceCents:4990},
         }}});
       }
       if(path==="/api/orders"){
@@ -41,14 +48,14 @@ try {
         const now = Date.now();
         order = {id:"M"+randomUUID().replaceAll("-",""),token:randomUUID().replaceAll("-","").repeat(2),
           code:"6789",product:"partner",planId:payload.planId,quantity:1,email:payload.email,method:"alipay",title:"高级合伙人 · 永久有效",
-          amountCents:5990,feeCents:0,createdAt:now,expiresAt:now+900000,status:"pending",
+          amountCents:1990,feeCents:0,createdAt:now,expiresAt:now+900000,status:"pending",
           vibePay:{checkedAt:now,decision:"PURCHASE_REQUIRED",outProductId:"mock",purchaseQrCode:"mock-checkout",purchaseUrl:"https://example.com/mock"}};
         return route.fulfill({status:201,json:order});
       }
       if(path==="/api/orders/lookup") {
         const ref=request.postDataJSON();
         expect(ref.id===order.id && ref.token===order.token).toBe(true);
-        if(failLookup) {
+        if(failLookup && ref.forceVerify) {
           failLookup=false;
           return route.fulfill({status:503,json:{}});
         }
@@ -65,8 +72,8 @@ try {
     await expect(page.getByRole("button",{name:/申请 API 接入/})).toHaveCount(0);
     await expect(page.locator(".tier")).toHaveCount(6);
     await expect(page.locator(".tier .btn:disabled")).toHaveCount(0);
-    await expect(page.locator(".tier b")).toHaveText(["40%","60%","80%","45%","65%","85%"]);
-    await expect(page.locator(".tier .btn span:first-child")).toHaveText(["¥19.90","¥59.90","¥99.00","¥26","¥78","¥129"]);
+    await expect(page.locator(".tier b")).toHaveText(["20%","40%","65%","45%","65%","85%"]);
+    await expect(page.locator(".tier .btn span:first-child")).toHaveText(["限时 ¥0","¥19.90","¥49.90","¥26","¥78","¥129"]);
     await expect(page.locator(".api-plans .btn span:last-child")).toHaveText(Array(3).fill("免费预约"));
     await expect(page.locator('[data-tier="partner-basic"]')).toContainText("开通标准版");
     await expect(page.locator(".product-picker,.earnings,[data-action=estimate]")).toHaveCount(0);
@@ -93,7 +100,17 @@ try {
     expect(creates).toBe(0);
     await page.locator(".close").click();
     await expect(page.locator('[data-tier="api-pro"]')).toContainText("已预约");
-    for (const tier of ["basic","max","pro"]) {
+    await page.locator('[data-tier="partner-basic"]').click();
+    await page.getByLabel("怎么称呼你").fill("小林");
+    await page.getByLabel("渠道名称或简介").fill("数码分享");
+    await page.getByLabel("联系邮箱").fill("free@example.com");
+    await page.getByRole("button",{name:"获取邮箱验证码"}).click();
+    await page.getByLabel("邮箱验证码").fill("12345678");
+    await page.getByRole("button",{name:"确认免费开通"}).click();
+    await expect(page.locator("#title")).toHaveText("标准合伙人已开通");
+    expect(creates).toBe(0);
+    await page.locator(".close").click();
+    for (const tier of ["max","pro"]) {
       await page.locator('[data-tier="partner-'+tier+'"]').click();
       await expect(page.locator("dialog form")).toBeVisible();
       if(tier!=="pro") await page.locator(".close").click();
@@ -105,7 +122,7 @@ try {
     await expect(page.getByRole("checkbox")).toHaveCount(0);
     await page.screenshot({path:"temp/form-"+width+".png"});
     await page.getByRole("button",{name:/支付宝支付/}).click();
-    await expect(page.locator(".pay-amount")).toHaveText("¥59.90");
+    await expect(page.locator(".pay-amount")).toHaveText("¥19.90");
     await expect(page.locator(".pay-qr img")).toHaveAttribute("src",/^data:image/);
     expect(page.url()).toBe(base+"/partner/");
     expect(payload.applicant).toBe("小林");
@@ -114,7 +131,7 @@ try {
     await page.waitForTimeout(250);
     await page.screenshot({path:"temp/paying-"+width+".png"});
     expect(payload.planId).toBe("partner-pro");
-    expect(payload.expectedUnitPriceCents).toBe(5990);
+    expect(payload.expectedUnitPriceCents).toBe(1990);
     await page.locator(".close").click();
     await page.locator('[data-tier="partner-pro"]').click();
     await expect(page.locator(".pay-qr")).toBeVisible();

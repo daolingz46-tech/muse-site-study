@@ -15,7 +15,7 @@ try {
     const profile=()=>({
       id:agentId,name:"测试代理",role:"partner",status:"active",hasLogin:true,referralCode:"a".repeat(32),
       emailBound:true,applicationEmail:email,orderCount:0,completedOrderCount:0,
-      membership:{tier,rateBps:{"partner-basic":4000,"partner-pro":6000,"partner-max":8000}[tier]},
+      membership:{tier,rateBps:{"partner-basic":2000,"partner-pro":4000,"partner-max":6500}[tier]},
       upgradePlans:["upgrade-basic-pro","upgrade-basic-max","upgrade-pro-max"].map(id=>({id,configured:true})),
       pendingUpgradeId:pending?.id,
     });
@@ -60,14 +60,14 @@ try {
     await page.goto(base+"/agent/");
     await page.getByRole("link",{name:"升级合伙人"}).click({timeout:10000});
     await expect(page.locator(".agent-welcome")).toContainText("标准合伙人");
-    await expect(page.locator("#agent-upgrade button")).toHaveText(["补差 ¥40 升级","补差 ¥79 升级"]);
+    await expect(page.locator("#agent-upgrade button")).toHaveText(["补差 ¥19.9 升级","补差 ¥49.9 升级"]);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.getByRole("button",{name:"补差 ¥40 升级"}).click();
+    await page.getByRole("button",{name:"补差 ¥19.9 升级"}).click();
     const qr=page.locator(".agent-upgrade-pay img");
     await expect(qr).toHaveAttribute("src",/^data:image/);
     await page.getByRole("button",{name:"返回升级选项"}).click();
     await expect(page.locator(".agent-upgrade-pay")).toHaveCount(0);
-    await expect(page.getByRole("button",{name:"补差 ¥40 升级"})).toBeVisible();
+    await expect(page.getByRole("button",{name:"补差 ¥19.9 升级"})).toBeVisible();
     await page.reload();
     await expect(qr).toHaveAttribute("src",/^data:image/);
     expect(creates).toBe(1);
@@ -76,15 +76,15 @@ try {
     await page.waitForFunction(()=>document.querySelector(".agent-welcome")?.textContent.includes("高级合伙人"),null,{timeout:1000});
     console.log("upgrade view",Date.now()-start,"ms");
     await expect(page.locator(".agent-welcome")).toContainText("高级合伙人");
-    await expect(page.locator("#agent-upgrade button")).toHaveText(["补差 ¥39 升级"]);
+    await expect(page.locator("#agent-upgrade button")).toHaveText(["补差 ¥30 升级"]);
     await expect(qr).toHaveCount(0);
     expect(page.url()).toBe(base+"/agent/?view=agent-upgrade");
     tier="partner-max";
     await page.reload();
-    await expect(page.locator(".agent-welcome")).toContainText("旗舰合伙人",{timeout:15000});
+    await expect(page.locator(".agent-welcome")).toContainText("高级旗舰",{timeout:15000});
     await expect(page.locator(".upgrade-link")).toHaveCount(0);
     await page.goto(base+"/admin/agents/");
-    await expect(page.locator(".paid-tier-badge")).toHaveText("旗舰合伙人 · 80%");
+    await expect(page.locator(".paid-tier-badge")).toHaveText("高级旗舰 · 65%");
     await expect(page.locator(".wb-agent-card").first()).toContainText(email);
     await expect.poll(()=>Boolean(live)).toBe(true);
     for(const [event,notice] of [["reservation","预约"],["activated","权益已生效"],["upgraded","升级成功"]]){

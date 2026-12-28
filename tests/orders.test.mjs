@@ -3085,7 +3085,7 @@ test("订单、收款核实和交付的数据库流程", async t => {
     const account=await findAccount(first.email);
     assert.equal(account.verified,1);
     const membership=await database.prepare("SELECT tier,rateBps,orderId FROM paid_partners WHERE agentId=?").bind(account.agentId).first();
-    assert.deepEqual(membership,{tier:"partner-basic",rateBps:4000,orderId:first.id});
+    assert.deepEqual(membership,{tier:"partner-basic",rateBps:2000,orderId:first.id});
     assert.equal((await first.cancel()).status,200);
     assert.equal(await database.prepare("SELECT 1 FROM active_agent_links WHERE id=?").bind(account.agentId).first(),null);
     assert.equal(await database.prepare("SELECT 1 FROM agent_sessions WHERE agentId=?").bind(account.agentId).first(),null);

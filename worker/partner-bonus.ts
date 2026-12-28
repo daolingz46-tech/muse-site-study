@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { standardPlan } from "./free-partner";
 import { deriveAgentPassword } from "./agent-ledger";
 
 type BonusOrder = {
@@ -65,14 +66,14 @@ export async function claimStandardBonus(db: D1Database, claim: BonusClaim, invi
       SELECT ?,?,?,1 WHERE changes()=1`).bind(member,email,salt),
     db.prepare("INSERT INTO agent_partners(agentId,createdAt) SELECT ?,? WHERE changes()=1").bind(member,now),
     db.prepare(`INSERT INTO paid_partners(agentId,orderId,tier,rateBps,createdAt)
-      SELECT ?,?,'partner-basic',4000,? WHERE changes()=1`).bind(member,orderId,now),
+      SELECT ?,?,'partner-basic',?,? WHERE changes()=1`).bind(member,orderId,standardPlan.shareBps,now),
     db.prepare(`INSERT INTO partner_applications(id,kind,applicant,email,channel,intro,createdAt,status,reviewedAt,memberId,mailState,mailAt,attempt,credentialSalt)
       SELECT ?,'promotion','满额赠送 · 标准合伙人',?,'满额赠送','订单实付超过 ¥100，邮箱已验证',?,'approved',?,?,
         CASE WHEN sentAt IS NOT NULL THEN 'sent' END,sentAt,?,? FROM partner_bonus_claims WHERE orderId=? AND changes()=1`)
       .bind(crypto.randomUUID(),email,now,now,member,orderId,salt,orderId),
     db.prepare(`INSERT INTO agent_audit(action,agentId,productKey,amountCents,rateBps,createdAt)
-      SELECT 'membership_bonus',?,'partner-basic',amountCents,4000,? FROM orders WHERE id=? AND changes()=1`)
-      .bind(member,now,orderId),
+      SELECT 'membership_bonus',?,'partner-basic',amountCents,?,? FROM orders WHERE id=? AND changes()=1`)
+      .bind(member,standardPlan.shareBps,now,orderId),
     db.prepare(`UPDATE partner_bonus_claims SET revokedAt=?,invitation=NULL,expires=NULL
       WHERE email=? AND claimedAt IS NULL AND revokedAt IS NULL AND changes()=1`).bind(now,email),
   ]);

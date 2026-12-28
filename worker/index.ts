@@ -993,7 +993,7 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   }
   else if (input.product === "partner") {
     const plan = partnerMemberships.find(item => item.id === input.planId);
-    if (!plan || quantity !== 1 || input.method !== "alipay" || input.expectedUnitPriceCents !== (partnerGift ? christmasPartnerGift.priceCents : plan.priceCents))
+    if (!plan || !plan.priceCents || quantity !== 1 || input.method !== "alipay" || input.expectedUnitPriceCents !== (partnerGift ? christmasPartnerGift.priceCents : plan.priceCents))
       throw new HttpError(400, "请重新确认合伙人等级和金额，每个邮箱限购一份，仅支持支付宝。");
     const applicant = str(input.applicant,60), channel = str(input.channel,12), intro = str(input.intro,120);
     if (plan.id.startsWith("api-")) apiPlan = plan;
@@ -1069,12 +1069,12 @@ async function createOrder(env: Env, request: Request, input: Record<string, unk
   const availability = upgrade ? `EXISTS (
     SELECT 1 FROM paid_partners p JOIN active_agent_links a ON a.id=p.agentId
     JOIN agent_email e ON e.agentId=a.id JOIN agent_credentials c ON c.agentId=a.id AND c.salt=e.salt
-    WHERE a.id=? AND a.isPartner=1 AND a.partnerId IS NULL AND p.tier=? AND e.email=? AND e.verified=1
+    WHERE a.id=? AND a.isPartner=1 AND a.partnerId IS NULL AND p.tier=? AND p.rateBps<? AND e.email=? AND e.verified=1
   ) AND NOT EXISTS (
     SELECT 1 FROM partner_upgrades u JOIN orders o ON o.id=u.orderId
     WHERE u.agentId=? AND (o.status IN ('reported','processing') OR (o.status='pending' AND o.expiresAt>?))
   )` : apiPlan ? apiMembershipAvailable : membershipAvailable;
-  const partnerArgs = upgrade ? [upgrade.agentId,upgrade.plan.fromTier,target,upgrade.agentId,now] : apiPlan ? [target,now] : [target, target, target, now];
+  const partnerArgs = upgrade ? [upgrade.agentId,upgrade.plan.fromTier,upgrade.plan.shareBps,target,upgrade.agentId,now] : apiPlan ? [target,now] : [target, target, target, now];
   const partnerBusy = upgradePlan ? "档位已变更或已有升级订单，请刷新工作台查看。" : apiPlan ? "该邮箱已有 API 合伙人资格或待支付订单，请先查单或联系店主。" : "该邮箱已开通或有待付款订单。每个邮箱仅限首次开通一次，请在代理工作台升级或先查单。";
   if (input.product === "partner") {
     if (!await env.DB.prepare("SELECT 1 WHERE " + availability).bind(...partnerArgs).first())
@@ -1571,8 +1571,8 @@ async function agentApi(env: Env, request: Request, path: string, ctx: Execution
   const bindingRequired = env.AGENT_SMS_ENABLED === "true" && !agent.phoneBound && !agent.emailBound;
   if (path === "/api/agent/me" && request.method === "GET") {
     const support = bindingRequired ? null : await env.DB.prepare("SELECT wechat,qq,qrKey FROM agent_support WHERE agentId=?").bind(agent.id).first();
-    const paid = agent.isPartner ? await env.DB.prepare("SELECT tier,rateBps FROM paid_partners WHERE agentId=?").bind(agent.id).first() : null;
-    const upgradePlans = paid && !agent.partnerId ? partnerUpgradePlans.filter(plan=>plan.fromTier===paid.tier)
+    const paid = agent.isPartner ? await env.DB.prepare("SELECT tier,rateBps FROM paid_partners WHERE agentId=?").bind(agent.id).first<{tier:string;rateBps:number}>() : null;
+    const upgradePlans = paid && !agent.partnerId ? partnerUpgradePlans.filter(plan=>plan.fromTier===paid.tier && plan.shareBps>paid.rateBps)
       .map(plan=>({id:plan.id,configured:vibePayConfigured(env) && !!vibePayOutProductIdForKey(env,plan.id)})) : [];
     const pendingUpgrade = upgradePlans.length && !bindingRequired ? await env.DB.prepare(`
       SELECT o.id FROM partner_upgrades u JOIN orders o ON o.id=u.orderId WHERE u.agentId=?
@@ -3270,9 +3270,9 @@ async function authenticatedAdmin(env: Env, request: Request, path: string, owne
       ...p, provisionalUnitCents: policies.get(agentSupplyKey(p.productKey,p.name))?.unitCents,
     }));
     const paid = await env.DB.prepare(`SELECT p.agentId,p.tier,p.rateBps,
-      CASE WHEN o.product!='partner' THEN 'bonus' WHEN o.partnerGift=1 THEN 'christmas' ELSE 'paid' END AS source,
+      CASE WHEN p.orderId IS NULL THEN 'free' WHEN o.product!='partner' THEN 'bonus' WHEN o.partnerGift=1 THEN 'christmas' ELSE 'paid' END AS source,
       EXISTS(SELECT 1 FROM agent_audit a WHERE a.agentId=p.agentId AND a.action='membership_bonus_reversed') AS reversed
-      FROM paid_partners p JOIN orders o ON o.id=p.orderId WHERE p.agentId NOT IN (SELECT agentId FROM agent_removals)`)
+      FROM paid_partners p LEFT JOIN orders o ON o.id=p.orderId WHERE p.agentId NOT IN (SELECT agentId FROM agent_removals)`)
       .all<{agentId:string;tier:string;rateBps:number;source:string;reversed:number}>();
     const memberships = new Map(paid.results.map(({agentId,...details})=>[agentId,details]));
     for (const member of paid.results) {

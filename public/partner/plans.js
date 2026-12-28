@@ -59,11 +59,16 @@ function forget(ref) {
     if (JSON.parse(sessionStorage.getItem(storageKey))?.id === ref.id) sessionStorage.removeItem(storageKey);
   } catch {}
 }
+function legacyShare(order) {
+  if (order.planId==="partner-basic" && [490,990,1990].includes(order.amountCents)) return "40%";
+  if (order.planId==="partner-pro" && order.amountCents===5990) return "60%";
+  if (order.planId==="partner-max" && order.amountCents===9900) return "80%";
+}
 function identify(order,ref) {
-  const choice = choices.find(item=>(item.dataset.plan || item.dataset.tier) === order.planId && Boolean(item.dataset.gift) === (order.partnerGift === true));
-  const legacyBasic = ref && order.planId === "partner-basic" && order.amountCents === 990;
+  const choice = choices.find(item=>item.dataset.tier===order.planId);
+  const legacy = ref && legacyShare(order);
   if (!choice || order.product !== "partner" || order.method !== "alipay" ||
-      (!legacyBasic && order.amountCents !== Number(choice.dataset.price)) || !order.vibePay ||
+      (!legacy && order.amountCents !== Number(choice.dataset.price)) || !order.vibePay ||
       !/^M[a-f0-9]{32}$/.test(order.id) || !/^[a-f0-9]{64}$/.test(order.token) ||
       (ref && (order.id !== ref.id || order.token !== ref.token || (ref.planId && ref.planId !== order.planId))))
     throw Error("未能核对合伙人订单，请勿重复付款。");
@@ -90,7 +95,7 @@ function start(choice) {
   const tier = choice.closest(".tier") || choice.closest(".holiday-offer");
   const price = Number(choice.dataset.price);
   const planId = choice.dataset.plan || choice.dataset.tier;
-  const gift = choice.dataset.gift === "1";
+  const free = planId === "partner-basic" && price === 0;
   const api = planId.startsWith("api-");
   const reserve = api && choice.hasAttribute("data-reserve");
   show(`<h2 id="title"></h2><p class="plan-summary"></p>
@@ -113,7 +118,8 @@ function start(choice) {
   for (const channel of api ? ["独立网站","移动应用","正在搭建"] : ["社群","内容平台","个人网站"])
     form.elements.channel.add(new Option(channel,channel));
   const button = form.querySelector("button");
-  const label = reserve ? "确认免费预约" : "支付宝支付 ¥"+(price/100).toFixed(2);
+  let verifying = false;
+  const label = free ? "获取邮箱验证码" : reserve ? "确认免费预约" : "支付宝支付 ¥"+(price/100).toFixed(2);
   button.textContent = label;
   const feedback = form.querySelector("[role=alert]");
   let requestId,previous;
@@ -126,9 +132,32 @@ function start(choice) {
     if (key !== previous) requestId = crypto.randomUUID();
     previous = key;
     for (const field of form.elements) field.disabled = true;
-    button.textContent = reserve ? "正在预约…" : "正在生成支付码…";
+    button.textContent = free ? (verifying ? "正在开通…" : "正在发送…") : reserve ? "正在预约…" : "正在生成支付码…";
     feedback.textContent = "";
     try {
+      if (free) {
+        const response = await fetch("/api/agent/access",{
+          method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(20000),
+          body:JSON.stringify({...details,planId,action:"free-partner",send:!verifying}),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw Object.assign(Error(result.message || "开通失败，请重试。"),{status:response.status});
+        if (!box.open || !form.isConnected) return;
+        if (!verifying) {
+          verifying = true;
+          for (const field of form.elements) field.disabled = false;
+          button.insertAdjacentHTML("beforebegin",'<label>邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" required pattern="[0-9]{8}" maxlength="8" placeholder="8 位验证码，5 分钟内有效"></label>');
+          button.textContent = "确认免费开通";
+          feedback.textContent = "验证码已发送。未收到可关闭窗口后重新申请。";
+          form.elements.code.focus();
+          return;
+        }
+        markActive(choice);
+        show(`<div class="pay-view success" role="status"><div class="pay-check" aria-hidden="true">✓</div>
+          <h2 id="title">标准合伙人已开通</h2><p>永久有效 · 利润分成 20%</p>
+          <a class="btn" href="/agent/">进入合伙人工作台</a></div>`,planId);
+        return;
+      }
       if (reserve) {
         const response = await fetch("/api/partner-reservations",{
           method:"POST",headers:{"Content-Type":"application/json"},
@@ -146,7 +175,7 @@ function start(choice) {
           <button class="btn" data-action="close">完成</button></div>`,planId);
         return;
       }
-      const order = await post("",{...details,...checkoutTraffic(),requestId,product:"partner",planId,partnerGift:gift || undefined,
+      const order = await post("",{...details,...checkoutTraffic(),requestId,product:"partner",planId,
         expectedUnitPriceCents:price,method:"alipay",quantity:1});
       if (identify(order) !== choice) throw Error("plan");
       const ref = {id:order.id,token:order.token,planId};
@@ -154,9 +183,9 @@ function start(choice) {
       if (box.open && form.isConnected) checkout(ref,order);
       else saveOrder(order);
     } catch(error) {
-      feedback.textContent = error.status ? error.message : reserve ? "暂时无法确认预约，请重试。" : "未能确认订单，请再次点击查询原订单，切勿重复付款。";
+      feedback.textContent = error.status ? error.message : free ? "网络异常，请稍后重试或登录工作台查看。" : reserve ? "暂时无法确认预约，请重试。" : "未能确认订单，请再次点击查询原订单，切勿重复付款。";
       for (const field of form.elements) field.disabled = false;
-      button.textContent = label;
+      button.textContent = verifying ? "确认免费开通" : label;
     }
   };
 }
@@ -191,7 +220,7 @@ function activated(order,choice) {
     <strong></strong><p class="recipient"></p>
     <p>请查收激活邮件，也可用邮箱验证码登录。</p>
     <a class="btn" href="/agent/">登录合伙人工作台</a></div>`,order.planId);
-  pane.querySelector("strong").textContent = order.title+" · "+(choice.closest(".tier")?.querySelector("b")?.textContent || "40%")+" 毛利分成";
+  pane.querySelector("strong").textContent = order.title+" · "+(legacyShare(order) || choice.closest(".tier").querySelector("b").textContent)+" 利润分成";
   pane.querySelector(".recipient").textContent = order.email;
   if (order.planId.startsWith("api-")) {
     pane.querySelector(".recipient + p").textContent = "请凭订单码 "+order.code+" 联系店主完成 API 对接。店主 QQ "+supportQQ;
@@ -357,7 +386,7 @@ for (const choice of choices.filter(item=>item.dataset.reserve)) {
 restore();
 refreshPrices();
 if (new URLSearchParams(location.search).get("gift") === "1") {
-  const giftChoice = choices.find(item => item.dataset.gift === "1");
+  const giftChoice = choices.find(item => item.dataset.tier === "partner-basic");
   if (giftChoice) giftChoice.click();
 }
 window.addEventListener("hashchange",()=>{ if (location.hash.startsWith("#o=")) restore(); });
