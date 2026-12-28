@@ -146,6 +146,15 @@ function completion(order: StoreOrder, useOrderId = false) {
 const paidMessage = "您已付款，请等待系统处理订单。";
 const shownNotices = new Set<string>();
 
+function PaidProcessingIcon({ size = 24 }: { size?: number }) {
+  return <svg className="muse-paid-processing" width={size} height={size} viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="10" opacity=".2"/>
+    <circle className="muse-paid-ring" cx="12" cy="12" r="10"/>
+    <path d="m8 12 2.75 2.75L16 9.5"/>
+  </svg>;
+}
+
 export function DeliveryContents({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const [copyNote, setCopyNote] = useState("");
@@ -195,7 +204,7 @@ export function DeliveryNotice({ code, refLabel, title, message, children, summa
   }, [code, summaryOnly, paymentId]);
   return <dialog ref={ref} className="muse-dialog muse-delivery-notice" aria-label={title}
     onCancel={event => event.stopPropagation()}>
-    <CircleCheck size={46} aria-hidden="true"/>
+    {paymentId ? <PaidProcessingIcon size={46}/> : <CircleCheck size={46} aria-hidden="true"/>}
     <h2>{title}</h2>
     <small>{refLabel ?? `订单码 ${code}`}</small>
     <p>{message}</p>
@@ -395,8 +404,8 @@ export function OrderPayment({ order, returnedFromAlipay = false, autoLaunchVibe
       </div>}
       {!canPay && <div className="muse-status-message" role="status">
         {order.status === "reported" ? <><Clock3/><p>付款信息已提交，请勿重复付款。{orderHandlingTime}。</p></>
-          : order.product === "partner" && paid ? <><CircleCheck/><p>已收款，正在开通合伙人。请勿重复付款，若长时间未开通请联系店主。</p></>
-          : paid ? <><CircleCheck/><p>{paidMessage}发货后请在此查看卡密，并留意下单邮箱。</p></>
+          : order.product === "partner" && paid ? <><PaidProcessingIcon/><p>已收款，正在开通合伙人。请勿重复付款，若长时间未开通请联系店主。</p></>
+          : paid ? <><PaidProcessingIcon/><p>{paidMessage}发货后请在此查看卡密，并留意下单邮箱。</p></>
           : order.status === "processing" ? <><RefreshCw className="muse-spin"/><p>{order.stockIssue ? "订单处理中，请留意发货通知，或联系售后查询进度。" : "正在处理中，预计 10 分钟内完成交付。发货后卡密将自动弹出并同步发送至邮箱。"}</p></>
           : order.status === "complete" ? <><CircleCheck/><p>{completion(order, isVibePay).message}</p></>
           : <><Clock3/><p>{isVibePay ? "付款窗口已关闭。已扣款请提交到账核查，切勿重复付款。" : "若已付款，请提交付款信息并联系售后核查，请勿重复付款。尚未付款可重新下单。"}</p></>}
