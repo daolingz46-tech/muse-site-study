@@ -35,6 +35,30 @@
 .noel-trigger:focus-visible { outline: 3px solid #247b83; outline-offset: 4px; }
 .noel-trigger img, .noel-art img { display: block; height: auto; pointer-events: none; user-select: none; }
 .noel-trigger img { width: 100%; }
+.noel-silk, .noel-parcel { position: relative; display: block; width: 100%; }
+.noel-silk { aspect-ratio: 320/176; z-index: 1; }
+.noel-parcel { aspect-ratio: 300/292; }
+.noel-trigger [data-ready="false"] img { visibility: hidden; }
+.noel-silk[data-ready="false"]::before, .noel-parcel[data-ready="false"]::before, .noel-parcel[data-ready="false"]::after {
+  content: ""; position: absolute;
+}
+.noel-silk[data-ready="false"]::before {
+  inset: 0 4% 4%; border-radius: 50% 50% 8% 8% / 95% 95% 5% 5%;
+  background: radial-gradient(ellipse at 42% 30%, #fff7, transparent 48%),
+    linear-gradient(90deg, #b31b1e 13%, #fff4d5 18% 29%, #fc3521 34% 66%, #fff4d5 71% 82%, #b31b1e 87%);
+  box-shadow: inset 0 -2px 3px #98091855;
+}
+.noel-parcel[data-ready="false"]::before {
+  inset: 26% 8% 7%; border-radius: 12%; transform: rotate(6deg);
+  background: linear-gradient(90deg, transparent 40%, #ffe588 40%, #eca331 60%, transparent 60%),
+    linear-gradient(#ff553c 24%, #940e22 25%, #ce1526 35%, #a50625);
+  box-shadow: 0 3px 5px #6d0a1c44;
+}
+.noel-parcel[data-ready="false"]::after {
+  inset: 6% 24% 69%; transform: rotate(7deg);
+  background: radial-gradient(ellipse 26% 54% at 24% 55%, transparent 42%, #ebb13d 50% 87%, transparent 95%),
+    radial-gradient(ellipse 26% 54% at 76% 55%, transparent 42%, #ffc64c 50% 87%, transparent 95%);
+}
 .noel-airdrop {
   display: block;
   position: relative;
@@ -75,10 +99,17 @@
   left: calc(var(--ride) * -.75);
   width: var(--ride);
   aspect-ratio: 660 / 322;
-  background-size: 400% 400%;
+  overflow: hidden;
   filter: drop-shadow(0 10px 8px #56241e29);
-  animation: noel-stride .19s steps(4) infinite, noel-row .76s steps(4) infinite;
 }
+/* Move the decoded sheet behind one frame, without repainting its background on every stride. */
+.noel-strip { display: block; width: 400%; height: 400%; animation: noel-stride .19s steps(4) infinite; }
+.noel-sheet { display: block; width: 100%; height: 100%; background-size: 100% 100%; animation: noel-row .76s steps(4) infinite; }
+.noel-light { display: block; width: 100%; height: 100%; }
+.noel-deer { animation: noel-prance .46s ease-in-out infinite alternate; transform-origin: 90px 84px; }
+.noel-wave { animation: noel-wave .28s ease-in-out infinite alternate; transform-origin: 241px 89px; }
+@keyframes noel-prance { from { transform: translateY(-4px) rotate(2deg); } to { transform: translateY(5px) rotate(-5deg); } }
+@keyframes noel-wave { to { transform: rotate(-13deg); } }
 .noel-flurry { position: absolute; left: calc(var(--ride) * .15); bottom: 0; width: 90px; height: 44px; }
 .noel-flurry i {
   position: absolute;
@@ -109,7 +140,6 @@
   animation: noel-chute 2.12s var(--release) both;
   pointer-events: none;
 }
-.noel-canopy img { position: relative; z-index: 1; }
 .noel-canopy i {
   position: absolute;
   bottom: 0;
@@ -123,8 +153,8 @@
 .noel-canopy i:nth-child(3) { transform: rotate(-46deg); }
 .noel-canopy i:nth-child(4) { height: 52%; transform: rotate(-23deg); }
 .noel-canopy i:nth-child(5) { height: 52%; transform: rotate(23deg); }
-@keyframes noel-stride { to { background-position-x: 133.33333%; } }
-@keyframes noel-row { to { background-position-y: 133.33333%; } }
+@keyframes noel-stride { to { transform: translateX(-100%); } }
+@keyframes noel-row { to { transform: translateY(-100%); } }
 @keyframes noel-fly {
   0% { transform: translate(122vw, -24px) rotate(5deg); }
   23% { transform: translate(calc(82% + 34vw), 24px) rotate(-3deg); }
