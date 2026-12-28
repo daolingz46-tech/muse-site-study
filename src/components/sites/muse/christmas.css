@@ -43,19 +43,28 @@
 .noel-flight {
   position: absolute;
   width: var(--ride);
+  height: clamp(76px, 10vw, 112px);
   left: calc(50% - var(--ride) * .78);
   bottom: var(--drop);
-  aspect-ratio: 660 / 322;
   pointer-events: none;
   animation: noel-fly 4.25s linear both;
 }
-.noel-sleigh {
+.noel-trigger .noel-flight-gift {
+  position: absolute;
   display: block;
-  width: 100%;
-  height: 100%;
-  background-size: 400% 400%;
+  width: clamp(54px, 7vw, 82px);
+  height: auto;
   filter: drop-shadow(0 10px 8px #56241e29);
-  animation: noel-stride .19s steps(4) infinite, noel-row .76s steps(4) infinite;
+  transform-origin: 50% 76%;
+  animation: noel-gift-sway 1.18s ease-in-out infinite alternate;
+}
+.noel-flight-gift-primary { right: 4%; top: 0; }
+.noel-trigger .noel-flight-gift-extra {
+  right: 33%;
+  top: 38%;
+  width: clamp(42px, 5.5vw, 65px);
+  animation-delay: -.36s;
+  animation-duration: 1.42s;
 }
 .noel-flurry { position: absolute; left: 90%; top: 56%; width: 35%; height: 38%; }
 .noel-flurry i {
@@ -97,8 +106,10 @@
 .noel-canopy i:nth-child(3) { transform: rotate(-46deg); }
 .noel-canopy i:nth-child(4) { height: 52%; transform: rotate(-23deg); }
 .noel-canopy i:nth-child(5) { height: 52%; transform: rotate(23deg); }
-@keyframes noel-stride { to { background-position-x: 133.33333%; } }
-@keyframes noel-row { to { background-position-y: 133.33333%; } }
+@keyframes noel-gift-sway {
+  from { transform: rotate(-6deg) translateY(-3px); }
+  to { transform: rotate(7deg) translateY(4px); }
+}
 @keyframes noel-fly {
   0% { transform: translate(110vw, 0) rotate(5deg); }
   25% { transform: translate(66vw, 48px) rotate(-3deg); }

@@ -22,7 +22,7 @@ function GiftFlight() {
       if (reducedMotion()) return false;
       try { if (sessionStorage.getItem(flightKey)) return false; } catch { /* Private browsing. */ }
       const sheet = new window.Image();
-      sheet.src = assets + "sleigh.webp";
+      sheet.src = assets + "parcel.webp";
       await sheet.decode();
       if (stopped || document.hidden || document.querySelector("dialog[open]")) return false;
       try { sessionStorage.setItem(flightKey, "1"); } catch { /* The gift still works. */ }
@@ -42,7 +42,8 @@ function GiftFlight() {
 
   return <>
     {flying && <span className="noel-flight" aria-hidden="true">
-      <span className="noel-sleigh" style={{backgroundImage: `url("${assets}sleigh.webp")`}} />
+      <Image className="noel-flight-gift noel-flight-gift-primary" src={assets+"parcel.webp"} width={300} height={292} alt="" loading="eager" />
+      <Image className="noel-flight-gift noel-flight-gift-extra" src={assets+"parcel.webp"} width={300} height={292} alt="" loading="eager" />
       <span className="noel-flurry">{Array.from({length:12}, (_,i) =>
         <i key={i} style={{animationDelay: -i * .073 + "s", top: (i * 37 % 90) + "%"}} />)}</span>
     </span>}
