@@ -9,7 +9,7 @@ export async function recordTraffic(db:D1Database,input:Record<string,unknown>,n
   const view = reported === undefined && input.pageView === true ? 1 : 0;
   const v=classifyTraffic(input);
   const referral=typeof input.referralCode==="string" && /^[a-f0-9]{32}$/.test(input.referralCode) ? input.referralCode : "";
-  const product=["muse","muse-token","gpt","gmail","mail","gemini","antigravity"].includes(String(input.product)) ? String(input.product) : "muse";
+  const product=["muse","muse-token","gpt","gmail","mail","gemini","claude","antigravity"].includes(String(input.product)) ? String(input.product) : "muse";
   const statements = [
     db.prepare("INSERT OR IGNORE INTO visits(id,page,source,device,createdAt) VALUES(?,?,?,?,?)").bind(id,v.page,v.channel==="search" ? "search" : v.channel==="social" ? "social" : v.channel==="wechat" ? "wechat" : v.channel==="unknown" ? "direct" : "external",v.device,now),
     db.prepare("INSERT OR IGNORE INTO traffic_visits(id,channel,platform,referrerHost,medium,campaign,content,landingPage,evidence,device,wechat,agentId,createdAt,lastSeenAt,visitorId,pageViews) VALUES(?,?,?,?,?,?,?,?,?,?,?,(SELECT id FROM agents WHERE referralCode=? AND status='active'),?,?,?,?)").bind(id,v.channel,v.platform,v.host,v.medium,v.campaign,v.content,v.page,v.evidence,v.device,v.wechat,referral,now,now,visitorId,typeof input.pageView === "boolean" ? 0 : null),
@@ -51,7 +51,7 @@ const previousSignal = `SELECT old.id FROM traffic_visits old
 // search terms, raw URLs or order details.
 export function orderTraffic(db:D1Database,orderId:string) {
   return db.prepare(`SELECT v.channel,v.platform,v.referrerHost,v.campaign,v.content,v.medium,v.evidence,
-    v.landingPage,v.createdAt,g.name AS agentName,a.source AS reportedSource,
+    v.landingPage,v.createdAt,v.wechat,g.name AS agentName,a.source AS reportedSource,
     CASE WHEN prev.channel='unknown' AND prev.agentId IS NOT NULL THEN '代理链接' ELSE prev.platform END AS previousPlatform,
     prev.createdAt AS previousAt,prev.campaign AS previousCampaign,
     (SELECT CASE WHEN first.channel='unknown' THEN '代理链接' ELSE first.platform END FROM traffic_visits first

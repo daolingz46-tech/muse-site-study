@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useState, type FormEvent } from "react";
-import { campaignLabel, reportedSources, type ReportedSource } from "@/lib/traffic";
+import { campaignLabel, platformLabel, reportedSources, trafficEvidence, type ReportedSource } from "@/lib/traffic";
 import { formatMoney } from "./catalog";
 import { storeApiUrl } from "./store-api";
 
@@ -50,9 +50,8 @@ type Report = {
 
 const channels: Record<string, string> = {
   search: "搜索", ai: "AI 推荐", social: "社交平台", wechat: "微信",
-  campaign: "推广链接", ads: "广告链接", external: "其他网站", unknown: "来源未知",
+  campaign: "链接标记", ads: "广告链接", external: "其他网站", unknown: "来源未知",
 };
-const evidence: Record<string, string> = { tag: "推广标记", click: "广告平台标记", referrer: "浏览器来源", unknown: "未提供来源" };
 
 async function read<T>(path: string): Promise<T> {
   const response = await fetch(storeApiUrl(path), {
@@ -62,11 +61,9 @@ async function read<T>(path: string): Promise<T> {
   return response.json();
 }
 
-const labelFor=(name?:string|null)=>reportedSources.find(([key])=>key===name)?.[1] ||
-  (name==="chatgpt.com" ? "ChatGPT" : name==="bing" ? "Bing" : name);
 function description(source: Source) {
   return [
-    source.channel==="unknown" ? source.agentName ? "代理链接" : "本次来源未知" : labelFor(source.platform),
+    source.channel==="unknown" ? source.agentName ? "代理链接" : "本次来源未知" : platformLabel(source.platform),
     source.campaign && "活动 " + source.campaign, source.content && "素材 " + source.content,
     source.agentName && "代理 " + source.agentName,
   ].filter(Boolean).join(" · ");
@@ -74,10 +71,10 @@ function description(source: Source) {
 function clues(source:Source) {
   const earlier=source.previousAt && new Date(source.previousAt).toLocaleDateString("zh-CN",{timeZone:"Asia/Shanghai",month:"numeric",day:"numeric"});
   return [
-    source.reportedSource && "顾客自报 "+labelFor(source.reportedSource),
-    source.firstPlatform && source.firstPlatform!==source.platform && source.firstPlatform!==source.previousPlatform &&
-      "近 30 天最早已知渠道 "+labelFor(source.firstPlatform),
-    source.previousPlatform && [earlier+" 上次已知渠道 "+labelFor(source.previousPlatform),source.previousCampaign].filter(Boolean).join(" / "),
+    source.reportedSource && "顾客自报 "+(reportedSources.find(([key])=>key===source.reportedSource)?.[1] ?? source.reportedSource),
+    source.firstPlatform && platformLabel(source.firstPlatform)!==platformLabel(source.platform) && platformLabel(source.firstPlatform)!==platformLabel(source.previousPlatform ?? "") &&
+      "近 30 天最早已知渠道 "+platformLabel(source.firstPlatform),
+    source.previousPlatform && [earlier+" 上次已知渠道 "+platformLabel(source.previousPlatform),source.previousCampaign].filter(Boolean).join(" / "),
     source.wechat ? "微信内打开" : "",
   ].filter(Boolean).join(" · ");
 }
@@ -91,7 +88,8 @@ export function OrderTraffic({ id }: { id: string }) {
     try {
       const { source } = await read<{source: Source | null}>("/api/admin/traffic-order?id=" + encodeURIComponent(id));
       setText(source
-        ? [description(source), evidence[source.evidence], "进入页面 " + source.landingPage, clues(source)].filter(Boolean).join(" · ")
+        ? [description(source), trafficEvidence[source.evidence], source.referrerHost && "来源域名 "+source.referrerHost,
+          "进入页面 " + source.landingPage, clues(source)].filter(Boolean).join(" · ")
         : "该订单未记录详细来源，无法反推访问渠道。");
     } catch { setText("读取失败，请重试"); } finally { setBusy(false); }
   }
@@ -113,6 +111,7 @@ function CampaignLinkBuilder() {
   const [draft, setDraft] = useState({ source: "wechat", medium: "social", campaign: "", content: "", ref: "" });
   const [link, setLink] = useState("");
   const [landing,setLanding] = useState("/");
+  const commissionPage = landing !== "/partner/" && !landing.startsWith("/guides/");
   const [qr, setQr] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -123,7 +122,8 @@ function CampaignLinkBuilder() {
     setFeedback("");
     setLink("");
     setQr("");
-    const { source, medium, campaign, content, ref } = draft;
+    const { source, medium, campaign, content } = draft;
+    const ref = commissionPage ? draft.ref : "";
     if (!campaignLabel(source) || !campaignLabel(medium) || !campaignLabel(campaign) || (content && !campaignLabel(content))) {
       setFeedback("请填写渠道、推广方式和活动名称。渠道标记最多 64 字，支持中英文、数字、点、下划线和短横线。");
       return;
@@ -157,17 +157,20 @@ function CampaignLinkBuilder() {
 
   return <details className="traffic-links">
     <summary>生成推广链接和二维码</summary>
-    <p>为每个活动和海报分别填写标记。需要代理归属时，请附上该代理已有的推广码。请勿填入客户姓名、邮箱或口令。</p>
+    <p>每个群、每张海报使用独立的渠道和素材标记。请勿填入姓名、邮箱或口令。</p>
+    <p>{commissionPage ? "需要代理归属时，请附上该代理已有的推广码。" : "合伙人计划和指南链接只统计来源。需要代理分佣时，请选择商店首页或商品页。"}</p>
     <form onSubmit={generate}>
       <fieldset disabled={busy}>
         <legend className="sr-only">推广信息</legend>
         <label>进入页面
           <select value={landing} onChange={event=>{setLanding(event.target.value);setLink("");setQr("");setFeedback("");}}>
-            {[["/","商店首页"],["/account/","Muse 账号"],["/token/","Muse Token"],["/gpt/","GPT"],["/gmail/","Gmail"],["/mail/","Mail"],["/claude/","Claude"],["/gemini/","Gemini"]].map(([value,label])=>
+            {[["/","商店首页"],["/account/","Muse 账号"],["/token/","Muse Token"],["/gpt/","GPT"],["/gmail/","Gmail"],["/mail/","Mail"],["/claude/","Claude"],["/gemini/","Gemini"],
+              ["/partner/","合伙人计划"],["/guides/partners/","合伙人说明"],["/guides/order-help/","付款与查单帮助"],
+              ["/guides/muse-account/","账号首次登录指南"],["/guides/muse-token/","Token 充值指南"]].map(([value,label])=>
               <option value={value} key={value}>{label}</option>)}
           </select>
         </label>
-        {campaignFields.map(({ name, label, placeholder }) => <label key={name}>
+        {campaignFields.filter(({name})=>commissionPage || name!=="ref").map(({ name, label, placeholder }) => <label key={name}>
           {label}
           <input value={draft[name]} placeholder={placeholder} maxLength={64} autoComplete="off" spellCheck={false}
             onChange={event => {
@@ -264,7 +267,7 @@ function TrafficReport({ data }: { data: Report }) {
       {data.recent.length === 0 && <p>暂无来源记录。</p>}
       {data.recent.map((row, i) => <p key={i}>
         {new Date(row.createdAt).toLocaleString("zh-CN", {timeZone:"Asia/Shanghai"})} · {description(row)}
-        {" · "}{evidence[row.evidence]} · {row.referrerHost || "未提供来源域名"} · {row.landingPage}
+        {" · "}{trafficEvidence[row.evidence]} · {row.referrerHost || "未提供来源域名"} · {row.landingPage}
         {clues(row) && <small className="source-clue">{clues(row)}</small>}
       </p>)}
       <p>链接标记反映推广渠道，实际分享平台可能不同。微信内打开仅代表浏览环境。统计不记录姓名、IP、完整来源网址或搜索词，不用于认定客户身份或计算佣金。</p>

@@ -1,6 +1,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {classifyTraffic,campaignLabel,clickSource} from '../src/lib/traffic.ts';
+import {classifyTraffic,campaignLabel,clickSource,platformLabel,trafficEvidence} from '../src/lib/traffic.ts';
+test('链接渠道名称和实际来源证据分开显示',()=>{
+  const tagged=classifyTraffic({utmSource:"ChatGPT.com",referrer:"https://www.bing.com/search?q=private"});
+  assert.equal(platformLabel(tagged.platform),"ChatGPT");
+  assert.equal(trafficEvidence[tagged.evidence],"链接标记");
+  assert.equal(tagged.host,"www.bing.com");
+  assert.equal(platformLabel("wechat"),"微信");
+  assert.equal(platformLabel("copilot.microsoft.com"),"Microsoft Copilot");
+  assert.equal(platformLabel("chatgpt.com.example.org"),"chatgpt.com.example.org");
+  assert.equal(platformLabel("my-campaign"),"my-campaign");
+});
 test('来源按域名边界分类，微信环境不冒充推荐来源',()=>{
  assert.equal(classifyTraffic({referrer:'https://google.com.evil.test/a'}).channel,'external');
  assert.equal(classifyTraffic({referrer:'https://gemini.google.com/app'}).platform,'Gemini');
