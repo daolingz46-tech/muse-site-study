@@ -161,6 +161,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
   let tamperNextSignature = false;
   const invitations = new Map(), freeCodes = new Map();
   const dispatches=[];
+  const uncertainMail = new Set();
   let gatewayCalls = 0;
   let paidBuyers = new Set();
   const seenConsults = [];
@@ -185,6 +186,7 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
             const mail = await request.json();
             if(mail.subject.includes("免费开通标准合伙人")) freeCodes.set(mail.to[0],mail.text.match(/[0-9]{8}/)?.[0]);
             dispatches.push({id:request.headers.get("Idempotency-Key"),time:Date.now(),subject:mail.subject});
+            if (uncertainMail.has(request.headers.get("Idempotency-Key"))) return new Response(null,{status:503});
             const token = mail.text.match(/#activate=([a-f0-9-]+)/)?.[1];
             if (token) {
               if (mail.to[0] === "partner-max@example.com") return new Response(null,{status:503});
@@ -431,7 +433,16 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
       forceVerify: true,
     });
     assert.equal(museConfirmed.status, 200);
-    await new Promise(resolve => setTimeout(resolve, 80));
+    async function waitForMail(order, expected = "sent") {
+      const deadline = Date.now() + 3000;
+      do {
+        const task = await db.prepare("SELECT state FROM supplier_fulfillment WHERE orderId=?").bind(order.id).first();
+        if (task?.state === expected) return;
+        await new Promise(resolve => setTimeout(resolve, 15));
+      } while (Date.now() < deadline);
+      assert.fail("Expected local fulfillment state " + expected);
+    }
+    await waitForMail(museOrder);
     const museDelivered = await postJson(mf, "/api/orders/lookup", {
       id: museOrder.id,
       token: museOrder.token,
@@ -933,5 +944,88 @@ test("Vibe Pay 买断模式接入 90 元 GPT Plus 成品号端到端流程", asy
     assert.equal(after.referralCode,direct.referralCode);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_upgrade'").first()).n,3);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM agent_audit WHERE action='membership_purchase'").first()).n,2);
+
+    await t.test("独立老号只在系统核款后发对应库存，补货、并发回查和邮件异常不会重复发货", async () => {
+      await db.prepare("DELETE FROM rate_limits").run();
+      const runtime = await mf.getWorker();
+      const checkQueue = () => runtime.scheduled({scheduledTime:Date.now(),cron:"*/5 * * * *"});
+      const buyOld = async (label, options = {}) => {
+        const response = await postJson(mf, "/api/orders", {
+          product:"muse", planId:"museOld", expectedUnitPriceCents:1200, email:label+"@example.com",
+          method:"alipay", acceptedTerms:true, requestId:randomUUID(), paymentMode:"exact-cents", ...options,
+        });
+        assert.equal(response.status, 201);
+        return response.json();
+      };
+      const lookup = async order => {
+        const response = await postJson(mf, "/api/orders/lookup", {id:order.id,token:order.token,forceVerify:true});
+        assert.equal(response.status,200);
+        return response.json();
+      };
+      const stock = async (id, product = "owner:museOld") => {
+        const card = id + "@example.com----" + randomUUID() + "\nhttps://example.com/otp/" + id;
+        await db.prepare("INSERT INTO inventory_cards(id,product,card,cardHash,tradeNo,createdAt,costCents) VALUES(?,?,?,?,?,?,?)")
+          .bind(id,product,card,randomUUID(),id,Date.now(),150).run();
+      };
+      const assigned = async id => (await db.prepare("SELECT COALESCE(orderId,batchOrderId) AS assigned FROM inventory_cards WHERE id=?").bind(id).first()).assigned;
+      const sends = order => dispatches.filter(m=>m.id==="supplier-delivery:"+order.id).length;
+      const status = async order => (await db.prepare("SELECT status FROM orders WHERE id=?").bind(order.id).first()).status;
+      await stock("old-expired");
+      await db.prepare("INSERT INTO inventory_guides(product,tradeNo,content,expiresOn,updatedAt) VALUES('owner:museOld','old-expired','old','2000-01-01',?)").bind(Date.now()).run();
+      await stock("bundle-only","muse310");
+      await stock("old-available");
+      const old = await buyOld("first-old");
+      assert.equal((await lookup(old)).status,"pending");
+      assert.equal(await assigned("old-available"),null);
+      paidBuyers.add(old.id);
+      await Promise.all([lookup(old),lookup(old)]);
+      await waitForMail(old);
+      assert.equal((await lookup(old)).status,"complete");
+      assert.equal(await assigned("old-available"),old.id);
+      assert.equal(sends(old),1);
+      const history = await db.prepare("SELECT text FROM delivery_history WHERE orderId=? AND state='sent'").bind(old.id).first();
+      assert.ok(history.text.includes("otp/old-available") && history.text.includes("充值卡需另购") && history.text.includes("封号可补"));
+
+      const manual = await buyOld("manual-old",{method:"wechat"});
+      assert.equal(manual.vibePay,undefined);
+      await db.prepare("UPDATE orders SET status='processing',paidAt=?,reference='manual' WHERE id=?").bind(Date.now(),manual.id).run();
+      const held = await buyOld("held-old",{referralCode:after.referralCode});
+      await db.prepare("INSERT INTO commission_controls(orderId,state,updatedAt) VALUES(?,'hold',?)").bind(held.id,Date.now()).run();
+      const bundle = await buyOld("paired",{planId:"muse310",expectedUnitPriceCents:5500});
+      const delayed = await buyOld("delayed");
+      for (const order of [held,bundle,delayed]) {
+        paidBuyers.add(order.id);
+        assert.equal((await lookup(order)).status,"processing");
+      }
+      await checkQueue();
+      assert.equal(await status(delayed),"processing");
+      assert.equal(await assigned("old-expired"),null);
+      assert.equal(await assigned("bundle-only"),null);
+      await stock("old-restocked");
+      await checkQueue();
+      await waitForMail(delayed);
+      assert.equal(await assigned("old-restocked"),delayed.id);
+      assert.equal(sends(delayed),1);
+
+      const uncertain = await buyOld("uncertain");
+      uncertainMail.add("supplier-delivery:"+uncertain.id);
+      await stock("old-uncertain");
+      paidBuyers.add(uncertain.id);
+      await lookup(uncertain);
+      await waitForMail(uncertain,"mail_unknown");
+      assert.equal(await assigned("old-uncertain"),uncertain.id);
+      await stock("old-spare");
+      await checkQueue();
+      await db.prepare("UPDATE commission_controls SET state='refunded' WHERE orderId=?").bind(held.id).run();
+      await checkQueue();
+      assert.equal(await assigned("old-spare"),null);
+      assert.equal(await assigned("bundle-only"),null);
+      for (const order of [manual,held,bundle]) {
+        assert.equal(await status(order),"processing");
+        assert.equal(sends(order),0);
+      }
+      for (const order of [old,delayed,uncertain]) assert.equal(sends(order),1);
+      assert.equal(await status(uncertain),"processing");
+    });
   }
 });
