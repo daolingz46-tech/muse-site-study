@@ -188,6 +188,17 @@ async function fullFlow(width, height, path) {
     await expect(dialog.getByLabel("邮箱验证码")).toBeVisible();
     await expect(dialog.getByLabel("邮箱验证码")).toBeFocused();
     await shot("partner-code");
+    await dialog.getByLabel("邮箱验证码").fill("98765432");
+    await dialog.getByLabel("关闭下单窗口").click();
+    await landed(ctx);
+    await card("partner").click();
+    await expect(dialog.getByLabel("邮箱验证码")).toBeVisible();
+    await expect(dialog.getByLabel("邮箱验证码")).toHaveValue("");
+    await expect(dialog.getByRole("button",{name:/秒后可重发/})).toBeDisabled();
+    expect(access).toHaveLength(1);
+    expect(await page.evaluate(email => [localStorage,sessionStorage].some(store =>
+      Object.values(store).some(value => value.includes(email) || value.includes("98765432") || value.includes("数字商品资讯"))
+    ),access[0].email)).toBe(false);
     await dialog.getByLabel("邮箱验证码").fill("12345678");
     await dialog.getByRole("button",{name:"确认免费开通"}).click();
     await expect(dialog.getByText("标准合伙人已开通")).toBeVisible();
@@ -276,12 +287,20 @@ async function otpErrors() {
   await page.keyboard.press("Escape");
   await landed(ctx);
   state.delay=0;
-  await preparePartner(ctx);
-  await send.click();
+  await card("partner").click();
   const code = dialog.getByLabel("邮箱验证码");
   const confirm = dialog.getByRole("button",{name:"确认免费开通"});
   await expect(code).toBeVisible();
   await expect(dialog.getByRole("button",{name:/秒后可重发/})).toBeDisabled();
+  expect(access).toHaveLength(2);
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 65_000;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await dialog.getByRole("button",{name:"重新发送验证码"}).click();
+  await expect(dialog.getByRole("button",{name:/秒后可重发/})).toBeDisabled();
+  expect(access).toHaveLength(3);
   await dialog.getByRole("button",{name:"更换邮箱"}).click();
   await expect(dialog.getByLabel("联系邮箱")).toHaveValue("sample@example.com");
   await dialog.getByLabel("联系邮箱").fill("changed@example.com");
@@ -306,6 +325,34 @@ async function otpErrors() {
   expect(paymentImages.every(path=>path==="/api/payment-qr/alipay")).toBe(true);
   await finish();
   console.log("OTP validation, change email, stale response, malformed success, no paid checkout OK. Button feedback "+feedback+" ms");
+}
+
+async function verificationExpiry() {
+  const ctx = await shop(390,844,"/account/",{motion:false});
+  const {page,card,dialog,access,state,finish} = ctx;
+  await landed(ctx);
+  await preparePartner(ctx);
+  state.delay=1200;
+  await dialog.getByRole("button",{name:"获取邮箱验证码"}).click();
+  await page.keyboard.press("Escape");
+  await landed(ctx);
+  await card("partner").click();
+  await expect(dialog.getByLabel("邮箱验证码")).toBeVisible();
+  expect(access).toHaveLength(1);
+  await page.keyboard.press("Escape");
+  await landed(ctx);
+  await page.evaluate(() => {
+    const now=Date.now;
+    Date.now=()=>now()+301_000;
+  });
+  await card("partner").click();
+  await expect(dialog.getByRole("button",{name:"获取邮箱验证码"})).toBeVisible();
+  await expect(dialog.getByLabel("联系邮箱")).toHaveValue("");
+  await expect(dialog.getByLabel("怎么称呼你")).toHaveValue("");
+  await expect(dialog.getByLabel("邮箱验证码")).toHaveCount(0);
+  expect(access).toHaveLength(1);
+  await finish();
+  console.log("Reopen during send, no duplicate mail, memory-only contact expires after five minutes OK");
 }
 
 async function slowArtwork() {
@@ -460,6 +507,15 @@ async function legacyReceipts() {
   await pane.getByLabel("渠道名称或简介").fill("示例渠道");
   await pane.getByLabel("联系邮箱").fill("link@example.com");
   await pane.getByRole("button",{name:"获取邮箱验证码"}).click();
+  await pane.getByLabel("邮箱验证码").fill("87654321");
+  await pane.locator(".close").click();
+  await oldLink.page.locator('[data-tier="partner-pro"]').click();
+  await expect(pane.getByLabel("联系邮箱")).toHaveValue("");
+  await pane.locator(".close").click();
+  await oldLink.page.locator('[data-tier="partner-basic"]').click();
+  await expect(pane.getByLabel("怎么称呼你")).toHaveValue("示例");
+  await expect(pane.getByLabel("邮箱验证码")).toHaveValue("");
+  expect(oldLink.access).toHaveLength(1);
   await pane.getByLabel("邮箱验证码").fill("12345678");
   await pane.getByRole("button",{name:"确认免费开通"}).click();
   await expect(pane.locator("h2")).toHaveText("标准合伙人已开通");
@@ -493,6 +549,7 @@ try {
   await fullFlow(320,630,"/gpt/");
   await slowArtwork();
   await otpErrors();
+  await verificationExpiry();
   await retryAndResume();
   await unavailableAndValidation();
   await unavailableCatalogue();

@@ -1,7 +1,7 @@
 import QRCode from "qrcode";
 import {checkoutTraffic,trackProduct} from "../../src/components/sites/muse/traffic-client";
 import { supportQQ } from "../../src/components/sites/muse/catalog";
-import { freePartnerAccess, resendSeconds, standardPartner } from "../../src/components/sites/muse/free-partner";
+import { freeSignup, standardPartner } from "../../src/components/sites/muse/free-partner";
 import { saveOrder } from "../../src/components/sites/muse/saved-orders";
 
 if (!location.hash) trackProduct("partner",false);
@@ -14,6 +14,7 @@ const choices = Array.from(document.querySelectorAll("[data-tier]"));
 const storageKey = "partner-checkout-v1";
 const sessions = new Map();
 let current;
+let stopFree;
 
 // Promotion prices are verified on order creation. Until API plans have a
 // matching Alipay product their buttons only collect free reservations.
@@ -85,6 +86,8 @@ async function post(path,data) {
   return result;
 }
 function show(content,planId) {
+  stopFree?.();
+  stopFree = undefined;
   box.classList.remove("api");
   box.dataset.plan = planId || "";
   pane.innerHTML = content;
@@ -131,55 +134,47 @@ function start(choice, fromGift = false) {
   const feedback = form.querySelector("[role=alert]");
   if (free) {
     pane.querySelector(".plan-summary").textContent = "¥0 免费开通 · 永久有效 · 利润分成 "+standardPartner.shareBps/100+"%";
-    const email = form.elements.email;
-    let nextSend = 0;
-    const countdown = () => {
-      const resend = form.querySelector(".resend");
-      if (!resend || !form.isConnected) return;
-      const left = Math.ceil((nextSend - Date.now()) / 1000);
-      resend.disabled = button.disabled || left > 0;
-      resend.textContent = left > 0 ? left+" 秒后可重发" : "重新发送验证码";
-      if (left > 0) setTimeout(countdown, 1000);
-    };
+    let deadline;
     async function submitFree(send) {
-      if (button.disabled || (send && Date.now()<nextSend)) return;
+      if (button.disabled) return;
       const data = Object.fromEntries(new FormData(form));
-      for (const field of form.elements) field.disabled = true;
-      button.textContent = send ? "正在发送验证码…" : "正在开通…";
-      feedback.textContent = "";
-      try {
-        await freePartnerAccess(data, send ? undefined : data.code, fromGift);
-        if (!send) markActive(choice);
-        if (!box.open || !form.isConnected) return;
-        if (!send) return freeSuccess();
-        if (!form.elements.code) {
-          button.insertAdjacentHTML("beforebegin",`<div class="verify-code">
-            <label>邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" required pattern="[0-9]{8}" maxlength="8" placeholder="请输入 8 位验证码"></label>
-            <button type="button" class="resend"></button></div>`);
-          form.querySelector(".resend").onclick = () => submitFree(true);
-        }
-        form.elements.code.value = "";
-        nextSend = Date.now() + resendSeconds*1000;
-        feedback.textContent = "请查收邮箱的最新验证码，5 分钟内有效。";
-        countdown();
-      } catch (error) {
-        feedback.textContent = error.message || "暂时无法确认，请稍后重试。";
-      } finally {
-        for (const field of form.elements) field.disabled = false;
-        if (form.elements.code) {
-          form.querySelector(".resend").disabled = Date.now() < nextSend;
+      if (await freeSignup.submit(data,send ? undefined : data.code,fromGift)) markActive(choice);
+    }
+    function renderFree() {
+      if (!box.open || !form.isConnected) return;
+      const {active,busy,expiresAt,expired,retryIn = 0,error} = freeSignup.snapshot();
+      if (active) return freeSuccess();
+      if (expiresAt && !form.elements.code) {
+        button.insertAdjacentHTML("beforebegin",`<div class="verify-code">
+          <label>邮箱验证码<input name="code" autocomplete="one-time-code" inputmode="numeric" required pattern="[0-9]{8}" maxlength="8" placeholder="请输入 8 位验证码"></label>
+          <button type="button" class="resend"></button></div>`);
+        form.querySelector(".resend").onclick = () => submitFree(true);
+      }
+      if (!expiresAt) form.querySelector(".verify-code")?.remove();
+      if (expired && deadline) form.reset();
+      for (const field of form.elements) field.disabled = !!busy;
+      button.textContent = busy === "send" ? "正在发送验证码…" : busy === "check" ? "正在开通…" :
+        expiresAt ? "确认免费开通" : label;
+      const message = error || (expiresAt ? "请查收邮箱的最新验证码，5 分钟内有效。" : "");
+      if (message !== feedback.textContent) feedback.textContent = message;
+      if (expiresAt) {
+        const resend = form.querySelector(".resend");
+        resend.disabled = !!busy || retryIn > 0;
+        resend.textContent = retryIn > 0 ? retryIn+" 秒后可重发" : "重新发送验证码";
+        if (deadline !== expiresAt) {
+          form.elements.code.value = "";
           form.elements.code.focus();
         }
-        button.textContent = form.elements.code ? "确认免费开通" : label;
       }
+      deadline = expiresAt;
     }
-    email.oninput = () => {
-      form.querySelector(".verify-code")?.remove();
-      nextSend = 0;
-      feedback.textContent = "";
-      button.textContent = label;
-    };
+    stopFree = freeSignup.subscribe(renderFree);
+    const draft = freeSignup.snapshot().profile;
+    if (draft) for (const key of ["email","applicant","channel","intro"]) form.elements[key].value = draft[key];
+    form.elements.email.oninput = freeSignup.changeEmail;
+    form.oninput = freeSignup.clearError;
     form.onsubmit = event => { event.preventDefault(); void submitFree(!form.elements.code); };
+    renderFree();
     return;
   }
   let requestId,previous;
@@ -378,6 +373,8 @@ function checkout(ref,initial) {
 
 box.addEventListener("close",()=>{
   if (box.open) return;
+  stopFree?.();
+  stopFree = undefined;
   current?.stop();
   current = undefined;
   delete box.dataset.plan;

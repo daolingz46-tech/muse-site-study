@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { preload } from "react-dom";
 import { ArrowRight, Check, CircleCheck, X } from "lucide-react";
 import { validDeliveryAddress } from "@/lib/delivery-address";
 import { christmasGift } from "@/lib/products";
 import { GiftArt, type GiftKind, type GiftStatus } from "./ChristmasGift";
 import { formatMoney, plusTerms } from "./catalog";
-import { freePartnerAccess, resendSeconds, standardPartner } from "./free-partner";
+import { freeSignup, standardPartner } from "./free-partner";
 import { createStoreOrder, lookupStoreOrder, storeApiUrl, type CreateStoreOrder } from "./store-api";
 import { readSavedOrders, saveOrder } from "./saved-orders";
 import { SupportContact, SupportGroup, type Contact } from "./SupportContact";
@@ -76,43 +76,30 @@ export function GiftCheckout(props: GiftProps) {
 }
 
 function PartnerGift({opened, onActivated}: Pick<GiftProps, "opened" | "onActivated">) {
-  const [busy, setBusy] = useState<"send" | "check" | null>(null);
-  const [sentTo, setSentTo] = useState("");
-  const [error, setError] = useState("");
-  const [retryIn, setRetryIn] = useState(0);
+  const {busy,profile,expiresAt,expired,error,retryIn = 0,active} =
+    useSyncExternalStore(freeSignup.subscribe, freeSignup.snapshot, freeSignup.initial);
+  const sentTo = expiresAt && profile?.email;
   const form = useRef<HTMLFormElement>(null);
   const code = useRef<HTMLInputElement>(null);
   const emailField = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (sentTo) code.current?.focus();
-  }, [sentTo]);
-  useEffect(() => {
-    if (!retryIn || opened) return;
-    const timer = setTimeout(() => setRetryIn(value => value - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [retryIn, opened]);
+    if (!expiresAt || busy) return;
+    const frame = requestAnimationFrame(() => code.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [expiresAt, busy]);
 
   async function submit(send: boolean) {
     if (!form.current || busy || opened) return;
     const data = new FormData(form.current);
     const field = (name: string) => String(data.get(name) || "").trim();
     const email = sentTo || field("email").toLowerCase();
-    setBusy(send ? "send" : "check");
-    setError("");
-    try {
-      await freePartnerAccess({applicant: field("applicant"), channel: field("channel"), intro: field("intro"), email},
-        send ? undefined : field("code"), true);
-      if (send) {
-        setSentTo(email);
-        setRetryIn(resendSeconds);
-        if (code.current) { code.current.value = ""; code.current.focus(); }
-      } else onActivated();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "开通失败，请稍后重试。");
-    } finally { setBusy(null); }
+    const activated = await freeSignup.submit({
+      applicant:field("applicant"),channel:field("channel"),intro:field("intro"),email,
+    }, send ? undefined : field("code"), true);
+    if (activated) onActivated();
   }
 
-  if (opened) return <div className="noel-state" role="status">
+  if (opened || active) return <div className="noel-state" role="status">
     <CircleCheck size={42} className="noel-success" aria-hidden="true"/>
     <p className="noel-success-title">标准合伙人已开通</p>
     <p>已验证邮箱。进入工作台即可复制你的专属推广链接。</p>
@@ -122,25 +109,25 @@ function PartnerGift({opened, onActivated}: Pick<GiftProps, "opened" | "onActiva
   return <form className="muse-checkout-viewport noel-form" ref={form} onSubmit={event => {
     event.preventDefault();
     void submit(!sentTo);
-  }} onChange={() => setError("")}>
+  }} onChange={freeSignup.clearError}>
     <div className="noel-price"><strong>¥{standardPartner.priceCents / 100}</strong><span>免费开通</span></div>
-    <fieldset disabled={!!busy} hidden={!!sentTo}>
+    <fieldset key={expired ? "expired" : "details"} disabled={!!busy} hidden={!!sentTo}>
       <div className="noel-fields">
-        <label>怎么称呼你<input name="applicant" autoComplete="name" maxLength={60} pattern=".*\S.*" required placeholder="姓名或昵称"/></label>
-        <label>推广渠道<select name="channel"><option>社群</option><option>内容平台</option><option>个人网站</option></select></label>
+        <label>怎么称呼你<input name="applicant" defaultValue={profile?.applicant} autoComplete="name" maxLength={60} pattern=".*\S.*" required placeholder="姓名或昵称"/></label>
+        <label>推广渠道<select name="channel" defaultValue={profile?.channel}><option>社群</option><option>内容平台</option><option>个人网站</option></select></label>
       </div>
-      <label>渠道名称或简介<input name="intro" maxLength={120} required pattern=".*\S.*" placeholder="例如，数码产品交流群"/></label>
-      <label>联系邮箱<input type="email" name="email" ref={emailField} maxLength={254} required pattern=".+@.+[.].+"
+      <label>渠道名称或简介<input name="intro" defaultValue={profile?.intro} maxLength={120} required pattern=".*\S.*" placeholder="例如，数码产品交流群"/></label>
+      <label>联系邮箱<input type="email" name="email" defaultValue={profile?.email} ref={emailField} maxLength={254} required pattern=".+@.+[.].+"
         autoComplete="email" placeholder="用于验证和登录工作台"/></label>
       <p className="noel-info">每个邮箱限开通一次。验证后即可使用，无需付款。</p>
     </fieldset>
     {sentTo && <fieldset disabled={!!busy}>
       <p role="status" className="noel-info">请查收 <b>{sentTo}</b> 的最新验证码，5 分钟内有效。</p>
-      <label>邮箱验证码<input name="code" ref={code} required inputMode="numeric" autoComplete="one-time-code"
+      <label>邮箱验证码<input name="code" key={expiresAt} ref={code} required inputMode="numeric" autoComplete="one-time-code"
         pattern="[0-9]{8}" maxLength={8} placeholder="请输入 8 位验证码"/></label>
       <div className="noel-code-actions">
         <button type="button" onClick={() => {
-          setSentTo(""); setError(""); setRetryIn(0);
+          freeSignup.changeEmail();
           requestAnimationFrame(() => emailField.current?.focus());
         }}>更换邮箱</button>
         <button type="button" disabled={retryIn > 0} onClick={() => void submit(true)}>
