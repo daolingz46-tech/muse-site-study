@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import Image from "next/image";
+import { preload } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X, Headset, ArrowUp } from "lucide-react";
@@ -32,6 +33,9 @@ import { christmasGift, token30 } from "@/lib/products";
 
 type Product = keyof typeof productPaths;
 type TopTabId = typeof storeTabs[number]["id"];
+const catalogPath = "/api/catalog/custom";
+const firstCatalogUrl = storeApiUrl(catalogPath + "?initial=1");
+const catalogRefreshMs = 15_000;
 const museSubTabs = [
   { id: "muse", title: "Muse AI", badge: "成品账号", ariaLabel: "Muse AI 成品账号" },
   { id: "muse-token", title: "Muse Token", badge: "额度充值", ariaLabel: "Muse Token" },
@@ -78,6 +82,7 @@ type ProductOfferCardProps = {
   badge?: string;
   scarce?: boolean;
   onBuy: () => void;
+  onRetry?: () => void;
   pausedLabel?: string;
   promotion?: {label:string;endsAt:number};
   saleState?: "soldOut" | "paused" | "checking";
@@ -113,10 +118,11 @@ function usePromotionTime(endsAt?: number) {
   return <time dateTime={end.toISOString()}>{remaining}</time>;
 }
 
-function ProductOfferCard({ promotion, title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, limited, unavailable, saleState, pausedLabel, onChoose, children }: ProductOfferCardProps) {
+function ProductOfferCard({ promotion, title, logo, amountCents, priceLabel, recommended, details, status, sales, badge, scarce, onBuy, onRetry, limited, unavailable, saleState, pausedLabel, onChoose, children }: ProductOfferCardProps) {
   if (saleState) {
-    unavailable = saleState === "checking" ? "加载中…" : saleState === "soldOut" ? "已售罄" : pausedLabel ?? "暂停销售";
-    badge = unavailable;
+    unavailable = saleState === "checking" ? (onRetry ? "重新加载" : "加载中…") :
+      saleState === "soldOut" ? "已售罄" : pausedLabel ?? "暂停销售";
+    badge = onRetry ? "未获取到价格" : unavailable;
     status = undefined;
     scarce = recommended = false;
   }
@@ -130,7 +136,7 @@ function ProductOfferCard({ promotion, title, logo, amountCents, priceLabel, rec
       <span className={scarce && !promoTime ? "muse-offer-badge is-scarce" : "muse-offer-badge"}>{promoTime ? promotion?.label : badge ?? (scarce ? "市场稀缺" : "余量充足")}</span>
     </span>
     <span className="muse-offer-price">
-      <strong>¥{formatMoney(amountCents).replace(/\.00$/, "")}</strong>
+      <strong>{saleState === "checking" ? "¥ —" : "¥" + formatMoney(amountCents).replace(/\.00$/, "")}</strong>
       {priceLabel && <span>{priceLabel}</span>}
     </span>
     <div className="muse-offer-details">{details.map(detail => <span key={detail}>{detail}</span>)}{children}</div>
@@ -140,9 +146,10 @@ function ProductOfferCard({ promotion, title, logo, amountCents, priceLabel, rec
       {status && <span>{status}</span>}
       {sales && <span className="muse-offer-sales">{sales}</span>}
     </span>}
-    <button type="button" className="muse-buy-action" disabled={servicePreview || !!unavailable} aria-haspopup="dialog"
+    <button type="button" className="muse-buy-action" disabled={servicePreview || (!!unavailable && !onRetry)}
+      aria-haspopup={onRetry ? undefined : "dialog"}
       aria-label={(unavailable ?? "立即下单") + " · " + title}
-      onClick={() => { onChoose?.(); onBuy(); }}>
+      onClick={onRetry ?? (() => { onChoose?.(); onBuy(); })}>
       {unavailable ?? (servicePreview ? "预览中" : <>立即下单 <ArrowRight size={15} aria-hidden="true" /></>)}
     </button>
   </article>;
@@ -212,6 +219,8 @@ const gptPlans = [
 let focusTabAfterNavigation: string | null = null;
 
 export function MuseStorefront({ initialProduct = "muse" }: { initialProduct?: Product }) {
+  // Start the public price/hold request while the storefront bundle downloads.
+  if (!servicePreview) preload(firstCatalogUrl, { as:"fetch", crossOrigin:"anonymous", fetchPriority:"high" });
   const pathname = usePathname();
   const path = pathname.replace(/\/?$/, "/");
   const entry = (Object.keys(productPaths) as Product[]).find(id => productPaths[id] === path);
@@ -624,16 +633,19 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
   const customProducts = baseCustomProducts.map(item => ({
     ...item, priceCents:priceFor("custom:"+item.id,item.priceCents),
   }));
-  const offerProps = (key:string) => ({
-    saleState: holds ? holds[key] : "checking" as const,
-    promotion: promotions[key],
-  });
+  const firstCatalogRequest = useRef(true);
   const catalogRequest = useRef<Promise<boolean> | null>(null);
   const refreshCatalog = useCallback(() => {
     if (catalogRequest.current) return catalogRequest.current;
     async function load() {
       try {
-        const response = await fetch(storeApiUrl("/api/catalog/custom"), {cache:"no-store", signal:AbortSignal.timeout(10000)});
+        // A tab opened in the background can have an old unconsumed preload.
+        // Give retries and refreshes their own URL, always checked with the server.
+        const useInitial = firstCatalogRequest.current && !servicePreview && performance.now() < catalogRefreshMs;
+        firstCatalogRequest.current = false;
+        const response = await fetch(useInitial ? firstCatalogUrl : storeApiUrl(catalogPath), {
+          cache:"no-store", signal:AbortSignal.timeout(10000),
+        });
         const data = response.ok ? await response.json() : null;
         if (!Array.isArray(data?.items)) throw new Error();
         setDisplayOrder(data.displayOrder ?? {});
@@ -657,10 +669,24 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
   useEffect(() => {
     function refresh() { if (!document.hidden) void refreshCatalog(); }
     refresh();
-    const timer = window.setInterval(refresh, 15000);
+    const timer = window.setInterval(refresh, catalogRefreshMs);
     document.addEventListener("visibilitychange", refresh);
-    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+    window.addEventListener("online", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
+    };
   }, [refreshCatalog]);
+  function retryCatalog() {
+    setCatalogError(false);
+    void refreshCatalog();
+  }
+  const offerProps = (key:string) => ({
+    saleState: holds ? holds[key] : "checking" as const,
+    promotion: promotions[key],
+    onRetry: !holds && catalogError ? retryCatalog : undefined,
+  });
   const [stock, setStock] = useState<Record<string, boolean | null>>({});
   const [requestText, setRequestText] = useState("");
   const [requestBusy, setRequestBusy] = useState(false);
@@ -1345,7 +1371,9 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
                     details={[item.description]} onChoose={() => setGptPlanId("custom:" + item.id)} />
                 ))}
                 <GridGreeting count={claudeOffers.length} />
-                {!claudeOffers.length && <p role="status">{catalogError ? "商品加载失败，正在重试…" : holds ? "此服务暂未上架" : "正在加载商品…"}</p>}
+                {!claudeOffers.length && (catalogError && !holds ?
+                  <button type="button" className="muse-buy-action" onClick={retryCatalog}>重新加载商品</button> :
+                  <p role="status">{holds ? "此服务暂未上架" : "正在加载商品…"}</p>)}
               </> : isGemini ? <>
                 {byDisplayOrder(
                   byTierOrder([...geminiProducts, null], item => item ? item.title : geminiPro.title),
