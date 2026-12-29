@@ -155,22 +155,37 @@ function ProductOfferCard({ promotion, title, logo, amountCents, priceLabel, rec
   </article>;
 }
 
+const brandArt = {
+  muse: ["glass/muse-logo.webp"], gpt: ["glass/openai-mark.webp"], claude: ["claude.svg"],
+  mail: ["glass/mail-com.webp"], gmail: ["glass/gmail-mark.webp"],
+  gemini: ["glass/gemini.webp", "glass/antigravity.webp"],
+} as const satisfies Record<TopTabId, readonly string[]>;
+
+function prepareBrand(id: TopTabId) {
+  for (const path of brandArt[id]) preload(assetBase + "/sites/muse/" + path, {as: "image", fetchPriority: "low"});
+}
+
+function BrandImage({ art, fallback, size, alt = "" }: { art: string; fallback: string; size: number; alt?: string }) {
+  const [failed, setFailed] = useState(false);
+  return <Image src={assetBase + "/sites/muse/" + (failed ? fallback : art)}
+    width={size} height={size} alt={alt} loading="eager" draggable={false}
+    onError={failed || art === fallback ? undefined : () => setFailed(true)} />;
+}
+
 function GeminiFloatingLogo() {
   return <div className="gemini-floating-logo" role="img" aria-label="Gemini × Antigravity">
-    <span><Image src={assetBase + "/sites/muse/glass/gemini.webp"} width={92} height={92} alt="" draggable={false} />Gemini</span>
+    <span><BrandImage art={brandArt.gemini[0]} fallback="gemini.svg" size={92} />Gemini</span>
     <b aria-hidden="true">×</b>
-    <span><Image src={assetBase + "/sites/muse/glass/antigravity.webp"} width={92} height={92} alt="" draggable={false} />Antigravity</span>
+    <span><BrandImage art={brandArt.gemini[1]} fallback="antigravity.svg" size={92} />Antigravity</span>
     <WinterMark brand="gemini" />
   </div>;
 }
 
-const glassMarks = {
-  muse: "muse-logo", gpt: "openai-mark", mail: "mail-com", gmail: "gmail-mark",
-};
-
 function ProductLogo({ group, secondary }: { group: TopTabId; secondary: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(group);
+  // Hidden, stacked images are still inside the viewport. Mount each mark only
+  // when requested, then keep it mounted for crossfades and instant revisits.
+  const [{ visible, seen }, setStage] = useState(() => ({ visible: group, seen: [group] }));
 
   // Keep the outgoing mark visible until every image in the new one is ready.
   useEffect(() => {
@@ -180,20 +195,21 @@ function ProductLogo({ group, secondary }: { group: TopTabId; secondary: boolean
     let cancelled = false;
     const images = Array.from(layer.querySelectorAll("img"));
     void Promise.allSettled(images.map(img => img.decode())).then(() => {
-      if (!cancelled) setVisible(group);
+      if (!cancelled) setStage(previous => ({
+        visible: group, seen: previous.seen.includes(group) ? previous.seen : [...previous.seen, group],
+      }));
     });
     return () => { cancelled = true; };
   }, [group, visible]);
 
   return <div ref={frame} className="muse-logo-composition" data-secondary={secondary}>
     <FestivalWindow />
-    {storeTabs.map(({ id, label }) => (
+    {storeTabs.map(({ id, label, logo }) => (
       <div key={id} className="muse-logo-layer" data-brand={id} aria-hidden={visible !== id}>
-        {id === "gemini" ? <GeminiFloatingLogo /> : <span className="muse-logo-inner">
-          <Image src={id === "claude" ? assetBase + "/sites/muse/claude.svg" : assetBase + "/sites/muse/glass/" + glassMarks[id] + ".webp"}
-            width={768} height={768} alt={label + " 商品标志"} loading="eager" draggable={false} />
+        {(id === group || seen.includes(id)) && (id === "gemini" ? <GeminiFloatingLogo /> : <span className="muse-logo-inner">
+          <BrandImage art={brandArt[id][0]} fallback={logo} size={768} alt={label + " 商品标志"} />
           <WinterMark brand={id} />
-        </span>}
+        </span>)}
       </div>
     ))}
   </div>;
@@ -1021,6 +1037,8 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
   }
 
   function selectProduct(next: Product) {
+    const nextGroup = topTabForProduct(next);
+    if (nextGroup !== activeTopTab) prepareBrand(nextGroup);
     const path = assetBase + productPaths[next];
     setOrderOverride(null);
     setGiftCheckout(null);
@@ -1284,6 +1302,8 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
               <a draggable={false} key={id} id={`tab-${id}`} href={assetBase + productPaths[id]} role="tab"
                 aria-selected={selectedTop} aria-label={label} aria-controls="muse-product-panel"
                 tabIndex={selectedTop ? 0 : -1}
+                onPointerEnter={() => { if (!selectedTop) prepareBrand(id); }}
+                onFocus={() => { if (!selectedTop) prepareBrand(id); }}
                 onKeyDown={event => {
                   if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
                     event.preventDefault();

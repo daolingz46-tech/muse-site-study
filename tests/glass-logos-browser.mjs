@@ -2,16 +2,64 @@ import { chromium, expect } from "@playwright/test";
 import { resolve, sep } from "node:path";
 
 const browser = await chromium.launch({ channel: "chrome" });
+
+async function serveStore(page, onImage) {
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (url.pathname === "/api/catalog/custom") return route.fulfill({ json: { items: [], prices: {}, holds: {}, giftRemaining: 10 } });
+    if (url.pathname.startsWith("/api/")) return route.fulfill({ json: {} });
+    if (onImage && url.pathname.includes("/glass/") && await onImage(url.pathname) === "fail") return route.abort();
+    const path = resolve("out", "." + url.pathname + (url.pathname.endsWith("/") ? "index.html" : ""));
+    if (!path.startsWith(resolve("out") + sep)) return route.abort();
+    return route.fulfill({ path }).catch(() => route.abort());
+  });
+}
+
+async function delayedArtwork(width) {
+  const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: "block" });
+  const requests = [], errors = [];
+  const slow = Promise.withResolvers();
+  page.on("pageerror", error => errors.push(error.name));
+  await serveStore(page, async path => {
+    requests.push(path.split("/").at(-1));
+    if (path.endsWith("openai-mark.webp")) await slow.promise;
+    if (path.endsWith("mail-com.webp")) return "fail";
+  });
+  try {
+    await page.goto("http://127.0.0.1/account/");
+    const buy = page.getByRole("button", { name: /立即下单/ }).first();
+    await expect(buy).toBeEnabled();
+    expect(requests).toEqual(["muse-logo.webp"]);
+    // A slow image must not delay the new catalogue or remove the outgoing mark.
+    await page.locator("#tab-gpt").click();
+    await expect.poll(() => requests.includes("openai-mark.webp")).toBe(true);
+    await expect(page.locator(".muse-product-stage.is-gpt")).toBeVisible();
+    await expect(page.locator('[data-brand=muse]')).toHaveAttribute("aria-hidden", "false");
+    await buy.click();
+    await expect(page.locator(".muse-buy[open]")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".muse-buy[open]")).toHaveCount(0);
+    slow.resolve();
+    await expect(page.locator('[data-brand=gpt]')).toHaveCSS("opacity", "1");
+    // Failed decorative artwork should use the same icon as the category tab.
+    await page.locator("#tab-mail").click();
+    const fallback = page.locator('[data-brand=mail][aria-hidden=false] img');
+    await expect(fallback).toHaveAttribute("src", /\/mail-com\.svg$/);
+    await fallback.evaluate(img => img.decode());
+    await expect(buy).toBeEnabled();
+    expect(errors).toEqual([]);
+    console.log(width, "active artwork only, slow tab image, immediate checkout, icon fallback OK");
+  } finally {
+    slow.resolve();
+    await page.close();
+  }
+}
+
 try {
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
-    await page.route("**/*", route => {
-      const url = new URL(route.request().url());
-      if (url.hostname !== "127.0.0.1" || url.pathname.startsWith("/api/")) return route.fulfill({ json: {} });
-      const path = resolve("out", "." + url.pathname + (url.pathname.endsWith("/") ? "index.html" : ""));
-      if (!path.startsWith(resolve("out") + sep)) return route.abort();
-      return route.fulfill({ path }).catch(() => route.abort());
-    });
+    await serveStore(page);
     await page.goto("http://127.0.0.1/account/");
     await page.locator('[data-brand=muse] img').evaluate(img => img.decode());
     const motion = await page.evaluate(async () => {
@@ -80,6 +128,7 @@ try {
       console.log(width, tab, "ambient motion, no drag, reduced motion OK");
     }
     await page.close();
+    await delayedArtwork(width);
   }
 } finally {
   await browser.close();

@@ -711,7 +711,7 @@ a.muse-primary { text-decoration: none; }
 .muse-logo-layer[aria-hidden=true] > * { animation-play-state: paused; }
 @media (prefers-reduced-motion: no-preference) {
   .muse-logo-layer {
-    transition: opacity .38s ease-in-out, scale .46s var(--ease), visibility .38s;
+    transition: opacity .22s ease-in-out, scale .3s var(--ease), visibility .22s;
   }
   .muse-logo-layer[aria-hidden=true] { scale: .94; }
   .muse-logo-composition { transition: translate .46s var(--ease), rotate .46s var(--ease); }
