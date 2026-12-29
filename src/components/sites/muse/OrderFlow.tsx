@@ -96,8 +96,8 @@ async function generateAlipayBrandedQr(content: string): Promise<string> {
   return canvas.toDataURL("image/png");
 }
 
-export function PurchaseNotice({ support, onBack, onContinue, terms, title, paymentQrUrl, vibePayDirect = false, busy = false, error = "" }: {
-  onBack: () => void; onContinue: () => void; terms: ReadonlyArray<{ title: string; body: string }>;
+export function PurchaseNotice({ support, onBack, onClose, onContinue, terms, title, paymentQrUrl, vibePayDirect = false, busy = false, error = "" }: {
+  onBack: () => void; onClose: () => void; onContinue: () => void; terms: ReadonlyArray<{ title: string; body: string }>;
   support?:Contact; title: string; paymentQrUrl: string; vibePayDirect?: boolean; busy?: boolean; error?: string;
 }) {
   const payment = vibePayDirect
@@ -109,6 +109,7 @@ export function PurchaseNotice({ support, onBack, onContinue, terms, title, paym
   return <div className="muse-notice muse-step">
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" disabled={busy} onClick={onBack}><ArrowLeft size={15}/> 返回修改</button>
+      <button className="muse-dialog-x" type="button" aria-label="关闭下单窗口" onClick={onClose}><X size={18}/></button>
       <h1 id="muse-checkout-title">购买须知</h1><p className="muse-subtitle">{title}</p>
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
@@ -379,7 +380,7 @@ export function OrderPayment({ order, returnedFromAlipay = false, autoLaunchVibe
   return <div className="muse-order-stage muse-step">
     <header className="muse-checkout-heading">
       <button className="muse-back" type="button" onClick={onBack}><ArrowLeft size={15}/> 返回商品</button>
-      {(order.partnerGift || order.christmasGift) && <button className="muse-dialog-x" type="button" aria-label="关闭付款窗口" onClick={onBack}><X size={18}/></button>}
+      <button className="muse-dialog-x" type="button" aria-label="关闭付款窗口" onClick={onBack}><X size={18}/></button>
       <div className="muse-payment-summary"><h1 id="muse-checkout-title">{retiredBasic ? "标准合伙人现已免费" : order.partnerGift && order.status === "complete" ? "标准合伙人已开通" : giftReview ? "已收款，待核查" : confirmingReturn ? "正在确认付款" : canPay ? "支付订单" : paid ? "已付款，处理中" : customerOrderStatus[order.status === "pending" ? "expired" : order.status]}</h1><p>{order.title}{quantity > 1 && ` × ${quantity} 份`}</p>{!retiredBasic && <div className="muse-payment-amount"><span>¥</span><strong>{total}</strong></div>}</div>
     </header>
     <div className="muse-checkout-viewport" role="region" aria-labelledby="muse-checkout-title" tabIndex={0}>
@@ -452,7 +453,7 @@ export function OrderPayment({ order, returnedFromAlipay = false, autoLaunchVibe
       {!(order.partnerGift && (canPay || order.status === "complete")) && <div className="muse-order-tools"><button type="button" disabled={refreshing} onClick={() => void refresh(isVibePay)}><RefreshCw size={14}/>{refreshing ? "查询中…" : isVibePay ? "核验支付宝收款状态" : "刷新订单状态"}</button></div>}
       {!retiredBasic && !order.partnerGift && !order.christmasGift && paymentError && <p className="muse-error" role="alert">{paymentError}</p>}
       {expired && <><button className="muse-primary" type="button" onClick={onBack}>重新下单</button>{!isVibePay && <button className="muse-report-button" type="button" disabled={reporting} onClick={() => void report()}>我已付款，提交核查</button>}</>}
-      <p className="muse-order-footnote">保存订单链接，可随时查看进度。{order.support ? `联系售后时请提供${isVibePay ? "订单号" : "订单码"}。` : "遇到问题联系 QQ："+supportQQ+"。"}</p>
+      <p className="muse-order-footnote">订单链接可查看交付资料，请妥善保管，勿转发。{order.support ? `联系售后时请提供${isVibePay ? "订单号" : "订单码"}。` : "遇到问题联系 QQ："+supportQQ+"。"}</p>
     </div>
     {paid && !order.partnerGift && <DeliveryNotice paymentId={order.id} code={order.code} refLabel={order.title}
       title="付款成功" message={paidMessage}/>}
