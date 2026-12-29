@@ -6,12 +6,12 @@ import { preload } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Gem, ArrowRight, ArrowUpRight, Check, CreditCard, ShieldCheck, ChevronDown, Mail, MessageCircle, Minus, Plus, ShoppingBag, Ticket, X, Headset, ArrowUp } from "lucide-react";
-import { customerOrderStatus, DeliveryContents, DeliveryNotice, orderDeliveryText, OrderPayment, PurchaseNotice, RecentOrders, orderLink, type StoreOrder } from "./OrderFlow";
+import { customerOrderStatus, DeliveryContents, DeliveryNotice, orderDeliveryText, OrderPayment, PurchaseNotice, RecentOrders, type StoreOrder } from "./OrderFlow";
 import { validDeliveryAddress } from "@/lib/delivery-address";
 import { muse310, museOld, newAccountDetails, newInviteLimit, oldInviteLimit } from "@/lib/products";
 import { accountPriceCents, accountTitle, formatMoney, geminiTerms, plusTerms, storeName, supportQQ, tokenPlans, tokenTerms, token30Terms } from "./catalog";
-import { createStoreOrder, fetchVibePayProductStatus, lookupStoreOrder, findStoreOrder, storeApiUrl, type OrderSummary, type VibePayProductStatus } from "./store-api";
-import { importSavedOrders, readSavedOrders, saveOrder, type SavedOrder } from "./saved-orders";
+import { createStoreOrder, fetchVibePayProductStatus, lookupStoreOrder, findStoreOrder, storeApiUrl, type CreateStoreOrder, type OrderSummary, type VibePayProductStatus } from "./store-api";
+import { importSavedOrders, readPaymentView, readSavedOrders, saveOrder, setPaymentView, type SavedOrder } from "./saved-orders";
 import { SupportContact, SupportGroup, type Contact } from "./SupportContact";
 import { isDirectVisit, rememberReferral, storedReferralCode } from "./referral";
 import { byDisplayOrder, byTierOrder, type DisplayOrder } from "@/lib/catalog-order";
@@ -526,6 +526,10 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
     onDragStart(event: React.DragEvent) { event.preventDefault(); },
   };
   const checkoutRef = useRef<HTMLDialogElement>(null);
+  const orderRequestRef = useRef("");
+  const pendingOrders = useRef(new Map<string, string>());
+  const receiptRequest = useRef(0);
+  const [creatingOrder, setCreatingOrder] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [giftCheckout, setGiftCheckout] = useState<GiftKind | null>(null);
   const [partnerOpened, setPartnerOpened] = useState(false);
@@ -542,7 +546,9 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
   const [hasAnnouncement, setHasAnnouncement] = useState(false);
   useEffect(() => {
     const onPopState = () => {
-      if (/(?:^|[#&])(?:order|token|o|tb)=/.test(window.location.hash)) return;
+      if (/(?:^|[#&])(?:order|token|o|tb)=/.test(window.location.hash) || readPaymentView()) return;
+      orderRequestRef.current = "";
+      setCreatingOrder(false);
       setCheckoutOpen(false);
       setGiftCheckout(null);
       setOrderOverride(null);
@@ -837,14 +843,12 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
   const [notification, setNotification] = useState("");
-  const [creatingOrder, setCreatingOrder] = useState(false);
   const [queryingOrder, setQueryingOrder] = useState(false);
   useEffect(() => {
     const tag = document.querySelector('meta[name="robots"]');
     const privateView = Boolean(activeOrder || giftCheckout) || step !== "details" || dialog === "orders" || /(?:^|[#&])(?:order|token|o|tb|receipts)=/.test(window.location.hash);
     tag?.setAttribute("content", privateView ? "noindex, nofollow, nosnippet" : "index, follow");
   }, [activeOrder, step, dialog, giftCheckout]);
-  const orderRequestRef = useRef("");
   const notify = useCallback((message: string) => setNotification(message), []);
   const pendingReferral = useRef<string | undefined>(undefined);
   const [refContact,setRefContact]=useState<Contact>();
@@ -949,13 +953,24 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
     dialogRef.current?.showModal();
   }, [dialog]);
 
+  function leavePendingReceipt() {
+    receiptRequest.current++;
+    if (window.history.state?.musePayment || /(?:^|[#&])(?:order|token|o|tb)=/.test(window.location.hash)) {
+      setPaymentView();
+      setReturnedOrderId("");
+      notify("");
+    }
+  }
+
   function openGiftCheckout(kind: GiftKind) {
+    leavePendingReceipt();
     setGiftCheckout(kind);
     setCheckoutOpen(true);
     if (kind === "gpt") void refreshCatalog();
   }
 
   function openCheckout() {
+    leavePendingReceipt();
     setGiftCheckout(null);
     setQuantity(1);
     setAccepted(false);
@@ -976,19 +991,24 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
 
   async function closeCheckout() {
     const node = checkoutRef.current;
-    if (!node || creatingOrder || node.dataset.closing) return;
+    if (!node || node.dataset.closing) return;
+    receiptRequest.current++;
+    orderRequestRef.current = "";
     node.dataset.closing = "true";
     await Promise.allSettled(node.getAnimations().map(animation => animation.finished));
     delete node.dataset.closing;
     node.close();
     setCheckoutOpen(false);
     setGiftCheckout(null);
-    if (giftCheckout) {
-      setStep("details");
-      setActiveOrder(null);
-      setReturnedOrderId("");
-      if (giftCheckout === "gpt") void refreshCatalog();
-    } else if (step !== "details") selectProduct(product);
+    setCreatingOrder(false);
+    setStep("details");
+    setActiveOrder(null);
+    setReturnedOrderId("");
+    setFreshOrderId("");
+    setOrderOverride(null);
+    setError("");
+    if (step === "payment") setPaymentView();
+    if (giftCheckout === "gpt") void refreshCatalog();
   }
 
   function selectGptSection(phone: boolean) {
@@ -1068,7 +1088,7 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
   }
 
   async function createOrder() {
-    if (creatingOrder) return;
+    if (creatingOrder || checkoutRef.current?.dataset.closing) return;
     if (quotedPrice !== amountCents) {
       setError("商品价格已变更，请核对最新金额后重新确认。");
       setStep("details");
@@ -1077,29 +1097,48 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
     {
       setCreatingOrder(true);
       setError("");
-      orderRequestRef.current ||= crypto.randomUUID();
-      try {
-        const order = await createStoreOrder({ product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, ...referralDetails(), planId: isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
+      const input: CreateStoreOrder = { product: product === "gmail" || product === "mail" || product === "gemini" || isClaude ? "gpt" : product, ...referralDetails(), planId: isPhone ? codexPhone.id : isGemini ? geminiPlanId : product === "gmail" ? "gmailAccount" : product === "mail" ? "mailCom" : isToken ? tokenPlanId : usesPlan ? gptPlanId : accountPlan,
           expectedUnitPriceCents: quotedPrice,
           email: email.trim(), inviteCode: isToken && !isToken30 ? inviteCode.trim() : undefined, quantity,
-          method: paymentMethod, acceptedTerms: true }, orderRequestRef.current);
+          method: paymentMethod, acceptedTerms: true };
+      // Closing the dialog leaves an already submitted request running. Reopening
+      // the same selection joins it. A late response must never launch a cashier.
+      const key = JSON.stringify(input);
+      const existing = pendingOrders.current.get(key);
+      if (existing) {
+        orderRequestRef.current = existing;
+        return;
+      }
+      const requestId = orderRequestRef.current ||= crypto.randomUUID();
+      pendingOrders.current.set(key, requestId);
+      try {
+        const order = await createStoreOrder(input, requestId);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
+        setSavedOrders(saveOrder(order));
+        if (orderRequestRef.current !== requestId) {
+          notify("订单已保存，可在「邮箱查订单」中继续付款。");
+          return;
+        }
         setOrderOverride(product);
         setActiveOrder(order);
         setFreshOrderId(order.id);
-        setSavedOrders(saveOrder(order));
         setStep("payment");
-        window.history.replaceState(null, "", orderLink(order));
+        setPaymentView(order);
       } catch (cause) {
-        const message = cause instanceof Error ? cause.message : "创建订单失败，请联系支持。";
-        setError(message);
+        if (orderRequestRef.current === requestId) {
+          setError(cause instanceof Error ? cause.message : "创建订单失败，请联系支持。");
+        } else notify("未能确认下单结果，请先查单。");
+      } finally {
+        pendingOrders.current.delete(key);
+        if (orderRequestRef.current === requestId) setCreatingOrder(false);
       }
-      finally { setCreatingOrder(false); }
-      return;
     }
   }
 
   const openOrder = useCallback((order: StoreOrder) => {
+    receiptRequest.current++;
+    orderRequestRef.current = "";
+    setCreatingOrder(false);
     const targetProduct: Product = order.product === "partner" ? "muse" : order.planId === geminiPro.id || /^Gemini (Pro|Ultra)/i.test(order.title) ? "gemini" : /^Claude /i.test(order.title) ? "claude" : order.product;
     setSavedOrders(saveOrder(order));
     setActiveOrder(order);
@@ -1112,9 +1151,7 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
       setStep("payment");
       setDialog(null);
       setOrderError("");
-      if (/(?:^|[#&])(?:order|token|o|tb)=/.test(window.location.hash)) {
-        window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-      }
+      setPaymentView();
       return;
     }
     setPrevProduct(targetProduct);
@@ -1134,33 +1171,51 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
     setStep("payment");
     setDialog(null);
     setOrderError("");
-    window.history.replaceState(null, "", orderLink(order));
+    setPaymentView(order);
   }, [setOrderError]);
 
   useEffect(() => {
     let disposed = false;
     queueMicrotask(() => { if (!disposed) setSavedOrders(readSavedOrders()); });
+    let loading = "";
     const load = () => {
       const requestedHash = window.location.hash;
       const params = new URLSearchParams(requestedHash.slice(1));
-      const id = params.get("order") || params.get("o");
+      const view = readPaymentView();
+      const id = params.get("order") || params.get("o") || view?.id;
       const tb = params.get("tb");
-      const token = params.get("token") || (tb ? base64UrlToHex(tb) : "") || (id ? readSavedOrders().find(r => r.id === id)?.token ?? "" : "");
+      const token = params.get("token") || (tb ? base64UrlToHex(tb) : "") ||
+        (id && view?.id === id ? view.token : id ? readSavedOrders().find(r => r.id === id)?.token : undefined);
       const vibeReturn = params.get("vibepay") === "return" || Boolean(params.get("o") && tb);
       if (!id || !token) return;
+      // Back/forward may fire both popstate and hashchange for a single receipt.
+      const key = id + requestedHash;
+      if (loading === key) return;
+      loading = key;
+      const request = ++receiptRequest.current;
+      const current = () => !disposed && receiptRequest.current === request &&
+        window.location.hash === requestedHash && readPaymentView()?.id === view?.id;
       if (vibeReturn) {
         setReturnedOrderId(id);
         notify("正在确认支付宝付款结果，请勿重复付款。");
       }
       void lookupStoreOrder(id, token, vibeReturn).then(order => {
-        if (disposed || window.location.hash !== requestedHash) return;
+        if (!current()) return;
         if (vibeReturn) notify("");
         openOrder(order);
         setOrders(previous => [order, ...previous.filter(item => item.id !== order.id)]);
-      }).catch(cause => { if (!disposed) notify(cause instanceof Error ? cause.message : "订单链接无法打开"); });
+      }).catch(cause => {
+        if (current()) notify(cause instanceof Error ? cause.message : "订单链接无法打开");
+      }).finally(() => { if (loading === key) loading = ""; });
     };
-    load(); window.addEventListener("hashchange", load);
-    return () => { disposed = true; window.removeEventListener("hashchange", load); };
+    load();
+    window.addEventListener("hashchange", load);
+    window.addEventListener("popstate", load);
+    return () => {
+      disposed = true;
+      window.removeEventListener("hashchange", load);
+      window.removeEventListener("popstate", load);
+    };
   }, [openOrder, notify]);
 
   async function queryOrder(event: FormEvent<HTMLFormElement>) {
@@ -1644,7 +1699,7 @@ function ProductView({ routeProduct,pagePath }: { routeProduct: Product; pagePat
               </div>
               <button className="muse-primary" type="submit">确认订单 <ArrowRight size={17}/></button>
             </form>
-          </> : step === "notice" ? <PurchaseNotice support={refContact} vibePayDirect={isVibePayCheckout} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(quotedPrice * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} returnedFromAlipay={returnedOrderId === activeOrder.id} autoLaunchVibePay={freshOrderId === activeOrder.id} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
+          </> : step === "notice" ? <PurchaseNotice onClose={closeCheckout} support={refContact} vibePayDirect={isVibePayCheckout} title={isGemini ? productTitle + " × " + quantity + " 份 · ¥" + formatMoney(quotedPrice * quantity) : quantity > 1 ? `${productTitle} × ${quantity} 份 · ¥${formatMoney(amountCents * quantity + feeCents)}` : productTitle} terms={purchaseTerms} paymentQrUrl={storeApiUrl(`/api/payment-qr/${paymentMethod}`)} busy={creatingOrder} error={error} onBack={() => setStep("details")} onContinue={createOrder}/> : activeOrder ? <OrderPayment key={activeOrder.id} order={activeOrder} returnedFromAlipay={returnedOrderId === activeOrder.id} autoLaunchVibePay={freshOrderId === activeOrder.id} onBack={closeCheckout} onNotify={notify} onOrderUpdate={updateOrder}/> : null}
           </dialog>
         </section>
       </main>

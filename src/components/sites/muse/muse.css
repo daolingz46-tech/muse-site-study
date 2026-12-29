@@ -1394,8 +1394,16 @@ body:has(.muse-buy[open]) { overflow: hidden; }
   box-shadow: 0 32px 100px #132f7045;
   scrollbar-width: thin;
 }
-.muse-buy[open] { animation: muse-buy-in .42s cubic-bezier(.333,.667,.667,1) both; }
-.muse-buy[data-closing] { animation: muse-buy-out .32s cubic-bezier(.333,0,.667,.333) both; pointer-events: none; }
+.muse-buy[open] { animation: muse-buy-in .23s ease-out both; }
+.muse-buy[data-closing] { animation: muse-buy-out .15s ease-in both; pointer-events: none; }
+.muse-buy:not([data-gift]) .muse-checkout-heading { position: relative; }
+.muse-buy:not([data-gift]) .muse-checkout-heading .muse-dialog-x {
+  z-index: 1; top: -4px; right: -4px; width: 40px; height: 40px; touch-action: manipulation;
+}
+.muse-buy:not([data-gift]) .muse-back { min-height: 36px; margin-bottom: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .muse-buy[open], .muse-buy[data-closing], .muse-buy .muse-step { animation: none; }
+}
 .muse-buy::backdrop { background: #0d224348; backdrop-filter: blur(6px); }
 .muse-buy .muse-checkout-viewport { overflow: visible; }
 .muse-buy-head {
@@ -1421,8 +1429,8 @@ body:has(.muse-buy[open]) { overflow: hidden; }
   right: 18px;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   color: #fff;
   border-radius: 50%;
   background: #ffffff20;
